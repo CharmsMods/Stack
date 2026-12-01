@@ -151,7 +151,7 @@ void ValidateNativeDetailOwnership() {
         Project::BracketingState::DetailJob candidate;
         return Project::CaptureBracketingDetail(state, document.hdrInputRevision, candidate, requestRecipe, error) &&
             candidate.mode == BracketingDetailMode::Completed && requestRecipe.automatic &&
-            requestRecipe.reconstruction == Raw::Bracketing::ReconstructionMode::Standard;
+            requestRecipe.reconstruction == Raw::Bracketing::ReconstructionMode::NativeDenoise;
     };
     state.processRequired = true;
     Require(completedOnly(), "An unprocessed input draft acquired proposed native detail.");
@@ -167,7 +167,7 @@ void ValidateNativeDetailOwnership() {
         state.recipe.reconstruction = mode;
         Require(completedOnly(), "Non-Standard draft changed completed native-detail ownership.");
     }
-    state.recipe.reconstruction = Raw::Bracketing::ReconstructionMode::Standard;
+    state.recipe.reconstruction = Raw::Bracketing::ReconstructionMode::NativeDenoise;
     result->raw->reconstructedCameraRgb = true;
     Require(completedOnly(), "Completed camera-RGB pixels acquired Bayer proposal ownership.");
     result->raw->reconstructedCameraRgb = false;

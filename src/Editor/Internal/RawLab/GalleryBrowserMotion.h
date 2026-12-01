@@ -3,6 +3,7 @@
 
 #include <imgui_internal.h>
 #include <string>
+#include <memory>
 #include <vector>
 
 namespace Stack::Editor::RawLabInternal {
@@ -14,11 +15,12 @@ public:
     struct Tile {
         ImRect bounds;
         const char* label;
-        unsigned texture;
+        ImTextureID texture;
         int width, height;
         bool image;
         float unit;
         void (*drawFallback)(bool image, ImVec2 origin, float size, ImU32 color) = nullptr;
+        std::shared_ptr<void> textureLease;
     };
 
     void Capture(ImRect surface);

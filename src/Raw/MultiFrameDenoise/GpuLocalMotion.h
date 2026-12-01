@@ -15,6 +15,7 @@ struct GpuLocalMotionDiagnostics {
     std::uint64_t scoredCandidateCount = 0u;
     std::uint64_t uploadedLayers = 0u;
     double evaluationSeconds = 0;
+    double scoreReadbackSeconds = 0;
 };
 
 // Evaluate, BeginPair and destruction require the same current OpenGL context.

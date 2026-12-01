@@ -17,13 +17,13 @@ std::vector<float> BuildOutputMosaic(const BracketingResult& result,
         throw std::runtime_error("RAW output dimensions do not match the prepared reference.");
     const auto& source=data.sources[data.origin];
     auto mosaic=*result.raw->normalizedMosaicBuffer;
-    Mfd::DirectoryNormalizedTileCache cache(data.directory);
+    auto cache=data.OpenTileCache();
     const auto total=std::uint64_t(source.frame.tileRows)*source.frame.tileColumns;
     std::uint64_t completed=0;
     for(unsigned ty=0;ty<source.frame.tileRows;++ty)for(unsigned tx=0;tx<source.frame.tileColumns;++tx) {
         if(cancel&&cancel())throw std::runtime_error("Output canceled.");
         Mfd::PreparedRawTile tile;std::string error;
-        if(Mfd::ReadPreparedTile(source.frame,cache,tx,ty,tile,&error)!=Mfd::TileCacheReadStatus::Hit)
+        if(Mfd::ReadPreparedTile(source.frame,*cache,tx,ty,tile,&error)!=Mfd::TileCacheReadStatus::Hit)
             throw std::runtime_error(error.empty()?"Prepared reference calibration is unavailable.":error);
         const auto count=std::size_t(tile.extent.width)*tile.extent.height;
         if(tile.comparisonGain.size()!=count || tile.originX+tile.extent.width>data.width ||

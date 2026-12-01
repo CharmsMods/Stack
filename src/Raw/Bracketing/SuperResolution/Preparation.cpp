@@ -1,5 +1,6 @@
 #include "Preparation.h"
 #include "../CaptureCorrespondence.h"
+#include "../ReviewEvidence.h"
 #include "SamplingCoverage.h"
 #include <algorithm>
 #include <cmath>
@@ -7,6 +8,7 @@
 
 namespace Raw::Bracketing::Sr {
 Vec4 MapCapture(const PreparedSource& source,float x,float y,bool reference) {
+    if(!source.reviewExclusions.empty()&&source.Excluded(x,y))return {x,y,0,0};
     const auto match=EvaluateCaptureCorrespondence(source,{x,y},reference);
     const double positionalVariance=std::max(0.,match.covarianceRaw.xxRawPixelsSquared+
         match.covarianceRaw.yyRawPixelsSquared);
@@ -204,6 +206,14 @@ Tile MakeTile(unsigned x,unsigned y,unsigned w,unsigned h,double scale,const Bra
             auto& p=tile.pixels[std::size_t(yy)*w+xx];
             p.broadKernel={1+.65f*confidence-.85f*agree[0]-diagonal,.22f*(agree[3]-agree[2]),
                 1+.65f*confidence-.85f*agree[1]-diagonal,0};
+            if(data.reviewWeights&&data.reviewWeights->authored){
+                const auto feedback=data.reviewWeights->At((tile.originX+xx*tile.step+.5f)/data.width,(tile.originY+yy*tile.step+.5f)/data.height);
+                const float factor=1.f/(1.f+feedback[0]*(1-feedback[1])*confidence);
+                p.broadKernel.x*=factor;p.broadKernel.y*=factor;p.broadKernel.z*=factor;
+                p.broadKernel.x+=(p.kernel.x-p.broadKernel.x)*feedback[1];
+                p.broadKernel.y+=(p.kernel.y-p.broadKernel.y)*feedback[1];
+                p.broadKernel.z+=(p.kernel.z-p.broadKernel.z)*feedback[1];
+            }
         }
     }
     return tile;

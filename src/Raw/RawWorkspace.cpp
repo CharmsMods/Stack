@@ -2,6 +2,7 @@
 #include "Persistence/BracketMaster.h"
 #include "Raw/RawViewportSettings.h"
 #include "Raw/RawGalleryInputPolicy.h"
+#include "Raw/RawGallerySimilarity.h"
 #include "Raw/GalleryListingBatch.h"
 #include "RawWorkspace.h"
 #include "RawGalleryCoverCache.h"
@@ -653,13 +654,7 @@ ScanResult ScanWorkspace(
                     record.captureTimestamp = metadata.hasCaptureTimestamp
                         ? metadata.captureTimestamp : 0;
                     record.captureMetadataChecked = true;
-                    auto& tags=record.groupingMetadata;tags.checked=true;
-                    tags.make=metadata.cameraMake;tags.model=metadata.cameraModel;tags.lens=metadata.lensModel;
-                    tags.width=metadata.rawWidth;tags.height=metadata.rawHeight;
-                    tags.shutter=metadata.hasExposureTime?metadata.exposureTimeSeconds:0;
-                    tags.aperture=metadata.hasApertureFNumber?metadata.apertureFNumber:0;
-                    tags.iso=metadata.hasIsoSpeed?metadata.isoSpeed:0;
-                    tags.focalLength=metadata.hasFocalLength?metadata.focalLengthMm:0;
+                    record.groupingMetadata = BuildGalleryCaptureMetadata(metadata);
                 }
             }
             record.browsePreview = galleryBrowse;

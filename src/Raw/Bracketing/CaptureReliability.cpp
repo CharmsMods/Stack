@@ -191,7 +191,7 @@ bool RefreshCaptureReliability(const ProcessingRequest& request,const PreparedSo
     // Inspection describes the local-motion field. Native-only global evidence
     // is consumed separately and must not promote a local match for SR.
     auto inspection=MakeInspection(reliability);
-    if((request.recipe.reconstruction==ReconstructionMode::Standard||
+    if((IsNativeBayerMode(request.recipe.reconstruction)||
         request.recipe.reconstruction==ReconstructionMode::Adaptive)&&
         !VerifyNativeGlobalSupport(request,source,referencePyramid,sourcePyramid,reliability)) {
         error="Canceled.";return false;
@@ -226,9 +226,12 @@ bool RefreshCaptureReliability(const ProcessingRequest& request,const PreparedSo
         :source.alignmentDiagnostic.uncertainCoverage>.25
             ?"Automatic local alignment accepted with reduced weight in uncertain regions."
         :"Automatic local alignment accepted.";
-    if(nativeGlobalCells)
-        source.alignmentDiagnostic.message+=" Native merge verified the global alignment in "+
+    if(nativeGlobalCells) {
+        const char* geometry=source.globalAlignmentAccepted?"the global alignment":
+            "the overview proposal inside corroborated regions";
+        source.alignmentDiagnostic.message+=" Native merge verified "+std::string(geometry)+" in "+
             std::to_string(int(std::lround(100.*nativeGlobalCells/cellCount)))+"% of the frame.";
+    }
     return true;
 }
 }

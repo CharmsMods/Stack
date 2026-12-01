@@ -1,5 +1,6 @@
 #include "LocalDetail.h"
 #include "LocalDetailPatch.h"
+#include "ReviewEvidence.h"
 #include <algorithm>
 #include <cmath>
 #include <new>
@@ -11,7 +12,7 @@ bool CombineLocalDetail(const ProcessingRequest& request,const PreparedDataset& 
     const unsigned tile=data.sources[data.origin].frame.tileRawPixels,left=tx*tile,top=ty*tile;
     const unsigned width=std::min(tile,data.width-left),height=std::min(tile,data.height-top);
     static const LocalDetailTransform small(16),large(32);
-    PreparedTileSampler sampler(data.directory,LocalDetailSamplerTiles(
+    PreparedTileSampler sampler(data.OpenTileCache(),LocalDetailSamplerTiles(
         data.sources.size(),tile,request.memoryBudgetBytes));
     std::array<double,256> windows{};double windowSum=0,windowSquared=0;
     for(unsigned p=0;p<256;++p){windows[p]=LocalDetailWindow(p%16,p/16);windowSum+=windows[p];windowSquared+=windows[p]*windows[p];}
@@ -22,6 +23,7 @@ bool CombineLocalDetail(const ProcessingRequest& request,const PreparedDataset& 
         std::vector<std::size_t> sources;
         for(std::size_t f=0;f<data.sources.size();++f)if(data.sources[f].enabled&&data.sources[f].group==g)sources.push_back(f);
         if(sources.size()<3)continue;
+        const bool excludedSources=std::any_of(sources.begin(),sources.end(),[&](auto f){return !data.sources[f].reviewExclusions.empty();});
         LocalDetailPatchCache patchCache(request,data,sources);
         std::vector<NoiseUpdate> noise(width*height);
         // A global lattice gives native views and every tile layout the same
@@ -47,7 +49,16 @@ bool CombineLocalDetail(const ProcessingRequest& request,const PreparedDataset& 
                     if(rx<left||ry<top||rx>=left+width||ry>=top+height)continue;
                     const auto p=std::size_t(ry-top)*width+rx-left;const auto k=y*16+x;auto& sample=groups[g][p];
                     if(!sample.finite||sample.clipped||sample.support<=0)continue;
-                    const double w=windows[k];sample.value+=w*patch.correction[c][k];
+                    if(excludedSources){
+                        bool excluded=false;for(auto f:sources)excluded|=data.sources[f].Excluded(rx,ry);
+                        if(excluded)continue;
+                    }
+                    double w=windows[k];
+                    if(data.reviewWeights&&data.reviewWeights->authored){
+                        const auto treatment=data.reviewWeights->At((rx+.5f)/data.width,(ry+.5f)/data.height);
+                        w*=1-treatment[0]*(1-treatment[1]);
+                    }
+                    sample.value+=w*patch.correction[c][k];
                     sample.support=std::min(sample.support,patch.captureSupport);
                     // Mean preservation and overlapping patches share inputs.
                     // Accumulate standard-deviation bounds, never independent

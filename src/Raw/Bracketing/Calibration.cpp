@@ -1,4 +1,5 @@
 #include "ProcessingInternal.h"
+#include "ReviewEvidence.h"
 #include "PresentationEvidence.h"
 #include "Alignment.h"
 #include "AlignmentProxy.h"
@@ -25,7 +26,7 @@ bool PrepareSources(const ProcessingRequest& request,PreparedDataset& data,
     std::vector<std::string>& diagnostics,std::string& error) {
     data.directory=request.cacheDirectory;
     data.removeCacheOnRelease=request.removeCacheOnRelease;
-    Mfd::DirectoryNormalizedTileCache cache(data.directory);
+    auto cache=data.OpenTileCache();
     std::unordered_set<std::string> identities;
     std::size_t captureTotal=0;
     for(const auto& group:request.recipe.groups)for(const auto& frame:group.frames)
@@ -46,6 +47,10 @@ bool PrepareSources(const ProcessingRequest& request,PreparedDataset& data,
         if(!request.decode && RawLoader::LoadMetadata(source->path.u8string(),metadata)) {
             const auto pixels=static_cast<std::uint64_t>(std::max(0,metadata.rawWidth))*std::max(0,metadata.rawHeight);
             if(pixels>request.memoryBudgetBytes/48) {error="The RAW decoder and output exceed the available bracketing memory budget.";return false;}
+            if(data.sharedTiles)data.sharedTiles->ReserveAlongside(request.memoryBudgetBytes,pixels*48);
+        } else if(data.sharedTiles) {
+            // Unknown decoder footprint until the image is open.
+            data.sharedTiles->SetLimit(0);
         }
         const bool loaded=request.decode?request.decode(source->path,raw,request.shouldCancel):RawLoader::LoadFile(source->path.u8string(),raw,request.shouldCancel);
         if(!loaded) {error=raw.metadata.error.empty()?"Could not decode a bracket capture.":raw.metadata.error;return false;}
@@ -56,6 +61,7 @@ bool PrepareSources(const ProcessingRequest& request,PreparedDataset& data,
         if(pixels>request.memoryBudgetBytes/48) {
             error="This dataset exceeds the available bracketing memory budget.";return false;
         }
+        if(data.sharedTiles)data.sharedTiles->ReserveAlongside(request.memoryBudgetBytes,pixels*48);
         raw.metadata.orientation = ResolveOrientation(request.recipe, raw.metadata.orientation);
         if(!data.sources.empty()) {
             auto reference=Stack::Project::BuildRawCaptureCompatibilitySummary(data.sources.front().metadata);
@@ -74,7 +80,8 @@ bool PrepareSources(const ProcessingRequest& request,PreparedDataset& data,
         const auto tileFits=[&] {
             return static_cast<std::uint64_t>(options.tileRawPixels)*options.tileRawPixels*bytesPerTilePixel<=request.memoryBudgetBytes/8&&
                 GroupWorkerFits(request.memoryBudgetBytes,reserve,GroupWorkerBytes(
-                    request.recipe.groups.size(),options.tileRawPixels,captureTotal,request.memoryBudgetBytes));
+                    request.recipe.groups.size(),options.tileRawPixels,captureTotal,request.memoryBudgetBytes,
+                    request.recipe.reconstruction!=ReconstructionMode::NativeDenoise));
         };
         if(data.sources.empty()) {
             while(options.tileRawPixels>64&&!tileFits())options.tileRawPixels/=2;
@@ -85,7 +92,7 @@ bool PrepareSources(const ProcessingRequest& request,PreparedDataset& data,
         }
         if(data.sources.empty())diagnostics.push_back("Prepared RAW tile size: "+
             std::to_string(options.tileRawPixels)+" pixels; selected using the full group-worker memory plan.");
-        auto prepared=Mfd::PrepareRawFrame(raw,options,cache);
+        auto prepared=Mfd::PrepareRawFrame(raw,options,*cache);
         if(!prepared.success) {error=prepared.message;return false;}
         PreparedSource s;s.id=f.id;s.group=g;s.enabled=enabled;s.metadata=raw.metadata;s.frame=std::move(prepared.frame);
         // Prepared tiles and copied metadata now own everything needed below.
@@ -99,15 +106,18 @@ bool PrepareSources(const ProcessingRequest& request,PreparedDataset& data,
             if(request.shouldCancel&&request.shouldCancel())
                 throw std::runtime_error("Canceled");
         };
-        // This final fallback remains an uncalibrated prior, not measured
-        // sensor precision. Preserve existing finite-tag behavior, but never
-        // let NaN/Inf/invalid advisory ISO make a decoded capture unusable.
-        const double taggedIso=static_cast<double>(s.metadata.isoSpeed);
-        const double iso=std::isfinite(taggedIso)&&taggedIso>0?std::max(100.,taggedIso):100.;
+        // The fallback seeds image fitting, independently of descriptive capture tags.
         for(auto& site:noiseOptions.genericLowConfidenceSites) {
-            site.shotScale=1e-4*iso/100;site.offsetVariance=1e-7*iso*iso/10000;
+            site.shotScale=1e-4;site.offsetVariance=1e-7;
         }
-        const auto noise=Mfd::ResolveNoiseModel(s.metadata,s.frame,&cache,noiseOptions);
+        // On cameras carrying a noise profile, try the same pixel estimate first.
+        Mfd::NoiseResolutionResult noise;
+        if(s.metadata.hasDngNoiseProfile)
+            noise.resolved=Mfd::EstimateNoiseModelFromPreparedFrame(s.frame,*cache,noiseOptions.burstEstimate,noise.model);
+        if(!noise.resolved){
+            if(s.metadata.hasDngNoiseProfile)noiseOptions.enableBurstEstimate=false;
+            noise=Mfd::ResolveNoiseModel(s.metadata,s.frame,cache.get(),noiseOptions);
+        }
         if(!noise.resolved) {error="Noise estimation failed for "+f.id+": "+noise.message;return false;}
         s.noise=noise.model;
         // Preserve why image-based estimation could not constrain the model,
@@ -152,8 +162,9 @@ bool PrepareSources(const ProcessingRequest& request,PreparedDataset& data,
         }
         for(unsigned ty=0;ty<s.frame.tileRows;++ty) for(unsigned tx=0;tx<s.frame.tileColumns;++tx) {
             if(request.shouldCancel&&request.shouldCancel()) {error="Canceled";return false;}
-            Mfd::PreparedRawTile tile;
-            if(Mfd::ReadPreparedTile(s.frame,cache,tx,ty,tile,&error)!=Mfd::TileCacheReadStatus::Hit) return false;
+            std::shared_ptr<const Mfd::PreparedRawTile> lease;
+            if(Mfd::ReadPreparedTile(s.frame,*cache,tx,ty,lease,&error)!=Mfd::TileCacheReadStatus::Hit) return false;
+            const auto& tile=*lease;
             for(unsigned y=0;y<tile.extent.height;++y) for(unsigned x=0;x<tile.extent.width;++x) {
                 const auto gx=tile.originX+x,gy=tile.originY+y;
                 const auto sample=y*tile.extent.width+x;
@@ -193,10 +204,18 @@ bool PrepareSources(const ProcessingRequest& request,PreparedDataset& data,
     data.stageSeconds["decode_prepare"]+=std::chrono::duration<double>(std::chrono::steady_clock::now()-preparationStart).count();
     return true;
 }
-bool Prepare(const ProcessingRequest& request,PreparedDataset& data,
+bool Prepare(const ProcessingRequest& submitted,PreparedDataset& data,
     std::vector<std::string>& diagnostics,std::string& error) {
-    if(!PrepareSources(request,data,diagnostics,error))return false;
-    if(!PreflightBurstRefinement(request,data,diagnostics,error))return false;
+    if(!PrepareSources(submitted,data,diagnostics,error))return false;
+    std::uint64_t alignmentBytes=0;
+    if(!PreflightBurstRefinement(submitted,data,diagnostics,error,&alignmentBytes))return false;
+    auto request=submitted;
+    if(data.sharedTiles) {
+        const auto auxiliaryBytes=submitted.recipe.aiAlignment?2ull*1024*1024*1024:256ull*1024*1024;
+        data.sharedTiles->ReserveAlongside(request.memoryBudgetBytes,std::max<std::uint64_t>(alignmentBytes,auxiliaryBytes));
+        data.sharedTiles->SetLimit(data.sharedTiles->Resident());
+        request.memoryBudgetBytes-=data.sharedTiles->Limit();
+    }
     if(!Align(request,data,diagnostics,error)) return false;
     {
         ProcessingTimer timer(data.stageSeconds,"exposure_calibration");
@@ -277,6 +296,8 @@ bool Prepare(const ProcessingRequest& request,PreparedDataset& data,
             }
         }
     }
+    data.hdrExposures=MeasureHdrExposureSet(data,request.recipe.groups.size());
+    data.hdrEdges=HdrEdges::MakePlan(data);
     if(!RefineBurstAlignment(request,data,diagnostics,error))return false;
     std::string depthError;
     bool depthFinished = false;
@@ -290,6 +311,8 @@ bool Prepare(const ProcessingRequest& request,PreparedDataset& data,
         diagnostics.push_back(unavailable->message);
         data.depth=std::move(unavailable);
     }
+    if(!PrepareBurstReview(request,data,error))return false;
+    if(request.reviewOnly&&request.preparationOnly)return true;
     return MeasureCaptureSharpness(request,data,diagnostics,error)&&MeasureSpatialGuide(request,data,diagnostics,error);
 }
 } // namespace Raw::Bracketing

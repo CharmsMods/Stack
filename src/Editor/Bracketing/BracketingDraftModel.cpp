@@ -46,7 +46,13 @@ void RegroupBracketingDraft(BracketingSession& ui) {
             auto next=group;next.frames=std::move(added);ui.recipe.groups.push_back(std::move(next));
         } else target->frames.insert(target->frames.end(),added.begin(),added.end());
     }
-    if(ui.newProject||ui.recipe.originFrameId.empty())ui.recipe.originFrameId=suggested.originFrameId;
+    if(ui.newProject||ui.recipe.originFrameId.empty()){
+        if(ui.recipe.originFrameId!=suggested.originFrameId)ui.recipe.reviewMarks.clear();
+        ui.recipe.originFrameId=suggested.originFrameId;
+    }
+    ui.recipe.reviewMarks.erase(std::remove_if(ui.recipe.reviewMarks.begin(),ui.recipe.reviewMarks.end(),[&](const auto& m){
+        return m.action==Raw::Bracketing::ReviewAction::IgnoreFrame&&!selected.count(m.frame);
+    }),ui.recipe.reviewMarks.end());
     if(previous.empty())ui.recipe.knots=Raw::Bracketing::EqualCurves(ui.recipe.groups.size());
     else Raw::Bracketing::RemapCurves(ui.recipe,previous);
     Raw::Bracketing::ConstrainEnabledCurves(ui.recipe);

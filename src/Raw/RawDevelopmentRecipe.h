@@ -37,6 +37,8 @@ inline constexpr const char* kRestormerDenoisePackageId =
     "stack-restormer-denoise-v1";
 inline constexpr const char* kRestormerDenoiseAdapterVersion =
     "restormer-rgb-adapter-v2";
+inline constexpr const char* kDownloadedDenoisePackageId = "stack-online-rgb-denoise";
+inline constexpr const char* kDownloadedRgbAdapterVersion = "photographic-srgb-residual-v1";
 
 enum class WhiteBalanceMode {
     AsShot,
@@ -70,7 +72,8 @@ enum class RawLocalRangeZoneCombineMode {
 enum class RawRgbDenoiseMethod {
     ClassicalMultiscaleV1,
     RestormerRealV1,
-    RestormerGaussianBlindV1
+    RestormerGaussianBlindV1,
+    DownloadedRgbV1
 };
 
 enum class RawRgbDenoiseMapping {

@@ -54,15 +54,16 @@ struct AlignmentInspection {
     std::vector<std::uint16_t> rejectionBits;
 };
 // NeutralCompletion is an unresolved-color display value, not recovered hue.
-// These four states occupy the existing two-bit observation storage field.
-enum class ClippedReference : std::uint8_t { None, LowerBound, EstimatedColor, NeutralCompletion };
+// BracketCompletion retains clipping even when a plausible boundary colour is inferred.
+enum class ClippedReference : std::uint8_t { None, LowerBound, EstimatedColor, NeutralCompletion, BracketCompletion };
 enum class MeasurementFallbackReason : std::uint8_t {
     None = 0,
     AutomaticValidInput = 1,
     FixedReference = 2,
     ShortestExposure = 3,
     NoFiniteMeasurement = 4,
-    HighlightFallback = 5
+    HighlightFallback = 5,
+    UnclippedExposure = 6
 };
 struct PreparedDataset;
 // Host-owned lease for prepared work retained outside this address space.
@@ -77,6 +78,7 @@ struct BracketingAnalysis {
     std::shared_ptr<const PreparedDataset> prepared;
     // Kept with the worker's prepared inputs for Auto reblends and native inspection.
     std::shared_ptr<const Sr::ScaleEvidence> resolutionDecision;
+    std::shared_ptr<const BurstReview> review;
     std::vector<float> guideEv;
     // Same immutable owner as the accepted RawImageData. Worker-side reuse
     // avoids recomputing source evidence when only contribution curves change.
@@ -159,6 +161,7 @@ struct ProcessingRequest {
     unsigned maximumOutputDimension=0;
     // Rebuild source/group inspection data while retaining a saved final measurement.
     bool preparationOnly=false;
+    bool reviewOnly=false; // Stop when aligned review crops are ready.
     std::uint32_t workerCount=1;
     bool preferGpuRegistration=true;
     // Legacy wire flags remain readable, but false is rejected by production

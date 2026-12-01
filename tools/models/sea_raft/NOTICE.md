@@ -19,8 +19,9 @@ helper's scipy import. It keeps the network and strict checkpoint loading.
 The model proposes motion; Stack verifies it against RAW captures and never
 uses generated image pixels.
 
-The Python interpreter and PyTorch, NumPy and safetensors dependencies are
-separate components with their own licenses. A distributable optional package
-must retain those components' notices and include its own compatible runtime.
-The development setup can refer to an explicitly selected existing interpreter;
-that configuration is not a self-contained public installer.
+Burst ships the Python Software Foundation's embeddable Windows interpreter
+and its license with the alignment installer. Downloading SEA-RAFT installs
+the pinned CUDA PyTorch, NumPy and safetensors wheels and their dependencies
+in the per-user model folder. Their licenses and distribution metadata are
+retained inside `packages`. The development preparation tool can also refer to
+an explicitly selected local interpreter.

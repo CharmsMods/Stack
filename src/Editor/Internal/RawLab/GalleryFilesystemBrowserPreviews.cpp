@@ -50,7 +50,7 @@ bool ShellPreview(const std::filesystem::path& path,std::vector<unsigned char>& 
 }
 
 }
-void GalleryFilesystemBrowser::State::RequestPreview(const std::shared_ptr<State>& self,const std::shared_ptr<Node>& node) {
+void GalleryFilesystemView::State::RequestPreview(const std::shared_ptr<State>& self,const std::shared_ptr<Node>& node) {
     if(closed.load() || node->previewRequested || previewPending>=2)return;
     // At most 96 small textures; never evict a texture referenced by this or the previous frame.
     if(previewNodes.size()+previewPending>=96) {
@@ -108,7 +108,7 @@ void GalleryFilesystemBrowser::State::RequestPreview(const std::shared_ptr<State
     })) {node->previewRequested=false;return;}
     ++previewPending;
 }
-void GalleryFilesystemBrowser::State::PumpPreviews() {
+void GalleryFilesystemView::State::PumpPreviews() {
     if(!previewReady.exchange(false))return;
     std::vector<Preview> completed;
     {std::lock_guard lock(mutex);completed.swap(previews);}
@@ -126,25 +126,20 @@ void GalleryFilesystemBrowser::State::PumpPreviews() {
         if(result.node->texture)previewNodes.push_back(result.node);
     }
 }
-void GalleryFilesystemBrowser::State::InvalidatePreviews(const std::vector<BrowserFiles::Change>& changes) {
+void GalleryFilesystemView::State::InvalidatePreviews(const std::function<bool(const std::filesystem::path&)>& affected) {
     ++previewGeneration;
-    const auto affected = [&](const auto& node) {
-        return std::any_of(changes.begin(), changes.end(), [&](const auto& change) {
-            return BrowserFiles::AffectsLocation(change, node->path);
-        });
-    };
     previewNodes.erase(std::remove_if(previewNodes.begin(), previewNodes.end(), [&](const auto& node) {
-        if (!affected(node)) return false;
+        if (!affected(node->path)) return false;
         if (node->texture) glDeleteTextures(1, &node->texture);
         node->texture = 0;
         node->previewRequested = false;
         return true;
     }), previewNodes.end());
     for (auto& [key, node] : listings)
-        if (!node->texture && node->previewRequested && affected(node)) node->previewRequested = false;
+        if (!node->texture && node->previewRequested && affected(node->path)) node->previewRequested = false;
 }
 
-void GalleryFilesystemBrowser::State::ReleasePreviews() {
+void GalleryFilesystemView::State::ReleasePreviews() {
     // Called only by the browser on its UI/GL owner, never by a worker or State's destructor.
     for(auto& node:previewNodes) {
         if(node->texture)glDeleteTextures(1,&node->texture);

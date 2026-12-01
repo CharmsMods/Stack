@@ -903,17 +903,18 @@ bool EstimateNoiseModelFromPreparedFrame(
     for (std::uint32_t tileY = 0; tileY < preparedFrame.tileRows; ++tileY) {
         for (std::uint32_t tileX = 0; tileX < preparedFrame.tileColumns; ++tileX) {
             if (options.checkCancellation) options.checkCancellation();
-            PreparedRawTile tile;
+            std::shared_ptr<const PreparedRawTile> lease;
             std::string tileError;
             if (ReadPreparedTile(
                     preparedFrame,
                     preparedTileCache,
                     tileX,
                     tileY,
-                    tile,
+                    lease,
                     &tileError) != TileCacheReadStatus::Hit) {
                 return SetError(error, "MFD burst noise estimation could not read a prepared tile: " + tileError);
             }
+            const auto& tile=*lease;
             const std::uint64_t completeBlocksX = tile.extent.width / blockSize;
             const std::uint64_t completeBlocksY = tile.extent.height / blockSize;
             for (std::uint64_t blockY = 0; blockY < completeBlocksY; ++blockY) {

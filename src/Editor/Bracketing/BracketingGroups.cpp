@@ -19,7 +19,7 @@ void EditorModule::RenderBracketingGroups() {
                 const auto& label=foundLabel!=ui.frameLabels.end()?foundLabel->second:frame.id;
                 ImGui::TextUnformatted(label.c_str());
                 if(ImGui::BeginPopupContextItem("Panorama capture")) {
-                    if(ImGui::MenuItem("Use as reference",nullptr,frame.id==ui.recipe.originFrameId)&&frame.enabled){ui.recipe.originFrameId=frame.id;changed=true;}
+                    if(ImGui::MenuItem("Use as reference",nullptr,frame.id==ui.recipe.originFrameId)&&frame.enabled){if(ui.recipe.originFrameId!=frame.id)ui.recipe.reviewMarks.clear();ui.recipe.originFrameId=frame.id;changed=true;}
                     ImGui::EndPopup();
                 }
                 ImGui::EndDisabled();ImGui::PopID();

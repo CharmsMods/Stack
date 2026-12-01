@@ -1,7 +1,6 @@
 #include "LaunchInput.h"
 #include "Protocol.h"
-#include <shobjidl.h>
-#include <wrl/client.h>
+#include <objbase.h>
 #include <fstream>
 
 namespace Stack::BurstEngine {
@@ -38,23 +37,5 @@ std::vector<std::filesystem::path> ReadSelectionManifest(const std::filesystem::
         result.push_back(std::move(source));
     }
     return result;
-}
-std::vector<std::filesystem::path> PickSelection(void* owner){
-    using Microsoft::WRL::ComPtr;
-    ComPtr<IFileOpenDialog> dialog;
-    if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog))))
-        throw std::runtime_error("Could not open the Windows file picker.");
-    DWORD options=0;dialog->GetOptions(&options);
-    dialog->SetOptions(options|FOS_ALLOWMULTISELECT|FOS_FORCEFILESYSTEM|FOS_FILEMUSTEXIST);
-    const COMDLG_FILTERSPEC types[]={{L"Camera RAW images",L"*.arw;*.srf;*.sr2;*.raw;*.dng"},{L"All files",L"*.*"}};
-    dialog->SetFileTypes(2,types);dialog->SetTitle(L"Choose images for Stack Burst");
-    const auto shown=dialog->Show(static_cast<HWND>(owner));
-    if(shown==HRESULT_FROM_WIN32(ERROR_CANCELLED))return {};
-    if(FAILED(shown))throw std::runtime_error("The file selection could not be opened.");
-    ComPtr<IShellItemArray> items;if(FAILED(dialog->GetResults(&items)))throw std::runtime_error("Could not read the selected files.");
-    DWORD count=0;items->GetCount(&count);std::vector<std::filesystem::path> paths;paths.reserve(count);
-    for(DWORD i=0;i<count;++i){ComPtr<IShellItem> item;PWSTR path=nullptr;
-        if(SUCCEEDED(items->GetItemAt(i,&item))&&SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&path))){paths.emplace_back(path);CoTaskMemFree(path);}}
-    return paths;
 }
 }

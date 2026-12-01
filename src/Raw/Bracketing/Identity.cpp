@@ -15,17 +15,19 @@ std::string AnalysisIdentity(const ProcessingRequest& request) {
     // Auto's choice of native group measurements can depend on authored exposure shares.
     if(!adaptive||recipe.automatic){recipe.knots=EqualCurves(recipe.groups.size());recipe.automatic=true;}
     const bool guide=NeedsBurstSpatialGuide(recipe);
-    if(!adaptive)recipe.smoothing=guide?BurstSmoothing::All:BurstSmoothing::Off;
-    recipe.reconstruction=ReconstructionMode::Standard;
+    if(!adaptive&&recipe.smoothing==BurstSmoothing::SuperResolutionOnly)
+        ResolveGroupReconstruction(recipe,IsNativeBayerMode(recipe.reconstruction));
+    if(recipe.reconstruction!=ReconstructionMode::NativeDenoise)recipe.reconstruction=ReconstructionMode::Standard;
     for(auto& group:recipe.groups) {group.name.clear();group.colorSlot=-1;}
     auto j=Serialize(recipe);
     // Prepared/group caches include the decoder's active-image interpretation.
     j["decoderProfile"]=Stack::RawEvidence::kRawDecoderIdentityVersion;
+    if(request.reviewOnly&&request.preparationOnly)j["reviewOnly"]=true;
     if(adaptive)j["resolutionDependentGroups"]=true;
-    if(guide)j["spatialGuide"]="independent-cfa-contrast-v1";
+    if(guide)j["spatialGuide"]="noise-adaptive-cfa-contrast-v3";
     // Sampling and clipping decisions feed reliability, the guide and cached
     // group tiles. Keep their revisions together when these decisions change.
-    j["alignmentProfile"]="automatic-local-v41-additive-cohort-proposals";
+    j["alignmentProfile"]="automatic-local-v44-native-patch-exposure";
     j["nativeMotionProfile"]=Mfd::kLocalMotionAlgorithmRevision;
     if(recipe.aiAlignment)j["learnedAlignmentProfile"]=LearnedAlignment::Profile;
     if(!request.alignmentProposals.empty()) {
@@ -36,7 +38,8 @@ std::string AnalysisIdentity(const ProcessingRequest& request) {
     j["samplingProfile"]="local-bayer-phase-coverage-v2-partial-affine";
     j["integerSaturationProfile"]="verified-code-spacing-v1";
     j["exposureProfile"]="image-only-overlap-v9-independent-channel-coverage";
-    j["noiseProfile"]="temporal-burst-haar-v4-signed-signal";
+    j["noiseProfile"]="temporal-burst-haar-v5-image-prior";
+    if(recipe.smoothing==BurstSmoothing::NoiseAdaptive||!recipe.reviewMarks.empty())j["reviewProfile"]="native-guided-shadow-review-v1";
     j["sourceVarianceProfile"]="resolved-single-quantization-v1";
     j["groupMemoryProfile"]="adaptive-prepared-tiles-v1";
     j["groupStorageProfile"]="finite-float-observations-v1";
@@ -46,8 +49,9 @@ std::string AnalysisIdentity(const ProcessingRequest& request) {
     j["srReconstructionProfile"]="continuous-broad-partial-affine-v1";
     j["hdrProfile"]=kHdrColorFusionRevision;
     j["sceneColorProfile"]=kSceneColorEvidenceRevision;
-    if(request.recipe.reconstruction==ReconstructionMode::Standard||adaptive) {
-        j["nativeHighlightProfile"]=kNativeHighlightRevision;
+    j["nativeHighlightProfile"]=kNativeHighlightRevision;
+    j["hdrEdgeProfile"]="cross-exposure-bright-edge-v1";
+    if(IsNativeBayerMode(request.recipe.reconstruction)||adaptive) {
         j["nativeGlobalSupport"]="bounded-color-agreement-v1";
     }
     if(recipe.alignmentMode!=AlignmentMode::FixedCoordinates)j["depthProfile"]="parallax-masks-v1";

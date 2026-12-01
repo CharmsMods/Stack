@@ -31,6 +31,26 @@ void VerifyMaster(const std::filesystem::path& input,const std::filesystem::path
     Check(catalog && catalog->reconstructionDepth && pixels.reconstructionDepth,"Independent master directory unavailable");
     Check(catalog->reconstructionDepth->masks.size()==pixels.reconstructionDepth->masks.size(),"Master mask count changed");
     RawLayerStackState state;Check(OfferBracketMasks(state,*catalog),"Could not restore standalone graph");
+    const auto shadow=std::find_if(catalog->reconstructionDepth->masks.begin(),catalog->reconstructionDepth->masks.end(),
+        [](const auto& mask){return mask.id==Raw::Bracketing::ReviewBlackMaskId;});
+    if(shadow!=catalog->reconstructionDepth->masks.end()){
+        const auto published=std::find_if(state.background.maskOutputs.begin(),state.background.maskOutputs.end(),
+            [&](const auto& output){return output.name==shadow->name;});
+        Check(published!=state.background.maskOutputs.end(),"Review shadow mask is missing from the graph");
+        const auto layer=std::find_if(state.layers.begin(),state.layers.end(),[&](const auto& l){
+            return l.layerMask&&l.layerMask->layerId==state.background.id&&l.layerMask->outputId==published->id;});
+        Check(layer!=state.layers.end(),"Review exposure has no matching mask");
+        auto& nodes=layer->graph.EditNodes();
+        const auto exposure=std::find_if(nodes.begin(),nodes.end(),[](const auto& n){
+            return n.technicalImageSettings.exposureValue==Raw::Bracketing::ReviewBlackExposure;});
+        Check(exposure!=nodes.end(),"Review exposure amount was lost");
+        exposure->technicalImageSettings.exposureValue=-4;
+        const auto saved=SerializeRawLayerStack(state);
+        RawLayerStackState restored;std::string reason;
+        Check(DeserializeRawLayerStack(saved,restored,reason),reason);
+        Check(!OfferBracketMasks(restored,*catalog)&&SerializeRawLayerStack(restored)==saved,
+            "Reopening the reviewed master reset the authored exposure or duplicated its layer");
+    }
     RenderGraphNode source;source.nodeId=1;source.kind=RenderGraphNodeKind::RawDevelopment;
     source.rawDevelopment.recipe=RawRecipe::MakeDefaultRecipe(copy.u8string());
     RenderGraphSnapshot graph;graph.nodes.push_back(source);graph.outputNodeId=1;

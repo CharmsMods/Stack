@@ -9,30 +9,41 @@ namespace fs = std::filesystem;
 using FileAction = BrowserFiles::Action;
 }
 
-void GalleryFilesystemBrowser::State::CancelGridInput(bool clearSelection) {
+void GalleryFilesystemView::State::CancelGridInput(bool clearSelection) {
     rightDrag.Cancel();
+    if (capturePicker) selectedRange.reset();
     rightOrigin.reset();
     leftOrigin.reset();
     movingImages = false;
     draggedImages.clear();
     dropFolder.clear();
-    if (clearSelection) { selectedRange.reset(); selection.reset(); }
+    if (clearSelection) { selectedRange.reset(); selection.reset(); pickedIndices.clear(); pickAnchor.reset(); }
 }
 
-bool GalleryFilesystemBrowser::State::GridSelected(std::size_t index) const {
-    return selectedRange && selectedRange->Contains(index);
+void GalleryFilesystemView::State::Pick(std::size_t index, bool add, bool range) {
+    if (!add) pickedIndices.clear();
+    if (range && pickAnchor) {
+        for (auto i=std::min(*pickAnchor,index); i<=std::max(*pickAnchor,index); ++i) pickedIndices.insert(i);
+        return;
+    }
+    pickAnchor=index;
+    if (!add || pickedIndices.erase(index)==0) pickedIndices.insert(index);
 }
 
-bool GalleryFilesystemBrowser::FolderDropTarget(const fs::path& path, bool hovered) {
+bool GalleryFilesystemView::State::GridSelected(std::size_t index) const {
+    return (selectedRange && selectedRange->Contains(index)) || (capturePicker && pickedIndices.count(index)!=0);
+}
+
+bool GalleryFilesystemView::FolderDropTarget(const fs::path& path, bool hovered) {
     auto& s = *state_;
     if (!hovered || !s.leftOrigin || path.empty()) return false;
     s.dropFolder = path;
     return s.movingImages;
 }
 
-void GalleryFilesystemBrowser::FinishGridInput() {
+void GalleryFilesystemView::FinishGridInput() {
     auto& s = *state_;
-    if (s.current.empty() || !s.directory || s.directory->pending || !FileInputAvailable() ||
+    if (s.current.empty() || !s.directory || s.directory->pending || (!s.capturePicker && !FileInputAvailable()) ||
         (s.searchPending || s.searchScheduled)) {
         s.CancelGridInput(false);
         return;
@@ -61,12 +72,27 @@ void GalleryFilesystemBrowser::FinishGridInput() {
             if (speed != 0.f) ImGui::SetScrollY(ImGui::GetScrollY() + speed * 420.f * io.DeltaTime);
         }
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
-            if (s.rightDrag.ReleaseShowsMenu(overGrid)) {
+            const auto range=s.rightDrag.Range();
+            const bool menu=s.rightDrag.ReleaseShowsMenu(overGrid);
+            if (s.capturePicker && range) {
+                if (!io.KeyCtrl) s.pickedIndices.clear();
+                for (auto i=range->First(); i<=range->Last(); ++i) s.pickedIndices.insert(i);
+                s.pickAnchor=range->anchor;
+                s.selectedRange.reset();
+            } else if (!s.capturePicker && menu) {
                 s.contextNode = s.rightOrigin;
                 s.contextRequested = true;
             }
             s.rightOrigin.reset();
         }
+    }
+
+    if (s.capturePicker) {
+        if (!io.WantTextInput && ImGui::IsWindowFocused() && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_A)) {
+            const auto& items=s.searchKey.empty() ? s.directory->children : s.searchResults;
+            for(std::size_t i=0;i<items.size();++i) s.pickedIndices.insert(i);
+        }
+        return;
     }
 
     if (!s.rightDrag.Active() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && s.hit.node &&

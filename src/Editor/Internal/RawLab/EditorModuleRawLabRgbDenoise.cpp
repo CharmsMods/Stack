@@ -1,5 +1,6 @@
 #include "Editor/EditorModule.h"
 #include "Editor/Internal/RawLab/RawDenoiseMapEditor.h"
+#include "Editor/Internal/RawLab/OnlineDenoisePicker.h"
 #include "Editor/Internal/RawLab/RawLabUiSupport.h"
 
 #include "Restormer/RestormerClient.h"
@@ -20,6 +21,8 @@ const char* RgbDenoiseMethodLabel(
             return "Restormer Real Photo";
         case Stack::RawRecipe::RawRgbDenoiseMethod::RestormerGaussianBlindV1:
             return "Restormer Gaussian (Blind)";
+        case Stack::RawRecipe::RawRgbDenoiseMethod::DownloadedRgbV1:
+            return "Downloaded RGB model";
     }
     return "Classical Multiscale";
 }
@@ -63,9 +66,11 @@ bool EditorModule::RenderRawWorkspaceLabRgbDenoiseSurface(
     ImGui::TextDisabled("Method");
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    int requestedModel=-1;
     if (ImGui::BeginCombo(
             "##RawLabRgbDenoiseMethod",
-            RgbDenoiseMethodLabel(denoise.method))) {
+            denoise.method==Stack::RawRecipe::RawRgbDenoiseMethod::DownloadedRgbV1
+                ? OnlineDenoiseMethodLabel(denoise) : RgbDenoiseMethodLabel(denoise.method))) {
         constexpr Stack::RawRecipe::RawRgbDenoiseMethod methods[] = {
             Stack::RawRecipe::RawRgbDenoiseMethod::ClassicalMultiscaleV1,
             Stack::RawRecipe::RawRgbDenoiseMethod::RestormerRealV1,
@@ -73,11 +78,15 @@ bool EditorModule::RenderRawWorkspaceLabRgbDenoiseSurface(
         };
         for (const auto method : methods) {
             const bool selected = denoise.method == method;
+            if (method!=Stack::RawRecipe::RawRgbDenoiseMethod::ClassicalMultiscaleV1 &&
+                !selected && !Stack::Restormer::IsExecutionEnabled()) continue;
             if (ImGui::Selectable(
                     RgbDenoiseMethodLabel(method), selected) && !selected) {
                 denoise.method = method;
                 if (method ==
                     Stack::RawRecipe::RawRgbDenoiseMethod::ClassicalMultiscaleV1) {
+                    denoise.packageId=Stack::RawRecipe::kRestormerDenoisePackageId;
+                    denoise.adapterVersion=Stack::RawRecipe::kRestormerDenoiseAdapterVersion;
                     denoise.packageVersion.clear();
                     denoise.modelSha256.clear();
                     m_RawWorkspaceRestormerPackageStatusText.clear();
@@ -108,12 +117,16 @@ bool EditorModule::RenderRawWorkspaceLabRgbDenoiseSurface(
                 ImGui::SetItemDefaultFocus();
             }
         }
+        requestedModel=DrawOnlineDenoiseChoices(denoise);
         ImGui::EndCombo();
     }
     ImGui::PopStyleVar();
-    LabTooltip(
-        "Real Photo is intended for genuine camera noise. Gaussian (Blind) "
-        "is the synthetic-noise comparison model.");
+    LabTooltip("Choose a local filter or download a photographic RGB denoiser.");
+    if (DrawOnlineDenoiseInstall(denoise,requestedModel)) {
+        changed=true;
+        // Reinstalling the files can also restore an already pinned recipe.
+        MarkRenderRefreshDirty();
+    }
 
     const bool aiMethod =
         denoise.method !=
@@ -148,7 +161,9 @@ bool EditorModule::RenderRawWorkspaceLabRgbDenoiseSurface(
         LabTooltip(
             "Scene-linear Safe removes model drift and bounds the residual. "
             "Processed RGB Match keeps more of the model's native response.");
-        if (denoise.packageVersion.empty() || denoise.modelSha256.empty()) {
+        if (denoise.method==Stack::RawRecipe::RawRgbDenoiseMethod::DownloadedRgbV1) {
+            ImGui::TextDisabled("Model %.12s",denoise.modelSha256.c_str());
+        } else if (denoise.packageVersion.empty() || denoise.modelSha256.empty()) {
             ImGui::TextWrapped(
                 "The optional Restormer package has not been pinned yet. "
                 "Rendering and export remain blocked until an approved local "

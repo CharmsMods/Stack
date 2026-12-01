@@ -11,9 +11,7 @@ Raw::Bracketing::BracketingRecipe SuggestBracketingGroups(const RawProjectSnapsh
         if (asset) DeserializeRawCaptureCompatibilitySummary(asset->captureMetadataSummary,metadata,nullptr);
         captures.push_back({frame.frameId,metadata.exposureTimeSeconds,metadata.apertureFNumber,metadata.isoSpeed});
     }
-    auto recipe=Raw::Bracketing::SuggestGroups(captures);
-    recipe.reconstruction=Raw::Bracketing::ReconstructionMode::Adaptive;
-    return recipe;
+    return Raw::Bracketing::SuggestGroups(captures);
 }
 void InitializeBracketing(MultiFrameSourceSet& set,const RawProjectSnapshot& snapshot) {
     auto recipe=SuggestBracketingGroups(snapshot,set);

@@ -1,39 +1,74 @@
 #include "WindowStyle.h"
 
+#include "App/settings/AppearanceTheme.h"
+
 namespace Stack::BurstEngine::WindowStyle {
-bool HighContrast(){HIGHCONTRASTW value{sizeof(value)};return SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(value),&value,0)&&(value.dwFlags&HCF_HIGHCONTRASTON);}
-COLORREF Background(){return HighContrast()?GetSysColor(COLOR_WINDOW):RGB(248,249,251);}
-COLORREF Foreground(bool secondary){return HighContrast()?GetSysColor(COLOR_WINDOWTEXT):(secondary?RGB(89,99,116):RGB(28,37,51));}
-LRESULT Button(NMCUSTOMDRAW& draw,bool primary,unsigned dpi){
-    if(HighContrast()||draw.dwDrawStage!=CDDS_PREPAINT)return CDRF_DODEFAULT;
-    const HWND button=draw.hdr.hwndFrom;
-    const bool checked=SendMessageW(button,BM_GETCHECK,0,0)==BST_CHECKED;
-    const bool disabled=!IsWindowEnabled(button);
-    const bool hot=(draw.uItemState&CDIS_HOT)!=0;
-    const bool pressed=(draw.uItemState&CDIS_SELECTED)!=0;
-    const bool solid=primary&&!disabled;
-    COLORREF fill=solid?RGB(36,91,181):checked?RGB(225,237,255):hot&&!disabled?RGB(236,240,246):RGB(255,255,255);
-    if(pressed&&!disabled)fill=solid?RGB(27,72,148):RGB(213,226,245);
-    const auto brush=CreateSolidBrush(fill);
-    const auto pen=CreatePen(PS_SOLID,1,solid?fill:checked?RGB(83,129,196):RGB(212,218,227));
-    auto oldBrush=SelectObject(draw.hdc,brush);auto oldPen=SelectObject(draw.hdc,pen);
-    RECT r=draw.rc;const int radius=MulDiv(12,dpi,96);
-    RoundRect(draw.hdc,r.left,r.top,r.right,r.bottom,radius,radius);
-    SelectObject(draw.hdc,oldBrush);SelectObject(draw.hdc,oldPen);DeleteObject(brush);DeleteObject(pen);
-    SetBkMode(draw.hdc,TRANSPARENT);
-    SetTextColor(draw.hdc,solid?RGB(255,255,255):disabled&&!checked?RGB(115,123,137):checked?RGB(28,75,146):Foreground());
-    wchar_t text[128]{};GetWindowTextW(button,text,128);
-    auto oldFont=SelectObject(draw.hdc,reinterpret_cast<HFONT>(SendMessageW(button,WM_GETFONT,0,0)));
-    DrawTextW(draw.hdc,text,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-    if(checked){
-        // A persistent mark distinguishes selection without relying only on color.
-        RECT mark=r;mark.left+=MulDiv(10,dpi,96);mark.right=mark.left+MulDiv(12,dpi,96);
-        DrawTextW(draw.hdc,L"\u2713",1,&mark,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-    }
-    SelectObject(draw.hdc,oldFont);
-    if((draw.uItemState&CDIS_FOCUS)&&!(SendMessageW(button,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS)){
-        InflateRect(&r,-MulDiv(4,dpi,96),-MulDiv(4,dpi,96));DrawFocusRect(draw.hdc,&r);
-    }
-    return CDRF_SKIPDEFAULT;
+namespace {
+
+ImVec4 SystemColor(int index)
+{
+    const COLORREF color = GetSysColor(index);
+    return {GetRValue(color) / 255.0f, GetGValue(color) / 255.0f, GetBValue(color) / 255.0f, 1.0f};
 }
+
+} // namespace
+
+bool HighContrast()
+{
+    HIGHCONTRASTW settings{sizeof(settings)};
+    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(settings), &settings, 0)
+        && (settings.dwFlags & HCF_HIGHCONTRASTON) != 0;
 }
+
+StackAppearance::AppearanceManager& Appearance()
+{
+    static StackAppearance::AppearanceManager manager;
+    return manager;
+}
+
+void ConfigureFont()
+{
+    Appearance().Load(false);
+    Appearance().SetupFonts(ImGui::GetIO());
+}
+
+void Apply(float dpiScale, bool highContrast)
+{
+    auto& style = ImGui::GetStyle();
+    style = ImGuiStyle{};
+    Appearance().ApplyCurrentTheme(ImGui::GetIO(), style);
+    style.Colors[ImGuiCol_WindowBg] = Appearance().GetEffectiveWindowBackgroundColor();
+    style.ScaleAllSizes(dpiScale);
+    style.FontSizeBase = 16.0f;
+    style.FontScaleDpi = dpiScale;
+    if (highContrast) {
+        const auto surface = SystemColor(COLOR_WINDOW);
+        const auto text = SystemColor(COLOR_WINDOWTEXT);
+        const auto active = SystemColor(COLOR_HIGHLIGHT);
+        for (auto role : {ImGuiCol_WindowBg, ImGuiCol_ChildBg, ImGuiCol_PopupBg, ImGuiCol_FrameBg,
+                          ImGuiCol_Button, ImGuiCol_FrameBgActive, ImGuiCol_FrameBgHovered})
+            style.Colors[role] = surface;
+        for (auto role : {ImGuiCol_Text, ImGuiCol_TextDisabled, ImGuiCol_Border, ImGuiCol_Separator})
+            style.Colors[role] = text;
+        for (auto role : {ImGuiCol_NavCursor, ImGuiCol_CheckMark, ImGuiCol_HeaderActive,
+                          ImGuiCol_SliderGrab, ImGuiCol_SliderGrabActive})
+            style.Colors[role] = active;
+    }
+}
+ImVec4 WarningColor()
+{
+    return ImGui::GetStyleColorVec4(ImGuiCol_PlotLinesHovered);
+}
+
+void PushPrimaryButton()
+{
+    const auto* colors = ImGui::GetStyle().Colors;
+    const auto accent=colors[ImGuiCol_NavCursor];
+    const float luminance=accent.x*.2126f+accent.y*.7152f+accent.z*.0722f;
+    ImGui::PushStyleColor(ImGuiCol_Text, luminance>.5f ? ImVec4(0,0,0,1) : ImVec4(1,1,1,1));
+    ImGui::PushStyleColor(ImGuiCol_Button, colors[ImGuiCol_NavCursor]);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, colors[ImGuiCol_SliderGrab]);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, colors[ImGuiCol_SliderGrabActive]);
+}
+
+} // namespace Stack::BurstEngine::WindowStyle

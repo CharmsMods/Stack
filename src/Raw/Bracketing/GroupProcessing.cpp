@@ -21,9 +21,10 @@ bool TemporalGroups(const ProcessingRequest& request,const PreparedDataset& data
     Mfd::PreparedRawTile origin;
     if(!ReadTemporalGroups(request,data,tx,ty,groups,origin,error)) return false;
     const auto temporal=std::chrono::steady_clock::now();LocalDetailStats patches;
-    if(!CombineLocalDetail(request,data,tx,ty,groups,error,&patches))return false;
-    if(request.recipe.reconstruction==ReconstructionMode::Standard&&
-        !PrepareHighlightFallback(request,data,origin,groups,error))return false;
+    if(request.recipe.reconstruction!=ReconstructionMode::NativeDenoise&&
+        !CombineLocalDetail(request,data,tx,ty,groups,error,&patches))return false;
+    // Reconstructed RGB also reads these cells when its kernel lacks a channel.
+    if(!PrepareHighlightFallback(request,data,origin,groups,error))return false;
     const auto detail=std::chrono::steady_clock::now();
     if(!CanonicalizeGroupTile(groups,error))return false;
     if(!WriteGroupTile(request,data,tx,ty,groups,error))return false;
@@ -41,7 +42,8 @@ bool PrepareGroupTile(const ProcessingRequest& request,const PreparedDataset& da
         // The old guide pass obtained these uncached GPU doubles directly.
         // Do not introduce float canonicalization for a single contribution.
         Mfd::PreparedRawTile origin;
-        if(!ReadTemporalGroups(request,data,tx,ty,groups,origin,error))return false;
+        if(!ReadTemporalGroups(request,data,tx,ty,groups,origin,error)||
+           !PrepareHighlightFallback(request,data,origin,groups,error))return false;
     }
     if(request.evidenceStream&&!groups.empty()) {
         const auto side=data.sources[data.origin].frame.tileRawPixels;
@@ -62,10 +64,11 @@ bool PrepareGroupTile(const ProcessingRequest& request,const PreparedDataset& da
 }
 bool ReadGroups(const ProcessingRequest& request,const PreparedDataset& data,unsigned tx,unsigned ty,
     std::vector<std::vector<Observation>>& groups,Mfd::PreparedRawTile& origin,std::string& error) {
-    if(!MultipleInputs(data)) return ReadTemporalGroups(request,data,tx,ty,groups,origin,error);
-    Mfd::DirectoryNormalizedTileCache sourceCache(data.directory);
+    if(!MultipleInputs(data)) return ReadTemporalGroups(request,data,tx,ty,groups,origin,error)&&
+        PrepareHighlightFallback(request,data,origin,groups,error);
+    auto sourceCache=data.OpenTileCache();
     const auto& frame=data.sources[data.origin].frame;
-    if(Mfd::ReadPreparedTile(frame,sourceCache,tx,ty,origin,&error)!=Mfd::TileCacheReadStatus::Hit) return false;
+    if(Mfd::ReadPreparedTile(frame,*sourceCache,tx,ty,origin,&error)!=Mfd::TileCacheReadStatus::Hit) return false;
     return TemporalGroups(request,data,tx,ty,groups,error);
 }
 }

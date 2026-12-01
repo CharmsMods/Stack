@@ -237,7 +237,7 @@ bool EvaluatePatch(
     if (costLimit) {
         costLimit->exceeded = false;
         costLimit->unavailable = false;
-        if (evaluation != PatchEvaluation::FixedObjective || calculateNormal ||
+        if ((evaluation != PatchEvaluation::FixedObjective && evaluation != PatchEvaluation::Native) || calculateNormal ||
             calculateFlatPhotometricCost || std::isnan(costLimit->maximumMeanCost) ||
             costLimit->maximumMeanCost < 0.0 ||
             !Finite(request.options.registration.registrationHuberDelta) ||
@@ -270,6 +270,9 @@ bool EvaluatePatch(
     // tap. No candidate displacement can recover an entirely invalid patch.
     // Keep the same empty statistics as the normal zero-valid-sample exit.
     if (geometry && geometry->validSampleCount == 0u) return true;
+    const bool boundedNative = costLimit && evaluation == PatchEvaluation::Native;
+    const double nativeCostCeiling = boundedNative ? costLimit->maximumMeanCost : 0.0;
+    const std::uint64_t referenceCount = geometry ? geometry->validSampleCount : statistics.nominalCount;
     statistics.residuals.reserve(
         calculateNormal ? static_cast<std::size_t>(statistics.nominalCount) : 0u);
     double robustCostSum = 0.0;
@@ -298,7 +301,23 @@ bool EvaluatePatch(
         const std::int64_t startY = static_cast<std::int64_t>(
             std::floor(centerLevelY - 0.5 * static_cast<double>(patchLevelPixels)));
         for (std::uint32_t patchY = 0u; patchY < patchLevelPixels; ++patchY) {
-            if (costLimit && request.shouldCancel && request.shouldCancel()) return false;
+            if (costLimit && fixedSupport && request.shouldCancel && request.shouldCancel()) return false;
+            if (boundedNative && (patchY % 4u == 0u)) {
+                const auto visited = (SiteIndex(site) * std::uint64_t(patchLevelPixels) + patchY) * patchLevelPixels;
+                const auto maximumCount = std::min(referenceCount,
+                    statistics.validCount + (statistics.nominalCount - visited));
+                const double minimumFraction = request.options.registration.minimumTileValidFraction;
+                if (!maximumCount || double(maximumCount) / double(statistics.nominalCount) < minimumFraction)
+                    return true;
+                // At the finest level the common-support ambiguity check also
+                // needs to know whether this rival had sufficient native coverage.
+                if ((!costLimit->requireNativeCoverage ||
+                     double(statistics.validCount) / double(statistics.nominalCount) >= minimumFraction) &&
+                    robustCostSum / double(maximumCount) > nativeCostCeiling) {
+                    costLimit->exceeded = true;
+                    return true;
+                }
+            }
             const std::int64_t referenceY = startY + patchY;
             if (!siteGeometry && (referenceY < 0 ||
                 referenceY >= static_cast<std::int64_t>(referenceLevel->extent.height))) {
@@ -361,7 +380,7 @@ bool EvaluatePatch(
                     : SampleLevelKeys<false>(*sourceLevel,sourcePlane.x/levelScale,sourcePlane.y/levelScale,
                         request.options.registration.keysBicubicParameter,sourceSample);
                 if (!sampled) {
-                    if (costLimit) { costLimit->unavailable = true; continue; }
+                    if (costLimit && fixedSupport) { costLimit->unavailable = true; continue; }
                     if (fixedSupport) return false;
                     continue;
                 }
@@ -371,7 +390,7 @@ bool EvaluatePatch(
                         sourceSample.variance +
                     request.options.registration.localNumericalVarianceFloor;
                 if (!Finite(variance) || variance <= 0.0) {
-                    if (costLimit) { costLimit->unavailable = true; continue; }
+                    if (costLimit && fixedSupport) { costLimit->unavailable = true; continue; }
                     if (fixedSupport) return false;
                     continue;
                 }
@@ -382,7 +401,7 @@ bool EvaluatePatch(
                         request.exposureScale * sourceSample.value) /
                     denominator;
                 if (!Finite(residual)) {
-                    if (costLimit) { costLimit->unavailable = true; continue; }
+                    if (costLimit && fixedSupport) { costLimit->unavailable = true; continue; }
                     if (fixedSupport) return false;
                     continue;
                 }
@@ -400,7 +419,7 @@ bool EvaluatePatch(
                 // Once this lower bound exceeds the complete-domain limit,
                 // the candidate cannot reduce the inherited uniqueness. The
                 // tolerance makes pruning conservative near a numerical tie.
-                if (costLimit && robustCostSum >
+                if (fixedSupport && costLimit && robustCostSum >
                     (costLimit->maximumMeanCost + request.options.registration.candidateTieTolerance) *
                         static_cast<double>(support->validCount)) {
                     costLimit->exceeded = true;

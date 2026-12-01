@@ -9,14 +9,14 @@
 #include <shlobj.h>
 
 namespace Stack::Editor::RawLabInternal {
-std::wstring GalleryFilesystemBrowser::State::Key(const std::filesystem::path& path) {
+std::wstring GalleryFilesystemView::State::Key(const std::filesystem::path& path) {
     auto key=path.lexically_normal().wstring();
     std::replace(key.begin(),key.end(),L'/',L'\\');
     while(key.size()>3 && key.back()==L'\\')key.pop_back();
     std::transform(key.begin(),key.end(),key.begin(),::towlower);
     return key;
 }
-std::shared_ptr<GalleryFilesystemBrowser::State::Node> GalleryFilesystemBrowser::State::Make(
+std::shared_ptr<GalleryFilesystemView::State::Node> GalleryFilesystemView::State::Make(
     const std::filesystem::path& path,const std::string& name,Kind kind) {
     auto node=std::make_shared<Node>();node->path=path;node->key=Key(path);node->kind=kind;
     node->pathLabel=path.u8string();
@@ -28,7 +28,7 @@ std::shared_ptr<GalleryFilesystemBrowser::State::Node> GalleryFilesystemBrowser:
     node->branch=hash%6;
     return node;
 }
-void GalleryFilesystemBrowser::State::Merge(std::vector<std::shared_ptr<Node>>& existing,
+void GalleryFilesystemView::State::Merge(std::vector<std::shared_ptr<Node>>& existing,
     std::vector<std::shared_ptr<Node>> incoming) {
     for(auto& node:incoming)if(const auto found=listings.find(node->key);found!=listings.end()) {
         // Keep identity, expansion, cached children and pending requests stable.
@@ -49,13 +49,14 @@ void GalleryFilesystemBrowser::State::Merge(std::vector<std::shared_ptr<Node>>& 
     } else listings.emplace(node->key,node);
     existing=std::move(incoming);
 }
-void GalleryFilesystemBrowser::State::Request(const std::shared_ptr<State>& self,const std::shared_ptr<Node>& node) {
+void GalleryFilesystemView::State::Request(const std::shared_ptr<State>& self,const std::shared_ptr<Node>& node) {
     if(closed.load() || node->pending)return;
     node->pending=true;node->error.clear();dirty=true;
     // Capture immutable inputs, not UI-owned fields that a refresh may change.
     const auto path=node->path;const auto branch=node->branch;const bool inherit=node->kind==Kind::Folder;
     const auto generation=++node->listingGeneration;
-    if(!Async::TaskSystem::Get().Submit("Listing folders",[self,node,path,branch,inherit,generation] {
+    const bool capturesOnly=capturePicker;
+    if(!Async::TaskSystem::Get().Submit("Listing folders",[self,node,path,branch,inherit,generation,capturesOnly] {
         if(self->closed.load())return;
         Result result;result.node=node;result.generation=generation;
         try {
@@ -66,7 +67,7 @@ void GalleryFilesystemBrowser::State::Request(const std::shared_ptr<State>& self
                 if(it->is_directory(itemError)) {
                     auto child=Make(it->path());if(inherit)child->branch=branch;
                     result.children.push_back(std::move(child));
-                } else if(!itemError && BrowserImagePath(it->path())) {
+                } else if(!itemError && BrowserImagePath(it->path(), capturesOnly)) {
                     result.children.push_back(Make(it->path(),{},Kind::Image));
                 }
                 it.increment(error);
@@ -81,8 +82,9 @@ void GalleryFilesystemBrowser::State::Request(const std::shared_ptr<State>& self
         {std::lock_guard<std::mutex> lock(self->mutex);self->results.push_back(std::move(result));}
         self->ready.store(true);
     })) {node->pending=false;node->error="Could not list folders. Right-click to retry.";}
+    else ++pendingListings;
 }
-void GalleryFilesystemBrowser::State::Start(const std::shared_ptr<State>& self) {
+void GalleryFilesystemView::State::Start(const std::shared_ptr<State>& self) {
     if(closed.load() || started || rootsPending)return;
     started=true;rootsPending=true;locationsError.clear();
     if(!Async::TaskSystem::Get().Submit("Finding computer folders",[self] {
@@ -133,7 +135,7 @@ void GalleryFilesystemBrowser::State::Start(const std::shared_ptr<State>& self) 
         self->ready.store(true);
     })) {rootsPending=false;locationsError="Could not load locations. Use Refresh locations to retry.";}
 }
-void GalleryFilesystemBrowser::State::Reveal(const std::shared_ptr<State>& self) {
+void GalleryFilesystemView::State::Reveal(const std::shared_ptr<State>& self) {
     bool waiting=rootsPending;
     const auto walk=[&](const auto& recurse,const std::vector<std::shared_ptr<Node>>& nodes)->void {
         for(const auto& node:nodes) {
@@ -158,7 +160,7 @@ void GalleryFilesystemBrowser::State::Reveal(const std::shared_ptr<State>& self)
     if(closest)walk(walk,std::vector<std::shared_ptr<Node>>{closest});
     revealRequested=waiting;
 }
-void GalleryFilesystemBrowser::State::Pump(const std::shared_ptr<State>& self) {
+void GalleryFilesystemView::State::Pump(const std::shared_ptr<State>& self) {
     if(ready.exchange(false)) {
         std::vector<Result> completed;
         {std::lock_guard<std::mutex> lock(mutex);completed.swap(results);}
@@ -172,6 +174,7 @@ void GalleryFilesystemBrowser::State::Pump(const std::shared_ptr<State>& self) {
                 }
                 locationsError=std::move(result.error);
             } else {
+                --pendingListings;
                 auto& n=*result.node;
                 if (n.listingGeneration != result.generation) continue;
                 // A failed refresh must not replace a useful cached subtree.
@@ -222,10 +225,12 @@ void GalleryFilesystemBrowser::State::Pump(const std::shared_ptr<State>& self) {
     }
     if(!revealRequested)scrollToCurrent=false;
 }
-void GalleryFilesystemBrowser::State::Navigate(const std::filesystem::path& path) {
+void GalleryFilesystemView::State::Navigate(const std::filesystem::path& path) {
     current=path;currentKey=Key(path);revealRequested=true;scrollToCurrent=true;dirty=true;
     selection.reset();directory.reset();resetGridScroll=true;addressError.clear();
-    if(searchIndex)searchIndex->SetScope(path);
+    if(searchIndex) {
+        if(capturePicker)searchIndex->Suspend(); else searchIndex->SetScope(path);
+    }
     search[0]=0;SearchChanged();
     if(!path.empty()) {
         auto& entry=listings[currentKey];
@@ -259,10 +264,10 @@ void GalleryFilesystemBrowser::State::Navigate(const std::filesystem::path& path
     }
     std::reverse(ancestors.begin(),ancestors.end());std::reverse(ancestorLabels.begin(),ancestorLabels.end());
 }
-void GalleryFilesystemBrowser::State::FilterChanged() {
+void GalleryFilesystemView::State::FilterChanged() {
     filterKey=Key(std::filesystem::u8path(filter));dirty=true;
 }
-void GalleryFilesystemBrowser::State::Collapse() {
+void GalleryFilesystemView::State::Collapse() {
     const auto collapse=[&](const auto& recurse,const std::vector<std::shared_ptr<Node>>& nodes)->void {
         for(const auto& node:nodes){node->expanded=false;recurse(recurse,node->children);}
     };

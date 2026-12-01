@@ -2236,7 +2236,7 @@ bool LoadAppearanceLibrary(AppearanceLibrary& outLibrary) {
     return LoadAppearanceLibrary(GetSettingsPath(), outLibrary);
 }
 
-bool LoadAppearanceLibrary(const std::filesystem::path& settingsPath, AppearanceLibrary& outLibrary) {
+bool LoadAppearanceLibrary(const std::filesystem::path& settingsPath, AppearanceLibrary& outLibrary, bool saveMigration) {
     outLibrary = MakeFirstRunAppearanceLibrary();
 
     std::error_code ec;
@@ -2259,7 +2259,7 @@ bool LoadAppearanceLibrary(const std::filesystem::path& settingsPath, Appearance
         return false;
     }
 
-    if (needsMigration) {
+    if (needsMigration && saveMigration) {
         SaveAppearanceLibrary(settingsPath, outLibrary);
     }
 
@@ -2379,7 +2379,7 @@ AppearanceManager::AppearanceManager()
     PreviewCreamPalette(m_Library.savedCreamPalette);
 }
 
-bool AppearanceManager::Load() {
+bool AppearanceManager::Load(bool saveMigration) {
     m_FactoryThemes = MakeCreamThemes(FactoryCreamPalettes());
     m_FactoryTheme = m_FactoryThemes.front();
     m_WorkingTheme = m_FactoryTheme;
@@ -2388,7 +2388,7 @@ bool AppearanceManager::Load() {
     m_BackgroundImageRuntimeStatus.clear();
     m_ThemeTransitionActive = false;
 
-    if (!LoadAppearanceLibrary(m_Library)) {
+    if (!LoadAppearanceLibrary(GetSettingsPath(), m_Library, saveMigration)) {
         m_Library = MakeFirstRunAppearanceLibrary();
         m_CreamVariantThemes=MakeCreamThemes(m_Library.creamVariants);
     PreviewCreamPalette(m_Library.savedCreamPalette);

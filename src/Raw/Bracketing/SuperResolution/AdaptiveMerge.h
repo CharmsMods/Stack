@@ -7,7 +7,7 @@ namespace Raw::Bracketing::Sr {
 // spatial moments with those same shares before evaluating subpixel support.
 // One capture in each of several exposure groups can collectively resolve colour.
 inline void ResolveAdaptiveGroups(const std::vector<std::vector<PixelAccumulator>>& groups,
-    std::size_t p,float confidence,std::array<Pixel,4>& color) {
+    std::size_t p,float confidence,std::array<Pixel,4>& color,const std::array<double,64>* edgeRisk=nullptr) {
     PixelAccumulator pooled;pooled.kernel=groups.front()[p].kernel;pooled.broadKernel=groups.front()[p].broadKernel;
     for(unsigned c=0;c<3;++c) {
         if(!color[c].valid||color[c].fallback)return;
@@ -34,10 +34,16 @@ inline void ResolveAdaptiveGroups(const std::vector<std::vector<PixelAccumulator
         auto& o=color[c];o.value=channels[c].value;o.support=channels[c].support;
         o.measurementVariance=channels[c].variance;o.uncertaintyVariance=channels[c].uncertainty;
         o.variance=o.measurementVariance+o.uncertaintyVariance;
-        if(alpha<=0)continue;
-        for(std::size_t g=0;g<groups.size();++g)if(o.actual[g]>0) {
+        if(alpha>0)for(std::size_t g=0;g<groups.size();++g)if(o.actual[g]>0) {
             const auto& v=groups[g][p];
             o.actual[g]*=1-alpha+alpha*v.narrow[c].weight/(v.broad[c].weight*pooled.narrow[c].weight);
+        }
+        if(edgeRisk) {
+            // Pooled moments contain original sensor/registration statistics.
+            // Retain the separate cross-exposure model risk at the final shares.
+            for(std::size_t g=0;g<groups.size();++g)
+                o.uncertaintyVariance+=o.actual[g]*o.actual[g]*(*edgeRisk)[g];
+            o.variance=o.measurementVariance+o.uncertaintyVariance;
         }
     }
 }

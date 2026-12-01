@@ -97,6 +97,60 @@ bool ReducedMotion() {
     return Notifications::SystemReducedMotion();
 }
 
+GalleryButtonColors GalleryColors(ImVec4 surface, ImVec4 text) {
+    surface.w=1.f;
+    return {text, Header::Blend(surface,text,.065f), Header::Blend(surface,text,.14f),
+        Header::Blend(surface,text,.035f)};
+}
+
+bool GalleryCenteredButton(const char* id, const char* label, Icon icon, ImVec2 size,
+    bool selected, float unit, const GalleryButtonColors& colors) {
+    ImGui::PushStyleColor(ImGuiCol_Button, selected ? colors.selected : ImVec4(0,0,0,0));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, selected ? colors.selected : colors.hover);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, colors.selected);
+    const bool clicked=ImGui::Button(id,size);
+    ImGui::PopStyleColor(3);
+    if (!ImGui::IsItemVisible()) return clicked;
+    const auto lo=ImGui::GetItemRectMin(), hi=ImGui::GetItemRectMax();
+    const float width=hi.x-lo.x;
+    const float labelWidth=*label ? ImGui::CalcTextSize(label).x : 0.f;
+    const bool showLabel=*label && labelWidth+41*unit<=width;
+    if (!showLabel && *label && ImGui::IsItemHovered()) ImGui::SetTooltip("%s",label);
+    const float iconLeft=lo.x+(width-(showLabel ? labelWidth+25*unit : 17*unit))*.5f;
+    DrawIcon(icon,{iconLeft,(lo.y+hi.y-17*unit)*.5f},17*unit,ImGui::GetColorU32(colors.text));
+    if (showLabel) {
+        const ImVec2 textMin{iconLeft+26*unit,(lo.y+hi.y-ImGui::GetFontSize())*.5f};
+        const auto right=std::max(textMin.x,hi.x-10*unit);
+        ImGui::PushStyleColor(ImGuiCol_Text,colors.text);
+        ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(),textMin,{right,hi.y},right,label,nullptr,nullptr);
+        ImGui::PopStyleColor();
+    }
+    return clicked;
+}
+
+GalleryLayoutAction GalleryLayoutSwitch(bool grid, float width, float unit,
+    const GalleryButtonColors& colors, void (*itemSubmitted)(bool)) {
+    auto result=GalleryLayoutAction::None;
+    const auto origin=ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddRectFilled(origin,{origin.x+width,origin.y+36*unit},
+        ImGui::GetColorU32(colors.backing),7*unit);
+    ImGui::PushFont(nullptr,12*unit);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,5*unit);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,0.f);
+    const float half=std::max(1.f,(width-10*unit)*.5f);
+    ImGui::SetCursorScreenPos({origin.x+3*unit,origin.y+3*unit});
+    if (GalleryCenteredButton("##Grid","Grid",Icon::View,{half,30*unit},grid,unit,colors))
+        result=GalleryLayoutAction::Grid;
+    if (itemSubmitted) itemSubmitted(true);
+    ImGui::SetCursorScreenPos({origin.x+7*unit+half,origin.y+3*unit});
+    if (GalleryCenteredButton("##Filmstrip","Filmstrip",Icon::Filmstrip,{half,30*unit},!grid,unit,colors))
+        result=GalleryLayoutAction::Filmstrip;
+    if (itemSubmitted) itemSubmitted(false);
+    ImGui::PopStyleVar(2);
+    ImGui::PopFont();
+    return result;
+}
+
 bool IconButton(const char* label, Icon icon, bool selected, bool enabled) {
     const float unit = ImGui::GetFontSize() / 13.f;
     ImGui::PushID(label);

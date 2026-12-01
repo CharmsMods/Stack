@@ -157,7 +157,7 @@ void ExecuteWork(const std::shared_ptr<Work>& work,const Raw::OpenGlTaskExecutor
             for(const auto value:orientations)if(Raw::Bracketing::ResolveOrientation(recipe,value)!=
                 Raw::Bracketing::ResolveOrientation(recipe,*orientations.begin()))
                     throw std::runtime_error("Review the capture orientations before processing.");
-            if(recipe.reconstruction!=Raw::Bracketing::ReconstructionMode::Standard&&
+            if(!Raw::Bracketing::IsNativeBayerMode(recipe.reconstruction)&&
                recipe.reconstruction!=Raw::Bracketing::ReconstructionMode::Adaptive)
                 throw std::runtime_error("This bracket has manual reconstruction settings. Open it to continue.");
             if(provenance==set->settings.end()) {

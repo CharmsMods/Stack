@@ -1,0 +1,63 @@
+#pragma once
+
+#include "GalleryView.h"
+#include <unordered_map>
+
+namespace Stack::RawWorkspace { enum class RawGalleryFilmstripSortMode; }
+
+namespace Stack::BurstEngine {
+
+using GalleryOrder = RawWorkspace::RawGalleryFilmstripSortMode;
+using GalleryKeys = std::vector<std::string>;
+
+struct GalleryPresentation {
+    std::vector<GalleryItem> items;
+    std::vector<unsigned> itemIds;
+    std::unordered_map<std::filesystem::path, int> positions;
+    GalleryKeys sourceKeys;
+    int lastOutput = -1;
+    int outputCount = 0;
+    void Prepare();
+};
+
+// The immutable view records the exact order on screen when an edit was made.
+// A newer catalog can arrive while the edit is running.
+struct GalleryOrderEdit {
+    std::shared_ptr<const GalleryPresentation> visible;
+    GalleryKeys moving;
+    std::size_t insertion = 0;
+};
+
+struct GallerySortRequest {
+    std::shared_ptr<const FolderGalleryResult> catalog;
+    std::filesystem::path scope;
+    GalleryOrder order;
+    bool includeSubfolders = true;
+    std::shared_ptr<const GalleryKeys> custom;
+    std::shared_ptr<const GalleryOrderEdit> edit;
+    bool usePreferences=false, commitPreferences=false;
+};
+
+struct GallerySortResult {
+    std::shared_ptr<const GalleryPresentation> display;
+    std::shared_ptr<const GalleryKeys> custom;
+    std::string error;
+    std::optional<GalleryOrder> appliedOrder;
+};
+
+// At most one running operation and one replaceable request. The worker never
+// touches the ImGui view or selection.
+class GallerySort {
+public:
+    GallerySort();
+    ~GallerySort();
+    void SetWake(std::function<void()> wake);
+    void Request(GallerySortRequest request);
+    void Retire(std::shared_ptr<const GalleryPresentation> old);
+    std::optional<GallerySortResult> Take();
+private:
+    struct Worker;
+    std::unique_ptr<Worker> worker_;
+};
+
+} // namespace Stack::BurstEngine

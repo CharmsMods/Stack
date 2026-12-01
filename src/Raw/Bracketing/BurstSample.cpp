@@ -7,6 +7,7 @@ namespace Raw::Bracketing {
 Observation ReadBurstSample(const PreparedDataset& data,const PreparedSource& source,
     PreparedTileSampler& sampler,unsigned x,unsigned y,double pilot,std::string& error,
     const Mfd::RawSignalGradient* sceneGradient,bool native) {
+    if(!source.reviewExclusions.empty()&&source.Excluded(x,y))return {};
     Mfd::CfaLayout layout;Mfd::CfaLayout::TryCreate(source.frame.activeCfaPattern,layout);
     const bool reference=&source==&data.sources[data.origin];
     if(!reference&&(source.alignmentDiagnostic.model!=CaptureAlignment::Model::Identity||source.alignmentDiagnostic.localApplied))

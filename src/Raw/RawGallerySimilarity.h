@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+namespace Raw { struct RawMetadata; }
+
 namespace Stack::RawWorkspace {
 
 inline constexpr int kRawGallerySimilarityDescriptorVersion = 2;
@@ -46,6 +48,8 @@ struct RawGallerySimilarityInput {
     std::int64_t captureTimestamp = 0;
     GalleryCaptureMetadata capture;
 };
+
+GalleryCaptureMetadata BuildGalleryCaptureMetadata(const Raw::RawMetadata& metadata);
 
 struct RawGallerySimilarityStack {
     std::string folderKey;
@@ -222,6 +226,10 @@ std::vector<RawGallerySimilarityStack> BuildRawGallerySimilarityStacks(
 
 std::vector<RawGallerySimilarityStack> BuildRawGallerySimilarityStacks(
     const std::vector<RawGallerySimilarityInput>& inputs,
+    const std::function<bool()>& shouldCancel);
+
+// Explicit Burst selections may have no capture clock, camera name or exposure tags.
+std::vector<RawGallerySimilarityStack> GroupSelectedBurstPixels(const std::vector<RawGallerySimilarityInput>&,
     const std::function<bool()>& shouldCancel);
 
 RawGallerySimilarityResult BuildRawGallerySimilarityResult(

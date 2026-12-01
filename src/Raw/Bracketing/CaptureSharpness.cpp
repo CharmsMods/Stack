@@ -53,7 +53,7 @@ bool MeasureCaptureSharpness(const ProcessingRequest& request,PreparedDataset& d
     const auto& origin=data.sources[data.origin];Mfd::CfaLayout layout;
     if(!Mfd::CfaLayout::TryCreate(origin.frame.activeCfaPattern,layout)) return false;
     struct Anchor {Mfd::RawCoordinate coordinate;double detailEnergy;};std::vector<Anchor> anchors;
-    PreparedTileSampler sampler(data.directory,12);
+    PreparedTileSampler sampler(data.OpenTileCache(),12);
     const unsigned stride=std::max(24u,static_cast<unsigned>(std::sqrt(double(data.width)*data.height/384))/2*2);
     for(unsigned y=12;y+12<data.height;y+=stride) for(unsigned x=12;x+12<data.width;x+=stride) {
         if(request.shouldCancel&&request.shouldCancel()) {error="Canceled";return false;}

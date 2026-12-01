@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -132,6 +133,16 @@ public:
         const std::string& cacheKey,
         const PreparedRawTile& tile,
         std::string* error = nullptr) = 0;
+
+    // An immutable lease stays valid across eviction or a later write.
+    virtual TileCacheReadStatus ReadShared(
+        const std::string& key, std::uint32_t x, std::uint32_t y,
+        std::shared_ptr<const PreparedRawTile>& out, std::string* error) {
+        auto tile = std::make_shared<PreparedRawTile>();
+        const auto status = Read(key, x, y, *tile, error);
+        if (status == TileCacheReadStatus::Hit) out = std::move(tile);
+        return status;
+    }
 };
 
 class MemoryNormalizedTileCache final : public NormalizedTileCache {
@@ -244,6 +255,11 @@ TileCacheReadStatus ReadPreparedTile(
     std::uint32_t tileY,
     PreparedRawTile& tile,
     std::string* error = nullptr);
+
+TileCacheReadStatus ReadPreparedTile(
+    const PreparedRawFrame& frame, NormalizedTileCache& cache,
+    std::uint32_t tileX, std::uint32_t tileY,
+    std::shared_ptr<const PreparedRawTile>& tile, std::string* error = nullptr);
 
 bool EvaluatePointwiseGain(
     const RawMetadata& metadata,

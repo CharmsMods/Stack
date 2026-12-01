@@ -14,7 +14,7 @@ struct NeutralGuideTile { unsigned left=0,top=0,width=0,height=0; };
 inline bool BuildNeutralGuideTile(const BracketingRecipe& recipe,const LuminanceTransform& luminance,
     const NeutralGuideTile& tile,unsigned cellWidth,const std::vector<std::vector<Observation>>& observations,
     std::vector<float>& guideEv,std::array<float,256>& counts,std::vector<double>& histogram,std::string& error,
-    SceneColorEvidence::Tile* sceneColor=nullptr) {
+    SceneColorEvidence::Tile* sceneColor=nullptr,const HdrExposureSet* exposures=nullptr) {
     const auto groups=recipe.groups.size();
     const auto pixels=std::uint64_t(tile.width)*tile.height;
     if(!groups||groups>Pixel{}.actual.size()||observations.size()!=groups||!cellWidth||!tile.width||!tile.height||
@@ -32,7 +32,7 @@ inline bool BuildNeutralGuideTile(const BracketingRecipe& recipe,const Luminance
         std::array<double,4> cell{};
         std::fill(weights.begin(),weights.end(),0.0);
         GatherColorCell(observations,std::size_t(y)*tile.width+x,tile.width,colorInput);
-        const auto color=BlendColor(colorInput,{},recipe);
+        const auto color=BlendColor(colorInput,{},recipe,4,exposures);
         if(sceneColor)sceneColor->Add(tile.left+x,tile.top+y,
             SceneColorEvidence::Estimate(colorInput,color,recipe,luminance.channels));
         for(unsigned c=0;c<4;++c) {

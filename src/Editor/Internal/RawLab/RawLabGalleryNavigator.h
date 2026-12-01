@@ -50,6 +50,7 @@ private:
     float m_Unit = 1.f;
     bool m_PaletteReady = false;
     std::array<ImVec4, 3> m_PaletteInputs{};
-    ImVec4 m_Surface{}, m_Text{}, m_Secondary{}, m_Hover{}, m_Selected{}, m_Control{};
+    ImVec4 m_Surface{}, m_Secondary{};
+    LibraryUi::GalleryButtonColors m_Buttons;
 };
 } // namespace Stack::Editor::RawLabInternal

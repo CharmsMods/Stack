@@ -32,5 +32,8 @@ struct Result {
 // once. A process-client lease or serialized mosaic alone is insufficient.
 // No project, editor, active-tab or preview image dependency.
 Result Write(const Raw::Bracketing::BracketingResult&, const Request&);
+// Samples are calibrated camera RGB, before white balance, in sensor orientation.
+Result WriteLinearDng(const Raw::RawMetadata&, unsigned width, unsigned height,
+    const std::vector<float>& cameraRgb, const std::string& description, const Request&);
 const char* Extension(Format);
 }

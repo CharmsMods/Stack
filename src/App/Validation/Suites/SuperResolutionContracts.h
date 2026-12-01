@@ -119,7 +119,7 @@ inline void RawHandoff(const std::shared_ptr<const Raw::RawImageData>& raw,nlohm
 inline void Validate(const std::filesystem::path& root,nlohmann::json& report) {
     MemoryPlanning();report["memoryPlanningPassed"]=true;
     auto request=Request(root/"synthetic-prepared");std::string error;
-    for(auto mode:{ReconstructionMode::Standard,
+    for(auto mode:{ReconstructionMode::NativeDenoise,ReconstructionMode::Adaptive,ReconstructionMode::Standard,
         ReconstructionMode::SuperResolution1x,ReconstructionMode::SuperResolution2x}) {
         request.recipe.reconstruction=mode;BracketingRecipe restored;
         Check(Deserialize(Serialize(request.recipe),restored,error)&&Identity(restored)==Identity(request.recipe),"SR recipe round trip");

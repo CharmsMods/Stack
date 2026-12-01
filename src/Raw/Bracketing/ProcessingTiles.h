@@ -21,18 +21,16 @@ bool ProcessTiles(const ProcessingRequest& request,const PreparedDataset& data,
     const std::size_t total=static_cast<std::size_t>(origin.tileColumns)*origin.tileRows;
     if(!total) {error="The prepared bracket contains no output tiles.";return false;}
     const std::uint64_t perWorker=GroupWorkerBytes(request.recipe.groups.size(),origin.tileRawPixels,
-        data.sources.size(),request.memoryBudgetBytes);
+        data.sources.size(),request.memoryBudgetBytes,request.recipe.reconstruction!=ReconstructionMode::NativeDenoise);
     const auto reserve=GroupOutputReserveBytes(static_cast<std::uint64_t>(data.width)*data.height)+
         SceneColorEvidence::WorkingBytes(data.width,data.height,origin.tileRawPixels);
-    if(!GroupWorkerFits(request.memoryBudgetBytes,reserve,perWorker)) {
+    const auto workers=GroupWorkerCount(request,total,reserve,perWorker);
+    if(!workers) {
         constexpr std::uint64_t mib=1024ull*1024;
         error="Full-resolution output and one group-processing worker need approximately "+
             std::to_string((reserve+perWorker+mib-1)/mib)+" MiB; the processing budget is "+
             std::to_string(request.memoryBudgetBytes/mib)+" MiB.";return false;
     }
-    const auto workers=std::min<std::size_t>({total,
-        ResolveBracketingWorkerCount(request.memoryBudgetBytes,request.workerCount),
-        static_cast<std::size_t>((request.memoryBudgetBytes-reserve)/perWorker)});
     std::size_t completed=0;
     std::mutex errorMutex,progressMutex;
     const bool success=ProcessParallelIndices(total,workers,request.shouldCancel,[&](std::size_t index) {

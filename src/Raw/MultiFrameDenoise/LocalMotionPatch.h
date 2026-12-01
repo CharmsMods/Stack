@@ -79,12 +79,12 @@ enum class PatchEvaluation {
     PhysicalOnFixedSupport
 };
 
-// An exceeded limit is only a lower-bound certificate: some measurements may
-// not have been visited or may be unavailable. The denominator is always the
-// complete fixed-support count, and unseen Huber losses have a lower bound of
-// zero. Never expose this partial sum as a complete valid patch score.
+// Unvisited Huber losses are nonnegative. Fixed objectives use the frozen
+// support count. Native ranking uses an upper bound on its final valid count.
+// A partial score is never a complete valid patch.
 struct PatchCostLimit {
     double maximumMeanCost = std::numeric_limits<double>::infinity();
+    bool requireNativeCoverage = false;
     bool exceeded = false;
     bool unavailable = false;
 };

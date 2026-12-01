@@ -6,6 +6,7 @@
 #include "ProcessingTiles.h"
 #include "TemporalGpu.h"
 #include "SuperResolution/Reconstruction.h"
+#include "ReviewEvidence.h"
 #include "SuperResolution/AdaptiveResolution.h"
 #include "Panorama/Panorama.h"
 #include "Depth/Depth.h"
@@ -14,6 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -76,6 +78,7 @@ Preview ReblendPreviewImpl(SourcePreview&& source,const BracketingRecipe& recipe
     out.contributions.assign(pixels*n,0);out.requested.assign(pixels*n,0);
     out.diagnostics.assign(pixels,0);
     const auto colorChannels=PrepareColorChannels(out.metadata);
+    const auto* exposures=analysis.prepared?&analysis.prepared->hdrExposures:nullptr;
     std::vector<std::array<double,4>> sources(includeSourceMeasurements?n:0);
     ColorObservations input;
     for(auto& site:input)site.resize(n);
@@ -96,7 +99,7 @@ Preview ReblendPreviewImpl(SourcePreview&& source,const BracketingRecipe& recipe
                 if(includeSourceMeasurements)sources[g][c]=v.support>0?v.value:v.fallback;
             }
         }
-        const auto color=BlendColor(input,shares,recipe);
+        const auto color=BlendColor(input,shares,recipe,4,exposures);
         for(unsigned c=0;c<4;++c) {
             const auto& blended=color[c];cell[c]=blended.value;
             out.diagnostics[p]|=(blended.fallback?Preview::Fallback:0)|
@@ -180,14 +183,20 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
         analysis->identity=AnalysisIdentity(request);
         const bool reusePrepared=request.analysis&&request.analysis->identity==analysis->identity&&request.analysis->prepared;
         const bool reuseGuide=reusePrepared&&request.analysis->sceneColorGuide;
+        const auto workingBudget=request.memoryBudgetBytes;
+        auto tileCache=reusePrepared?request.analysis->prepared->sharedTiles:
+            std::make_shared<SharedPreparedTiles>(request.cacheDirectory);
+        std::optional<SharedPreparedTiles::Job> tileJob;
+        if(tileCache)tileJob.emplace(*tileCache);
         if(reusePrepared) *analysis=*request.analysis;
         else {
             auto prepared=std::make_shared<PreparedDataset>();
+            prepared->sharedTiles=tileCache;
             prepared->combiningGpu=std::make_shared<TemporalGpu>(request);
             if(!prepared->combiningGpu->Ready(error))return fail(error);
             if(!Prepare(request,*prepared,analysis->diagnostics,error)) return fail(error);
             analysis->prepared=prepared;
-            analysis->depth=prepared->depth;
+            analysis->depth=prepared->depth;analysis->review=prepared->review;
             analysis->stageSeconds=prepared->stageSeconds;
             for(const auto& s:prepared->sources) {
                 s.original->exposureScale=s.scale;
@@ -198,6 +207,10 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
                 analysis->alignments[s.id]=s.alignmentDiagnostic;
                 if(s.alignmentInspection) analysis->alignmentInspection[s.id]=s.alignmentInspection;
             }
+        }
+        if(request.reviewOnly&&request.preparationOnly){
+            if(tileCache)analysis->diagnostics.push_back(tileCache->Report());
+            result.status=BracketingResult::Status::Completed;result.message="Burst review ready.";return result;
         }
         const auto& data=*analysis->prepared;
         if(!data.combiningGpu||!data.combiningGpu->Ready(error))
@@ -212,13 +225,26 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
             request.recipe.alignmentMode==AlignmentMode::AutomaticLocal);
         const std::uint64_t tileBytes=static_cast<std::uint64_t>(origin.frame.tileRawPixels)*origin.frame.tileRawPixels*(groups*(sizeof(Observation)+2*sizeof(double))+80);
         const auto colorWorkingBytes=SceneColorEvidence::WorkingBytes(data.width,data.height,origin.frame.tileRawPixels);
+        if(tileCache) {
+            const auto oneWorker=GroupWorkerBytes(groups,origin.frame.tileRawPixels,data.sources.size(),workingBudget,
+                request.recipe.reconstruction!=ReconstructionMode::NativeDenoise);
+            const auto groupMinimum=GroupOutputReserveBytes(pixels)+colorWorkingBytes+oneWorker;
+            // The GPU reserves at most one quarter of the job, capped at 512 MiB.
+            // Keep that allowance and at least one full-quality host worker.
+            tileCache->ReserveAlongside(workingBudget,std::max<std::uint64_t>(groupMinimum,
+                std::min<std::uint64_t>(workingBudget,2ull*1024*1024*1024)));
+            if(!reusePrepared)tileCache->SetLimit(tileCache->Resident());
+            request.memoryBudgetBytes-=tileCache->Limit();
+            analysis->estimatedPeakResidentBytes+=tileCache->Limit();
+        }
         if(pixels>std::numeric_limits<std::size_t>::max()/32 ||
            static_cast<long double>(pixels)*36+tileBytes+colorWorkingBytes+32ull*1024*1024>request.memoryBudgetBytes)
             return fail("The output and tile buffers exceed the available bracketing memory budget.");
         const unsigned cellWidth=data.width/2,cellHeight=data.height/2;
         auto groupRequest=request;
-        ResolveGroupReconstruction(groupRequest.recipe,request.recipe.reconstruction==ReconstructionMode::Standard);
         const bool adaptive=request.recipe.reconstruction==ReconstructionMode::Adaptive;
+        const bool nativeFirst=adaptive&&request.recipe.smoothing==BurstSmoothing::NoiseAdaptive;
+        ResolveGroupReconstruction(groupRequest.recipe,nativeFirst||IsNativeBayerMode(request.recipe.reconstruction));
         const auto buildGuide=[&](double begin,double span) {
             analysis->guideEv.clear();analysis->suggestion.clear();analysis->histogram.fill(0);
             analysis->diagnostics.erase(std::remove_if(analysis->diagnostics.begin(),analysis->diagnostics.end(),
@@ -248,7 +274,7 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
                     const auto start=std::chrono::steady_clock::now();
                     const bool success=BuildNeutralGuideTile(request.recipe,guideLuminance,bounds(tx,ty),cellWidth,
                         observations,analysis->guideEv,tileCounts[index],tileHistograms[index],tileError,
-                        buildColor?&colorTiles[index]:nullptr);
+                        buildColor?&colorTiles[index]:nullptr,&data.hdrExposures);
                     tileGuideSeconds[index]=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
                     return success;
                 },error)) return false;
@@ -280,7 +306,9 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
             analysis->stageSeconds["group_neutral_guide_worker_seconds"]=guideWorkerSeconds;
             const auto guideStart=std::chrono::steady_clock::now();
             if(std::count_if(data.sources.begin(),data.sources.end(),[](const auto& source){return source.enabled;})>1)
-                analysis->diagnostics.push_back("Temporal merge. Local detail uses agreement across at least three captures. Additional RAW denoising is editable.");
+                analysis->diagnostics.push_back(request.recipe.reconstruction==ReconstructionMode::NativeDenoise?
+                    "Temporal merge. Native Bayer output with extra detail search off.":
+                    "Temporal merge. Local detail uses agreement across at least three captures. Additional RAW denoising is editable.");
             // Keep the existing ordered presentation stages, but do not reread
             // group/RAW cache payloads merely to display the completed guide.
             if(!ProcessTiles(groupRequest,data,begin+.825*span,.175*span,"Finalizing neutral guide",ProcessingStage::Guide,
@@ -320,8 +348,8 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
         };
         if(!reuseGuide&&!buildGuide(.52,adaptive?.20:.40))return fail(error);
         if(adaptive) {
-            // Score the original SR guide, including its HDR shares. Only a native
-            // decision needs a different set of group measurements for publication.
+            // Locate candidate regions in the first guide, then test detail against the
+            // original samples. The common native outcome keeps its prepared tiles.
             if(!analysis->resolutionDecision) {
                 auto decision=std::make_shared<Sr::ScaleEvidence>();
                 ProcessingTimer timer(analysis->stageSeconds,"adaptive_resolution_evidence");
@@ -330,14 +358,16 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
                    !Sr::MeasureResolution(request,*analysis,*decision,error))return fail(error);
                 analysis->resolutionDecision=decision;
             }
-            if(!analysis->resolutionDecision->reconstruct) {
+            const bool nativeResult=!analysis->resolutionDecision->reconstruct;
+            if(nativeFirst!=nativeResult) {
                 groupRequest.recipe=request.recipe;
-                ResolveGroupReconstruction(groupRequest.recipe,true);
+                ResolveGroupReconstruction(groupRequest.recipe,nativeResult);
                 const auto enabled=std::count_if(data.sources.begin(),data.sources.end(),[](const auto& s){return s.enabled;});
                 if(!reuseGuide&&enabled>1&&!buildGuide(.72,.20))return fail(error);
             }
         }
         if(request.preparationOnly) {
+            if(tileCache)analysis->diagnostics.push_back(tileCache->Report());
             result.status=BracketingResult::Status::Completed;
             result.message="Bracket inspection ready.";
             return result;
@@ -374,12 +404,15 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
             for(unsigned y=0;y<tile.extent.height;y+=2) for(unsigned x=0;x<tile.extent.width;x+=2) {
                 const auto cx=(tile.originX+x)/2,cy=(tile.originY+y)/2;
                 const double ev=analysis->guideEv[cy*cellWidth+cx];
-                Evaluate(request.recipe.automatic?analysis->suggestion:request.recipe.knots,ev,shares);
                 const bool keep=cx%stride==0&&cy%stride==0;
+                // Multi-exposure Auto uses local measurements. Its curve is
+                // displayed only at retained preview/evidence points.
+                if(!request.recipe.automatic||groups==1||(keep&&request.evidenceStream))
+                    Evaluate(request.recipe.automatic?analysis->suggestion:request.recipe.knots,ev,shares);
                 const auto previewIndex=(cy/stride)*preview.width+cx/stride;
                 if(keep) preview.guideEv[previewIndex]=static_cast<float>(ev);
                 GatherColorCell(observations,y*tile.extent.width+x,tile.extent.width,colorInput);
-                const auto color=BlendColor(colorInput,shares,request.recipe);
+                const auto color=BlendColor(colorInput,shares,request.recipe,4,&data.hdrExposures);
                 for(unsigned c=0;c<4;++c) {
                     const auto p=(y+c/2)*tile.extent.width+x+c%2;
                     for(std::size_t g=0;g<groups;++g) {
@@ -466,6 +499,13 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
         const auto enabled=std::count_if(data.sources.begin(),data.sources.end(),[](const auto& s){return s.enabled;});
         result.message=enabled==1?"Single capture contribution. No multi-frame noise reduction or additional recovered dynamic range.":"Bracket ready.";
         auto reconstructionRequest=request;
+        if(tileCache && !IsNativeBayerMode(request.recipe.reconstruction) &&
+            !(adaptive && analysis->resolutionDecision && !analysis->resolutionDecision->reconstruct)) {
+            // Give an RGB reconstruction its existing independent memory plan.
+            // Native results can still use resident reference taps for review.
+            tileCache->SetLimit(0);
+            reconstructionRequest.memoryBudgetBytes=workingBudget;
+        }
         reconstructionRequest.reportProgress=submittedRequest.reportProgress;
         if(!ReconstructSuperResolution(reconstructionRequest,result,*analysis,error)) return fail(error);
         if(analysis->depth) {
@@ -478,6 +518,8 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
                 result.message+=" "+result.raw->reconstructionDepth->message;
             }
         }
+        FinishBurstReview(request,result,data);
+        if(tileCache)analysis->diagnostics.push_back(tileCache->Report());
         return result;
     } catch(const std::exception& e) {return fail(std::string("Bracketing failed: ")+e.what());}
     catch(...) {return fail("Bracketing failed with an unknown processing error.");}

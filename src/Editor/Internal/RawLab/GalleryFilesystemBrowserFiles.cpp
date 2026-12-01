@@ -2,6 +2,7 @@
 #include "GalleryFilesystemBrowserState.h"
 
 #include "App/PlatformHelpers.h"
+#include "App/AppPaths.h"
 #include "Async/TaskSystem.h"
 #include "Persistence/ProjectIndex.h"
 #include "Persistence/ProjectStore.h"
@@ -137,7 +138,11 @@ struct GalleryFilesystemBrowser::FileSession {
 };
 
 GalleryFilesystemBrowser::GalleryFilesystemBrowser()
-    : files_(std::make_shared<FileSession>()), state_(std::make_shared<State>()) {}
+    : files_(std::make_shared<FileSession>()) {}
+
+void GalleryFilesystemBrowser::Open(const fs::path& current) {
+    OpenView(current, AppPaths::GetCacheDirectory() / "FolderSearch");
+}
 
 bool GalleryFilesystemBrowser::FileOperationBusy() const { return files_->busy; }
 bool GalleryFilesystemBrowser::FileInputAvailable() const {
@@ -194,7 +199,10 @@ void GalleryFilesystemBrowser::PumpFiles(Action& changed) {
     for (auto& location : s.history) location = BrowserFiles::RemapLocation(location, changed.changes);
     s.motion.Stop();
     s.CancelGridInput(true);
-    s.InvalidatePreviews(changed.changes);
+    s.InvalidatePreviews([&](const fs::path& path) {
+        return std::any_of(changed.changes.begin(), changed.changes.end(),
+            [&](const auto& change) { return BrowserFiles::AffectsLocation(change, path); });
+    });
     std::unordered_set<std::wstring> parents, items;
     for (const auto& change : changed.changes) {
         for (const auto* path : {&change.from, &change.to}) {

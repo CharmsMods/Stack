@@ -207,6 +207,7 @@ struct LocalMotionGrid {
     std::uint64_t structuredCount = 0u;
     std::uint64_t flatSafeCount = 0u;
     std::uint64_t rejectedCount = 0u;
+    std::uint64_t prunedVerificationRivals = 0u;
     std::vector<MotionNode> nodes;
 };
 

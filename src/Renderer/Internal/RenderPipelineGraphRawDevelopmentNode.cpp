@@ -974,10 +974,9 @@ RenderPipeline::GraphNodeRenderResult RenderPipeline::RenderRawDevelopmentGraphN
             }
         }
     } else {
-        const bool aiDenoiseMethod =
-            rgbDenoiseSettings.method !=
-            Stack::RawRecipe::RawRgbDenoiseMethod::ClassicalMultiscaleV1;
-        if (aiDenoiseMethod) {
+        // Legacy packages carry a separately validated service manifest.
+        // Downloaded weights are verified by their own inference host.
+        if (Stack::Restormer::IsAiMethod(rgbDenoiseSettings.method)) {
             const Stack::Restormer::ValidationResult package =
                 Stack::Restormer::Client::Instance().Validate(
                     rgbDenoiseSettings);
@@ -1080,16 +1079,16 @@ RenderPipeline::GraphNodeRenderResult RenderPipeline::RenderRawDevelopmentGraphN
                         rgbDenoiseSettings.diagnosticMode !=
                             Stack::RawRecipe::RawDenoiseDiagnosticMode::None;
                     if (aiMethod && denoiseRequested) {
-                        neutralTexture = 0;
-                        neutralWidth = 0;
-                        neutralHeight = 0;
+                        if (cancellationRequested()) return result;
+                        const std::string error = m_RawRgbDenoiseState->error.empty()
+                            ? "RGB model inference failed."
+                            : m_RawRgbDenoiseState->error;
+                        recordFailure(error);
                         std::cerr
-                            << "[RAW] Restormer RGB denoise blocked RAW "
+                            << "[RAW] RGB model denoise blocked RAW "
                             << "Development node " << node.nodeId << ": "
-                            << (m_RawRgbDenoiseState->error.empty()
-                                ? "external model inference failed"
-                                : m_RawRgbDenoiseState->error)
-                            << "\n";
+                            << error << "\n";
+                        return result;
                     } else {
                         neutralTexture = baseTexture;
                         neutralWidth = m_Width;

@@ -100,7 +100,8 @@ void WriteBracketEvidence(const Raw::Bracketing::ProcessingRequest& request,
             ColorObservations samples;
             GatherColorCell(groups,((py&~1u)-groupTile.originY)*groupTile.extent.width+(px&~1u)-groupTile.originX,groupTile.extent.width,samples);
             const auto ev=result.analysis->guideEv[(py/2)*(data.width/2)+px/2];
-            const auto blend=BlendColor(samples,Evaluate(request.recipe.automatic?result.analysis->suggestion:request.recipe.knots,ev),request.recipe)[(py%2)*2+px%2];
+            const auto blend=BlendColor(samples,Evaluate(request.recipe.automatic?result.analysis->suggestion:request.recipe.knots,ev),
+                request.recipe,4,&data.hdrExposures)[(py%2)*2+px%2];
             if(!nativeMosaic)baseline[std::size_t(y)*size+x]=static_cast<float>(blend.value);
             for(std::size_t g=0;g<groups.size();++g) {
                 groupValues[g*count+std::size_t(y)*size+x]=static_cast<float>(groups[g][q].value);

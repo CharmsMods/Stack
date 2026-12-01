@@ -62,7 +62,7 @@ Json Request(const ProcessingRequest& r){
     if(r.decode)throw std::runtime_error("Custom decoder callbacks cannot cross the burst process boundary. Use explicit RAW source files or engine-side validation.");
     Json j={{"version",r.version},{"recipe",Serialize(r.recipe)},{"cacheDirectory",PathText(r.cacheDirectory)},
         {"memoryBudgetBytes",r.memoryBudgetBytes},{"automaticMemoryBudget",r.automaticMemoryBudget},
-        {"maximumOutputDimension",r.maximumOutputDimension},{"preparationOnly",r.preparationOnly},{"workerCount",r.workerCount},
+        {"maximumOutputDimension",r.maximumOutputDimension},{"preparationOnly",r.preparationOnly},{"reviewOnly",r.reviewOnly},{"workerCount",r.workerCount},
         {"preferGpuRegistration",r.preferGpuRegistration},{"preferGpuCombining",r.preferGpuCombining},{"presentationPass",r.presentationPass},
         {"progress",bool(r.reportProgress)},{"presentation",bool(r.reportPresentation)}};
     j["sources"]=Json::array();for(const auto& s:r.sources)j["sources"].push_back({{"frameId",s.frameId},{"sha256",s.sha256},
@@ -81,7 +81,7 @@ ProcessingRequest Request(const Json& j){
     if(!Deserialize(j.at("recipe"),r.recipe,error))throw std::runtime_error(error);
     r.cacheDirectory=TextPath(j.at("cacheDirectory"));r.memoryBudgetBytes=j.at("memoryBudgetBytes");
     r.automaticMemoryBudget=j.at("automaticMemoryBudget");r.maximumOutputDimension=j.at("maximumOutputDimension");
-    r.preparationOnly=j.at("preparationOnly");r.workerCount=j.at("workerCount");r.preferGpuRegistration=j.at("preferGpuRegistration");r.preferGpuCombining=j.value("preferGpuCombining",true);r.presentationPass=j.at("presentationPass");
+    r.preparationOnly=j.at("preparationOnly");r.reviewOnly=j.value("reviewOnly",false);r.workerCount=j.at("workerCount");r.preferGpuRegistration=j.at("preferGpuRegistration");r.preferGpuCombining=j.value("preferGpuCombining",true);r.presentationPass=j.at("presentationPass");
     if(j.at("sources").size()>100000)throw std::runtime_error("Too many burst source files.");
     for(const auto& s:j.at("sources"))r.sources.push_back({s.at("frameId"),s.at("sha256"),s.at("bytes"),TextPath(s.at("path")),s.at("displayName")});
     if(j.contains("alignmentProposals")) {
@@ -129,13 +129,20 @@ Raw::Bracketing::Preview Preview(const Json& j){
     if(values.size()!=flags.size()*8)throw std::runtime_error("Invalid burst preview samples.");p.samples.resize(flags.size());
     for(std::size_t i=0;i<flags.size();++i){const auto n=i*8;auto& s=p.samples[i];s.value=values[n];s.variance=values[n+1];s.headroom=values[n+2];s.support=values[n+3];s.fallback=values[n+4];s.exposure=values[n+5];s.measurementVariance=values[n+6];s.uncertaintyVariance=values[n+7];
         s.finite=(flags[i]&1)!=0;s.clipped=(flags[i]&2)!=0;s.localRejected=(flags[i]&4)!=0;s.fixedReference=(flags[i]&8)!=0;s.fallbackClipped=(flags[i]&16)!=0;
-        s.clippedReference=static_cast<ClippedReference>((flags[i]>>5)&3);}
+        if((flags[i]>>5)>unsigned(ClippedReference::BracketCompletion))throw std::runtime_error("Invalid burst highlight evidence.");
+        s.clippedReference=static_cast<ClippedReference>(flags[i]>>5);}
     for(const auto& [id,capture]:j.at("originals").items())p.originals[id]=Capture(capture);return p;
 }
 Json Analysis(const BracketingAnalysis& a){
     Json j={{"version",a.version},{"identity",a.identity},{"guideEv",Pack(a.guideEv)},{"histogram",a.histogram},
         {"diagnostics",a.diagnostics},{"relativeEv",a.relativeEv},{"calibratedEv",a.calibratedEv},{"noiseConfidence",a.noiseConfidence},
         {"estimatedPeakResidentBytes",a.estimatedPeakResidentBytes},{"stageSeconds",a.stageSeconds}};
+    if(a.review){
+        const auto& r=*a.review;auto& v=j["burstReview"];
+        v={{"width",r.width},{"height",r.height},{"set",r.set},{"gain",r.gain},{"orientation",r.orientation},{"candidate",r.candidate},{"overview",Pack(r.overview)},{"merged",Pack(r.merged)}};
+        v["cells"]=Json::array();for(const auto& c:r.cells)v["cells"].push_back({c.signature,c.confidence,c.suggested});
+        v["frames"]=Json::array();for(const auto& f:r.frames)v["frames"].push_back({f.id,f.name,Pack(f.valid),Pack(f.rgb)});
+    }
     j["suggestion"]=Json::array();for(const auto& k:a.suggestion)j["suggestion"].push_back({k.ev,k.incoming,k.outgoing,k.share,k.left,k.right});
     j["originals"]=Json::object();for(const auto& [id,c]:a.originals)if(c)j["originals"][id]=Capture(*c);
     j["alignments"]=Json::object();for(const auto& [id,c]:a.alignments)j["alignments"][id]={{"model",int(c.model)},{"accepted",c.accepted},
@@ -148,6 +155,25 @@ Json Analysis(const BracketingAnalysis& a){
 }
 std::shared_ptr<BracketingAnalysis> Analysis(const Json& j){
     auto a=std::make_shared<BracketingAnalysis>();a->version=j.at("version");a->identity=j.at("identity");a->guideEv=Unpack<float>(j.at("guideEv"));
+    if(j.contains("burstReview")){
+        const auto& v=j.at("burstReview");auto r=std::make_shared<BurstReview>();r->width=v.at("width");r->height=v.at("height");
+        if(!r->width||!r->height||r->width>24||r->height>24)throw std::runtime_error("Invalid review dimensions.");
+        const auto n=r->width*r->height,bytes=n*BurstReview::samples*BurstReview::samples*3;
+        r->set=v.at("set");r->gain=v.at("gain");r->orientation=v.at("orientation");r->candidate=v.at("candidate");r->overview=Unpack<std::uint8_t>(v.at("overview"));r->merged=Unpack<std::uint8_t>(v.at("merged"));
+        if(v.at("cells").size()!=n||r->candidate>=n||r->merged.size()!=bytes||r->orientation<1||r->orientation>8||r->overview.size()!=3*n*BurstReview::overviewScale*BurstReview::overviewScale)throw std::runtime_error("Incomplete burst review.");
+        for(const auto& c:v.at("cells")){
+            ReviewCell cell{c.at(0).get<std::array<float,3>>(),c.at(1).get<float>(),c.at(2).get<int>()};
+            if(cell.suggested < -1||cell.suggested>3||!std::isfinite(cell.confidence)||cell.confidence<0||cell.confidence>1||
+                !std::all_of(cell.signature.begin(),cell.signature.end(),[](float v){return std::isfinite(v);}))
+                throw std::runtime_error("Invalid burst review evidence.");
+            r->cells.push_back(cell);
+        }
+        for(const auto& f:v.at("frames")){
+            ReviewFrame frame;frame.id=f.at(0);frame.name=f.at(1);frame.valid=Unpack<std::uint8_t>(f.at(2));frame.rgb=Unpack<std::uint8_t>(f.at(3));
+            if(frame.valid.size()!=n||frame.rgb.size()!=bytes)throw std::runtime_error("Invalid review capture.");
+            r->frames.push_back(std::move(frame));
+        }a->review=std::move(r);
+    }
     a->histogram=j.at("histogram").get<std::array<float,256>>();a->diagnostics=j.at("diagnostics").get<std::vector<std::string>>();
     a->relativeEv=j.at("relativeEv").get<std::vector<double>>();a->calibratedEv=j.at("calibratedEv").get<std::map<std::string,double>>();
     a->noiseConfidence=j.at("noiseConfidence").get<std::map<std::string,std::string>>();a->estimatedPeakResidentBytes=j.at("estimatedPeakResidentBytes");a->stageSeconds=j.at("stageSeconds").get<std::map<std::string,double>>();

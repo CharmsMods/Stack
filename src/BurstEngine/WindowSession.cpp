@@ -1,0 +1,259 @@
+#include "WindowSession.h"
+#include "ProjectQueue.h"
+#include "SingleImageBatch.h"
+#include "OnlineDenoise/OnlineDenoiseModels.h"
+
+#include <algorithm>
+#include <set>
+#include <utility>
+
+namespace Stack::BurstEngine {
+namespace {
+bool Working(WindowPhase phase) {
+    return phase==WindowPhase::Queued || phase==WindowPhase::WaitingForMemory ||
+        phase==WindowPhase::Analyzing || phase==WindowPhase::Processing;
+}
+BatchOptions PersistentOptions(BatchOptions options) {
+    options.reviewOnly=false;
+    options.reviews.clear();
+    return options;
+}
+}
+
+WindowSession::WindowSession() : updateEvent_(CreateEventW(nullptr,FALSE,FALSE,nullptr)) {
+    if(!updateEvent_)throw std::runtime_error(WindowsError("Create Burst update event"));
+    queue_=std::make_unique<ProjectQueue>(updateEvent_.Get());
+}
+WindowSession::~WindowSession() { CancelAll(); queue_.reset(); }
+
+WindowState& WindowSession::AddProject() {
+    const auto id=nextId_++;
+    records_[id].index=projects_.size();
+    auto& project=projects_.emplace_back();
+    project.id=id;
+    return project;
+}
+const WindowState& WindowSession::State() const {
+    static const WindowState empty;
+    const auto it=records_.find(selected_);
+    return it==records_.end()?empty:projects_[it->second.index];
+}
+void WindowSession::SelectProject(std::uint64_t id) {
+    if(records_.count(id)){
+        selected_=id;
+        if(!Busy())workPhase_=State().phase;
+    }
+}
+void WindowSession::SetOptions(BatchOptions options) {
+    if(selected_&&!Working(State().phase))projects_[records_.at(selected_).index].options=PersistentOptions(std::move(options));
+}
+bool WindowSession::Busy() const {return Working(workPhase_);}
+bool WindowSession::CanStart() const {
+    return selected_ && records_.at(selected_).plan && !Working(State().phase);
+}
+bool WindowSession::Canceling() const {
+    const auto it=records_.find(selected_);
+    return it!=records_.end() && it->second.cancel && it->second.cancel->load(std::memory_order_relaxed);
+}
+std::vector<Raw::Bracketing::ReviewMark>& WindowSession::ReviewMarks(unsigned index) {
+    return projects_.at(records_.at(selected_).index).reviews.at(index).recipe.reviewMarks;
+}
+void WindowSession::Select(std::vector<std::filesystem::path> paths) {
+    AddSelection(std::move(paths),{},false);
+}
+void WindowSession::QueueSelection(std::vector<std::filesystem::path> paths,BatchOptions options) {
+    AddSelection(std::move(paths),std::move(options),true);
+}
+void WindowSession::QueueSingleImageDenoise(std::vector<std::filesystem::path> paths,std::string modelSha256,BatchOptions options) {
+    if(paths.empty())return;
+    const auto* model=OnlineDenoise::FindOnlineModel(modelSha256);
+    const auto recipe=model ? std::make_shared<const RawRecipe::RawRgbDenoiseRecipe>(SingleImageModelRecipe(modelSha256)) : nullptr;
+    const auto folders=std::make_shared<BatchOutputFolders>();
+    const auto less=[](const std::filesystem::path& a,const std::filesystem::path& b){
+        return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_LESS_THAN;
+    };
+    std::set<std::filesystem::path,decltype(less)> seen(less);
+    const auto pinned=PersistentOptions(std::move(options));
+    bool first=true;
+    for(auto& path:paths){
+        path=path.lexically_normal();
+        if(path.empty()||!seen.insert(path).second)continue;
+        auto& project=AddProject();
+        if(first){selected_=project.id;first=false;}
+        project.name=PathText(path.filename());
+        project.summary=model ? model->name : "Single-image denoise";
+        project.options=pinned;
+        project.options.formats={Output::Format::Dng};
+        project.sources.push_back(std::move(path));
+        project.denoiseModelSha256=modelSha256;
+        auto& record=records_.at(project.id);
+        record.folders=folders;
+        record.denoiseRecipe=recipe;
+        if(recipe)SubmitSingleImage(project.id);
+        else {
+            project.phase=WindowPhase::Failed;
+            project.status="Unknown single-image denoising model.";
+        }
+    }
+    if(!first){++assetsRevision_;RefreshWorkPhase();}
+}
+void WindowSession::SubmitSingleImage(std::uint64_t id) {
+    auto& record=records_.at(id);
+    auto& project=projects_[record.index];
+    project.phase=WindowPhase::Queued;project.fraction=0;project.status="Denoise queued";
+    project.retryDetail.clear();project.rows.clear();
+    record.cancel=std::make_shared<std::atomic_bool>(false);
+    ProjectTask task;task.id=id;task.paths=project.sources;task.options=project.options;
+    task.denoiseRecipe=record.denoiseRecipe;task.folders=record.folders;task.cancel=record.cancel;
+    queue_->Submit(std::move(task));
+}
+void WindowSession::RetrySingleImageDenoise() {
+    if(!selected_||Working(State().phase)||!records_.at(selected_).denoiseRecipe)return;
+    SubmitSingleImage(selected_);RefreshWorkPhase();
+}
+void WindowSession::AddSelection(std::vector<std::filesystem::path> paths,BatchOptions options,bool autoStart) {
+    if(paths.empty())return;
+    auto& project=AddProject();selected_=project.id;
+    project.name=PathText(paths.front().filename());project.sources=paths;project.options=PersistentOptions(std::move(options));
+    project.summary=std::to_string(paths.size())+" files selected";
+    project.status="Waiting to identify capture sets";project.phase=WindowPhase::Queued;
+    auto& record=records_.at(project.id);record.autoStart=autoStart;
+    record.folders=std::make_shared<BatchOutputFolders>();
+    record.cancel=std::make_shared<std::atomic_bool>(false);
+    ProjectTask task;task.id=project.id;task.paths=std::move(paths);task.cancel=record.cancel;
+    queue_->Submit(std::move(task));++assetsRevision_;RefreshWorkPhase();
+}
+void WindowSession::StartProject(std::uint64_t id,BatchOptions options) {
+    auto& record=records_.at(id);
+    auto& project=projects_[record.index];
+    if(!record.plan||Working(project.phase)||options.formats.empty())return;
+    project.options=PersistentOptions(options);
+    project.retryDetail.clear();
+    for(const auto& m:project.reviews)options.reviews[m.setIdentity]=m.recipe.reviewMarks;
+    project.phase=WindowPhase::Queued;project.status=options.reviewOnly?"Review queued":"Merge queued";project.fraction=0;
+    record.cancel=std::make_shared<std::atomic_bool>(false);
+    ProjectTask task;task.id=id;task.plan=record.plan;task.cancel=record.cancel;
+    task.folders=record.folders;task.options=std::move(options);
+    queue_->Submit(std::move(task));
+}
+void WindowSession::Start(BatchOptions options) {
+    if(CanStart()){StartProject(selected_,std::move(options));RefreshWorkPhase();}
+}
+void WindowSession::QueueAllReady(BatchOptions options) {
+    options=PersistentOptions(std::move(options));
+    for(const auto& project:projects_)if(project.phase==WindowPhase::Ready)StartProject(project.id,options);
+    RefreshWorkPhase();
+}
+void WindowSession::Cancel() {
+    if(!selected_)return;
+    auto& record=records_.at(selected_);
+    if(record.cancel)record.cancel->store(true,std::memory_order_relaxed);
+    queue_->Wake();
+}
+void WindowSession::CancelAll() {
+    for(auto& [id,record]:records_)if(record.cancel)record.cancel->store(true,std::memory_order_relaxed);
+    if(queue_)queue_->Wake();
+}
+void WindowSession::AdoptSelection(std::uint64_t id,SelectionResult plan) {
+    auto& record=records_.at(id);
+    auto& original=projects_[record.index];
+    // A cancel arriving after analysis finishes still prevents queued merges.
+    const bool canceled=plan.canceled||record.cancel->load(std::memory_order_relaxed);
+    record.cancel.reset();
+    if(canceled||!plan.error.empty()||plan.bursts.empty()){
+        original.phase=canceled?WindowPhase::Canceled:WindowPhase::Failed;
+        original.status=canceled?"Selection canceled":!plan.error.empty()?std::move(plan.error):"No compatible capture sets";
+        for(const auto& skipped:plan.skipped)original.rows.push_back({PathText(skipped.path.filename())+" / "+skipped.message,true});
+        return;
+    }
+    const BatchOptions options=original.options;
+    const bool autoStart=record.autoStart;
+    const auto folders=record.folders;
+    bool first=true;
+    for(auto& set:plan.bursts){
+        // Keep the original analysis row and ID for the first real project.
+        auto& project=first?projects_[record.index]:AddProject();
+        project.coverWidth=set.transposeForDisplay?set.height:set.width;
+        project.coverHeight=set.transposeForDisplay?set.width:set.height;
+        project.name=set.name;project.phase=WindowPhase::Ready;project.status="Ready to merge";project.fraction=0;
+        project.options=options;std::vector<std::filesystem::path> sources;project.rows.clear();
+        project.summary=std::to_string(set.sources.size())+" captures";
+        for(const auto& source:set.sources){
+            sources.push_back(source.path);project.rows.push_back({source.displayName});
+        }
+        if(project.sources!=sources){project.sources=std::move(sources);++project.assetsRevision;}
+        if(first)for(const auto& skipped:plan.skipped)project.rows.push_back({PathText(skipped.path.filename())+" / "+skipped.message,true});
+        auto single=std::make_shared<SelectionResult>();single->bursts.push_back(std::move(set));
+        auto& item=records_.at(project.id);item.plan=std::move(single);item.folders=folders;
+        if(autoStart)StartProject(project.id,options);
+        first=false;
+    }
+    ++assetsRevision_;
+}
+void WindowSession::RecordOutputs(WindowState& project,const std::vector<std::filesystem::path>& paths) {
+    for(const auto& path:paths){
+        project.outputFolder=path.parent_path();
+        if(std::find(project.outputs.begin(),project.outputs.end(),path)==project.outputs.end()){
+            project.outputs.push_back(path);outputs_.push_back(path);++project.assetsRevision;++assetsRevision_;
+        }
+    }
+}
+void WindowSession::AdoptBatch(std::uint64_t id,BatchResult batch,bool reviewOnly) {
+    auto& record=records_.at(id);
+    record.cancel.reset();
+    auto& project=projects_[record.index];
+    // A new run may have no review payload. Keep earlier editable marks.
+    for(auto& m:batch.measurements){
+        if(m.review||project.reviews.empty()){project.reviews.clear();project.reviews.push_back(std::move(m));}
+    }
+    project.hasReview=!project.reviews.empty()&&bool(project.reviews.front().review);
+    project.rows.clear();
+    RecordOutputs(project,batch.outputs);
+    for(auto& path:batch.outputs)project.rows.push_back({PathText(path)});
+    for(const auto& failure:batch.failures)project.rows.push_back({failure.message,true});
+    if(batch.canceled){project.phase=WindowPhase::Canceled;project.status="Canceled";}
+    else if(!batch.failures.empty()){project.phase=WindowPhase::Failed;project.status=batch.failures.front().message;}
+    else if(reviewOnly){project.phase=WindowPhase::Ready;project.status="Review ready";project.fraction=1;}
+    else {project.phase=WindowPhase::Finished;project.status=record.denoiseRecipe?"Denoise complete":"Merge complete";project.fraction=1;}
+    if(!record.denoiseRecipe)
+        project.summary=std::to_string(project.sources.size())+" captures / "+std::to_string(project.outputs.size())+" saved";
+}
+void WindowSession::RefreshWorkPhase() {
+    readyCount_=activeCount_=queuedCount_=0;
+    workPhase_=WindowPhase::Empty;
+    for(const auto& project:projects_){
+        if(project.phase==WindowPhase::Ready)++readyCount_;
+        else if(project.phase==WindowPhase::Processing||project.phase==WindowPhase::Analyzing)++activeCount_;
+        else if(project.phase==WindowPhase::WaitingForMemory||project.phase==WindowPhase::Queued)++queuedCount_;
+        if(project.phase==WindowPhase::Processing)workPhase_=project.phase;
+        else if(project.phase==WindowPhase::Analyzing&&workPhase_!=WindowPhase::Processing)workPhase_=project.phase;
+        else if(project.phase==WindowPhase::WaitingForMemory&&workPhase_!=WindowPhase::Analyzing&&workPhase_!=WindowPhase::Processing)workPhase_=project.phase;
+        else if(project.phase==WindowPhase::Queued&&!Working(workPhase_))workPhase_=project.phase;
+    }
+    if(workPhase_==WindowPhase::Empty)workPhase_=State().phase;
+}
+void WindowSession::ReceiveUpdates() {
+    auto changes=queue_->Drain();
+    bool phasesChanged=false;
+    for(auto& change:changes){
+        if(change.coverWidth&&change.coverHeight){
+            auto& project=projects_[records_.at(change.id).index];
+            if(project.coverWidth!=change.coverWidth||project.coverHeight!=change.coverHeight){
+                project.coverWidth=change.coverWidth;project.coverHeight=change.coverHeight;
+                ++project.assetsRevision;++assetsRevision_;
+            }
+        }
+        if(change.selection){AdoptSelection(change.id,std::move(*change.selection));phasesChanged=true;}
+        else if(change.batch){AdoptBatch(change.id,std::move(*change.batch),change.reviewOnly);phasesChanged=true;}
+        else {
+            auto& project=projects_[records_.at(change.id).index];
+            RecordOutputs(project,change.partialOutputs);
+            phasesChanged|=project.phase!=change.phase;
+            project.phase=change.phase;project.fraction=std::clamp(change.fraction,0.,1.);
+            project.status=std::move(change.detail);
+            if(!change.retryDetail.empty())project.retryDetail=std::move(change.retryDetail);
+        }
+    }
+    if(phasesChanged)RefreshWorkPhase();
+}
+} // namespace Stack::BurstEngine

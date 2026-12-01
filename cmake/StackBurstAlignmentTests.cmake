@@ -5,6 +5,7 @@ add_library(StackAlignmentCheckMath OBJECT EXCLUDE_FROM_ALL
     src/Raw/MultiFrameDenoise/GlobalRegistration.cpp
     src/Raw/MultiFrameDenoise/LocalMotion.cpp
     src/Raw/MultiFrameDenoise/LocalMotionPatch.cpp
+    src/Raw/MultiFrameDenoise/LocalMotionVerification.cpp
     src/Raw/MultiFrameDenoise/PyramidVariance.cpp
     src/Raw/MultiFrameDenoise/SameCfaSampler.cpp)
 target_include_directories(StackAlignmentCheckMath PRIVATE src src/ThirdParty)

@@ -187,6 +187,9 @@ bool EditorModule::CommitBracketingDraft(bool process,std::string* error) {
         }),group.frames.end());
     }
     ui.recipe.groups.erase(std::remove_if(ui.recipe.groups.begin(),ui.recipe.groups.end(),[](const auto& g){return g.frames.empty();}),ui.recipe.groups.end());
+    for(auto& mark:ui.recipe.reviewMarks)if(remap.count(mark.frame))mark.frame=remap[mark.frame];
+    ui.recipe.reviewMarks.erase(std::remove_if(ui.recipe.reviewMarks.begin(),ui.recipe.reviewMarks.end(),[&](const auto& m){
+        return m.action==Raw::Bracketing::ReviewAction::IgnoreFrame&&!valid.count(m.frame);}),ui.recipe.reviewMarks.end());
     if(remap.count(ui.recipe.originFrameId))ui.recipe.originFrameId=remap[ui.recipe.originFrameId];
     if(!valid.count(ui.recipe.originFrameId))ui.recipe.originFrameId=submitted.value("origin",std::string());
     Raw::Bracketing::RemapCurves(ui.recipe,previous);
@@ -205,7 +208,7 @@ bool EditorModule::CommitBracketingDraft(bool process,std::string* error) {
         ui.processRequired=false;ui.pending=true;ui.failed=false;
         if(ui.job)ui.job->canceled=true;
         ui.publishRequested=true;
-    } else if(ui.processRequired || recipe!=submitted) {
+    } else if(ui.processRequired || !Raw::Bracketing::MatchesStoredRecipe(submitted,recipe)) {
         set->settings["bracketingDraft"]=recipe;ui.processRequired=true;ui.pending=false;
         set->settings["bracketingDraftSelection"]=selection;
     }

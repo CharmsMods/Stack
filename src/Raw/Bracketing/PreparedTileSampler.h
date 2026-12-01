@@ -19,6 +19,8 @@ public:
     explicit PreparedTileSampler(
         const std::filesystem::path& root,
         std::size_t capacity = 8);
+    explicit PreparedTileSampler(std::shared_ptr<Mfd::NormalizedTileCache> backing,
+        std::size_t capacity = 8);
 
     Mfd::TileCacheReadStatus Read(
         const std::string& cacheKey,
@@ -60,7 +62,7 @@ public:
 
 private:
     struct Entry {
-        Mfd::PreparedRawTile tile;
+        std::shared_ptr<const Mfd::PreparedRawTile> tile;
         std::list<std::string>::iterator order;
     };
 
@@ -76,7 +78,7 @@ private:
         const Mfd::PreparedRawTile*& tile,
         std::string* error);
 
-    Mfd::DirectoryNormalizedTileCache m_Backing;
+    std::shared_ptr<Mfd::NormalizedTileCache> m_Backing;
     std::size_t m_Capacity = 8;
     std::list<std::string> m_Order;
     std::unordered_map<std::string, Entry> m_Entries;

@@ -1,5 +1,6 @@
 #include "Storage/ScratchBudget.h"
 #include "../HdrColorFusion.h"
+#include "../HdrEdgeEvidence.h"
 #include "../CaptureCorrespondence.h"
 #include "Reconstruction.h"
 #include "../PresentationEvidence.h"
@@ -102,7 +103,7 @@ struct NativeFallback {
         }
         const auto p=std::size_t((selectedY&~1u)-tile.originY)*tile.extent.width+(selectedX&~1u)-tile.originX;
         GatherColorCell(groups,p,tile.extent.width,values);
-        auto blended=BlendColor(values,shares,request.recipe)[(selectedY%2)*2+selectedX%2];
+        auto blended=BlendColor(values,shares,request.recipe,4,&data.hdrExposures)[(selectedY%2)*2+selectedX%2];
         blended.fallback=true;
         if(blended.fallbackReason==MeasurementFallbackReason::None)blended.fallbackReason=MeasurementFallbackReason::AutomaticValidInput;
         return blended;
@@ -220,6 +221,9 @@ bool ReconstructSuperResolution(const ProcessingRequest& request,BracketingResul
     // output tile (1x/2x, minimum side32). Include CPU/GPU copies and tail padding.
     requirements.bytesPerOutputTilePixel=groups*(3*sizeof(Sr::ChannelResult)+(adaptive?sizeof(Sr::PixelAccumulator):0))+3*(sizeof(Sr::PixelAccumulator)+sizeof(float))+groups*4+8+
         (depthSupport?8:0); // CPU/GPU copies of the conditional per-output depth veto
+    const auto edgeMargin=data.hdrEdges.empty()?0u:unsigned(std::lround(HdrEdges::radius*scale));
+    requirements.outputTileMargin=edgeMargin;
+    requirements.outputWidth=width;requirements.outputHeight=height;
     const auto memoryPlan=Sr::PlanMemory(requirements,request.memoryBudgetBytes,
         request.automaticMemoryBudget,Mfd::QueryPhysicalMemorySnapshot());
     if(!memoryPlan.fits){error=memoryPlan.message;return false;}
@@ -255,7 +259,7 @@ bool ReconstructSuperResolution(const ProcessingRequest& request,BracketingResul
     const float diversity=Sr::SamplingDiversity(data);const bool diverse=diversity>=3;
     // The planner bounded both the source cache and output tile before any
     // full-resolution allocation. Keep neighboring sensor tiles across tiles.
-    GpuSession gpu(request);PreparedTileSampler sampler(data.directory,cacheCount);NativeFallback nativeFallback;
+    GpuSession gpu(request);PreparedTileSampler sampler(data.OpenTileCache(),cacheCount);NativeFallback nativeFallback;
     auto fallbackRequest=request;
     ResolveGroupReconstruction(fallbackRequest.recipe,false);
     Preview preview=std::move(result.preview);
@@ -272,30 +276,52 @@ bool ReconstructSuperResolution(const ProcessingRequest& request,BracketingResul
     for(unsigned top=0;top<height;top+=tileSide)for(unsigned left=0;left<width;left+=tileSide) {
         if(request.shouldCancel&&request.shouldCancel()){error="Canceled";return false;}
         const auto tw=std::min(tileSide,width-left),th=std::min(tileSide,height-top);const auto count=std::size_t(tw)*th;
+        const unsigned startX=left-std::min(left,edgeMargin),startY=top-std::min(top,edgeMargin);
+        const unsigned workWidth=left+tw-startX+std::min(width-left-tw,edgeMargin);
+        const unsigned workHeight=top+th-startY+std::min(height-top-th,edgeMargin);
+        const auto workCount=std::size_t(workWidth)*workHeight;
         Sr::Tile tile;
         for(std::size_t g=0;g<groups;++g) {
-            if(!adaptive||g==0)tile=Sr::MakeTile(left,top,tw,th,scale,*result.analysis,g,adaptive);
+            if(!adaptive||g==0)tile=Sr::MakeTile(startX,startY,workWidth,workHeight,scale,*result.analysis,g,adaptive);
             else {
                 tile.pixels=std::move(groupMoments[g]);
-                tile.pixels.assign(count,{});
-                for(std::size_t i=0;i<count;++i) {
+                tile.pixels.assign(workCount,{});
+                for(std::size_t i=0;i<workCount;++i) {
                     tile.pixels[i].kernel=groupMoments[0][i].kernel;
                     tile.pixels[i].broadKernel=groupMoments[0][i].broadKernel;
                 }
             }
             if(!RunGroup(request,*result.analysis,g,tile,sampler,gpu,error))return false;
-            groupResults[g].resize(count);
-            for(std::size_t p=0;p<count;++p)
+            groupResults[g].resize(workCount);
+            for(std::size_t p=0;p<workCount;++p)
                 groupResults[g][p]=Sr::ResolveChannels(tile.pixels[p],adaptive?0.f:tile.samplingConfidence[p]);
             if(adaptive)groupMoments[g]=std::move(tile.pixels);
         }
         actual.assign(count*groups,0.f);
+        const auto readEdgeColor=[&](unsigned g,int x,int y){
+            HdrEdges::Color measured;
+            const auto& rgb=groupResults[g][std::size_t(y)*workWidth+x];
+            for(unsigned c=0;c<3;++c) {
+                if(!rgb[c].valid||rgb[c].support<=0)return HdrEdges::Color{};
+                measured.rgb[c]=rgb[c].value;
+                measured.variance=std::max(measured.variance,double(rgb[c].variance)+rgb[c].uncertainty);
+            }
+            // The SR kernels already exclude saturated taps and taper their
+            // neighbors before publishing positive per-color support.
+            measured.measured=measured.usableDonor=true;
+            return measured;
+        };
+        const int nearStep=int(std::lround(2*scale));
         for(unsigned y=0;y<th;++y)for(unsigned x=0;x<tw;++x) {
-            const auto p=std::size_t(y)*tw+x,index=std::size_t(top+y)*width+left+x;
+            const int workX=int(left-startX+x),workY=int(top-startY+y);
+            const auto p=std::size_t(workY)*workWidth+workX;
+            const auto core=std::size_t(y)*tw+x,index=std::size_t(top+y)*width+left+x;
             const unsigned sx=std::min(data.width-1,unsigned((left+x+.5)/scale)),sy=std::min(data.height-1,unsigned((top+y+.5)/scale));
             const auto nativeIndex=std::size_t(sy)*data.width+sx;
-            const float ev=result.analysis->guideEv[(sy/2)*(data.width/2)+sx/2];
-            Evaluate(request.recipe.automatic?result.analysis->suggestion:request.recipe.knots,ev,shares);
+            if(!request.recipe.automatic||groups==1) {
+                const float ev=result.analysis->guideEv[(sy/2)*(data.width/2)+sx/2];
+                Evaluate(request.recipe.automatic?result.analysis->suggestion:request.recipe.knots,ev,shares);
+            }
             bool valid=true,didFallback=false,clipped=false;float minSupport=float(enabled),maxVariance=0,maxUncertainty=0;
             auto reason=MeasurementFallbackReason::None;
             for(unsigned c=0;c<3;++c) {
@@ -306,8 +332,19 @@ bool ReconstructSuperResolution(const ProcessingRequest& request,BracketingResul
                     o.support=channel.valid?channel.support:0;o.headroom=1;o.finite=channel.valid;
                 }
             }
-            auto color=BlendColor(observations,shares,request.recipe,3);
-            if(adaptive)Sr::ResolveAdaptiveGroups(groupMoments,p,tile.samplingConfidence[p],color);
+            std::array<double,64> edgeRisk;
+            bool withRisk=false;
+            if(edgeMargin)HdrEdges::Measure(data.hdrEdges,workX,workY,int(workWidth),int(workHeight),
+                nearStep,int(edgeMargin),readEdgeColor,[&](unsigned g,double risk){
+                    if(adaptive) {
+                        if(!withRisk)edgeRisk.fill(0);
+                        edgeRisk[g]=risk;
+                    }
+                    withRisk=true;
+                    for(unsigned c=0;c<3;++c)HdrEdges::AddRisk(observations[c][g],risk);
+                });
+            auto color=BlendColor(observations,shares,request.recipe,3,&data.hdrExposures);
+            if(adaptive)Sr::ResolveAdaptiveGroups(groupMoments,p,tile.samplingConfidence[p],color,withRisk?&edgeRisk:nullptr);
             for(unsigned c=0;c<3;++c) {
                 auto blended=color[c];
                 if(!blended.valid) {
@@ -315,11 +352,16 @@ bool ReconstructSuperResolution(const ProcessingRequest& request,BracketingResul
                     if(!error.empty())return false;
                 }
                 valid&=blended.valid;clipped|=blended.clipped;didFallback|=blended.fallback;
-                if(unsigned(blended.fallbackReason)>unsigned(reason))reason=blended.fallbackReason;
+                // A finite unclipped display fallback ranks below clipping or
+                // missing data, regardless of its persisted numeric ID.
+                const auto rank=[](MeasurementFallbackReason r) {
+                    return r==MeasurementFallbackReason::UnclippedExposure?1u:unsigned(r);
+                };
+                if(rank(blended.fallbackReason)>rank(reason))reason=blended.fallbackReason;
                 minSupport=std::min(minSupport,float(blended.support));maxVariance=std::max(maxVariance,float(blended.measurementVariance));
                 maxUncertainty=std::max(maxUncertainty,float(blended.uncertaintyVariance));
                 raw->linearFloatBuffer[index*3+c]=std::isfinite(blended.value)?float(blended.value):0;
-                for(std::size_t g=0;g<groups;++g)actual[p*groups+g]+=float(blended.actual[g]/3);
+                for(std::size_t g=0;g<groups;++g)actual[core*groups+g]+=float(blended.actual[g]/3);
             }
             (*variance)[index]=maxVariance;(*support)[index]=minSupport;(*validity)[index]=valid;
             (*uncertainty)[index]=maxUncertainty;
@@ -335,7 +377,7 @@ bool ReconstructSuperResolution(const ProcessingRequest& request,BracketingResul
                 if(q<preview.guideEv.size()) {
                     ++previewCounts[q];
                     for(unsigned c=0;c<3;++c)preview.resultRgb[q*3+c]+=raw->linearFloatBuffer[index*3+c];
-                    for(std::size_t g=0;g<groups;++g)preview.contributions[q*groups+g]+=actual[p*groups+g];
+                    for(std::size_t g=0;g<groups;++g)preview.contributions[q*groups+g]+=actual[core*groups+g];
                     preview.diagnostics[q]|=(didFallback?Preview::Fallback:0)|(!valid&&!clipped?Preview::Invalid:0)|(clipped?Preview::Unrecoverable:0)|
                         (reason==MeasurementFallbackReason::ShortestExposure?Preview::ShortestExposure:0)|
                         (reason==MeasurementFallbackReason::FixedReference?Preview::FixedReference:0);

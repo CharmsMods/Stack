@@ -9,10 +9,6 @@
 
 namespace Stack::Navigation {
 
-inline constexpr float BarExtent = 52.f;
-inline constexpr float ButtonExtent = 38.f;
-inline constexpr float BarPadding = 7.f;
-
 // A remembered navigation focus is not ongoing interaction. Renew the reveal
 // while navigating, then let the ordinary grace period expire after release.
 inline bool NavigationInputActive() {

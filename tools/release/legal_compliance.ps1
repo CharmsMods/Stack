@@ -78,6 +78,9 @@ function Write-StackThirdPartyNotices {
         $lines.Add("- Copyright: $($component.copyright)")
         if (@($component.licenseFiles).Count -gt 0) {
             $files = @($component.licenseFiles | ForEach-Object { '`' + [string]$_ + '`' }) -join ", "
+            if ($component.licenseDirectory) {
+                $lines.Add("- License directory: $($component.licenseDirectory)")
+            }
             $lines.Add("- Included license files: $files")
         }
         if ($component.id -eq "libraw") {
@@ -127,10 +130,14 @@ function Test-StackThirdPartyStage {
     $thirdPartyDir = Join-Path $legalDir "ThirdParty"
     $components = @(Get-StackApplicableComponents -Root $Root -StageDir $StageDir -Scope desktop -ComponentIds $ComponentIds)
     foreach ($component in $components) {
+        $directory = $thirdPartyDir
+        if ($component.licenseDirectory) {
+            $directory = Join-Path $StageDir $component.licenseDirectory
+        }
         foreach ($licenseFile in @($component.licenseFiles)) {
-            $path = Join-Path $thirdPartyDir ([string]$licenseFile)
+            $path = Join-Path $directory ([string]$licenseFile)
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-                throw "Release stage includes $($component.name) but is missing ThirdParty/$licenseFile"
+                throw "Release stage includes $($component.name) but is missing $path"
             }
         }
     }
@@ -145,6 +152,8 @@ function ConvertTo-SpdxId {
 function Get-SpdxLicenseExpression {
     param([Parameter(Mandatory = $true)][string]$ComponentId)
     switch ($ComponentId) {
+        "onnxruntime-cpu" { return "MIT" }
+        "msvc-model-host-runtime" { return "LicenseRef-Microsoft-Visual-Cpp-Redistributable" }
         "dear-imgui" { return "MIT" }
         "glfw" { return "Zlib" }
         "nlohmann-json" { return "MIT" }

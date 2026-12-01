@@ -82,12 +82,9 @@ struct DenoiseResult {
     int completedTiles = 0, totalTiles = 0;
     std::vector<float> outputSrgbProxy;
 };
-struct Client {
-    static Client& Instance() { static Client instance; return instance; }
-    template<class... Args> DenoiseResult Denoise(Args&&...) {
-        throw std::logic_error("Model work is outside this launch test.");
-    }
-};
+}
+template<class... Args> Stack::Restormer::DenoiseResult RunRgbModel(Args&&...) {
+    throw std::logic_error("Model work is outside this launch test.");
 }
 namespace Stack::RawRestormer {
 struct AdapterResult { bool ok = true; std::string error; float inputExposureGain = 1.0f; };

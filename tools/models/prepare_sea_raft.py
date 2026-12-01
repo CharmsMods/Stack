@@ -7,10 +7,10 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import urllib.request
+from sea_raft.package_sources import installed_bytes
 
 HERE = Path(__file__).resolve().parent
 PROFILE = 'sea-raft-m-cb8cfbf14c5e-4iters-fp32-rgb-area-p95-cuda-v2'
@@ -36,24 +36,7 @@ def main():
                 contents = response.read()
         if hashlib.sha256(contents).hexdigest() != artifact['sha256']:
             raise ValueError('Artifact checksum differs: ' + artifact['source'])
-        target.write_bytes(contents)
-    # These inference-only changes are the same ones used in the research:
-    # remove online Hub loading and overwritten ResNet initialization, and
-    # defer an unused training helper's scipy import. No network layer changes.
-    raft = root / 'core/raft.py'
-    content = raft.read_text()
-    assert content.count('init_weight=True') == 2
-    content = content.replace('init_weight=True', 'init_weight=False')
-    content = content.replace('from huggingface_hub import PyTorchModelHubMixin', '')
-    content, count = re.subn(r'class RAFT\(.*?\n\):', 'class RAFT(nn.Module):', content, count=1, flags=re.S)
-    assert count == 1
-    raft.write_text(content, encoding='utf-8')
-    utils = root / 'core/utils/utils.py'
-    content = utils.read_text()
-    assert content.count('from scipy import interpolate') == 1
-    content = content.replace('from scipy import interpolate\n', '')
-    content = content.replace('def forward_interpolate(flow):\n', 'def forward_interpolate(flow):\n    from scipy import interpolate\n')
-    utils.write_text(content, encoding='utf-8')
+        target.write_bytes(installed_bytes(artifact['target'], contents))
     shutil.copy2(HERE / 'sea_raft/worker.py', root / 'worker.py')
     shutil.copy2(HERE / 'sea_raft/NOTICE.md', root / 'NOTICE.md')
     shutil.copy2(HERE / 'sea_raft/artifacts.json', root / 'artifacts.json')

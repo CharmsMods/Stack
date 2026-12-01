@@ -3,6 +3,7 @@
 #include "Raw/RawTechnicalEvidence.h"
 #include "Raw/RawOrientation.h"
 #include "Raw/FloatMosaicImport.h"
+#include "Raw/RawProcessingMath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -590,9 +591,9 @@ bool DecodeWithLibRaw(
         return false;
     }
 
-    // Keep floating-point Bayer DNG in its original precision. LibRaw's
-    // default converts it to unsigned 16-bit, losing signed/HDR measurements.
-    if(processor.imgdata.idata.filters)
+    // LibRaw's float-to-integer conversion clips negative camera measurements
+    // and rescales positive values independently of the original DNG tags.
+    if(processor.imgdata.idata.filters || processor.imgdata.idata.dng_version)
         processor.imgdata.rawparams.options &= ~LIBRAW_RAWOPTIONS_CONVERTFLOAT_TO_INT;
     status = processor.unpack();
     if (status == LIBRAW_CANCELLED_BY_CALLBACK || cancellation.cancelled || IsCancelled(shouldCancel)) {
@@ -624,6 +625,8 @@ bool DecodeWithLibRaw(
         processor.recycle();
         return false;
     }
+    if (outData.metadata.isDng && (processor.imgdata.rawdata.float3_image || processor.imgdata.rawdata.float4_image))
+        outData.metadata.linearSampleFormat = RawSampleFormat::Float32;
     const Stack::RawEvidence::DecodeIdentity decodeIdentity =
         Stack::RawEvidence::BuildDecodeIdentity(
             outData.metadata,
@@ -727,6 +730,30 @@ bool DecodeWithLibRaw(
             outData.metadata.error = "Linear DNG detected but LibRaw did not expose a color3/color4 or float color buffer.";
             processor.recycle();
             return false;
+        }
+        if (outData.metadata.isDng && !outData.linearFloatBuffer.empty()) {
+            auto& m=outData.metadata;
+            if (!m.dngLinearizationTable.empty()) {
+                m.error="Floating-point linear DNG has an unsupported linearization table.";
+                return false;
+            }
+            if (m.dngWhiteLevelValues.empty()) { m.whiteLevel=1.f; m.dngWhiteLevelValues={1.f}; }
+            const auto active=Processing::ResolveActiveArea(m);
+            const RawDevelopSettings settings;
+            for (int y=0;y<visibleHeight;++y) {
+                if (IsCancelled(shouldCancel)) { MarkCancelled(outData); return false; }
+                for (int x=0;x<visibleWidth;++x) for (int c=0;c<channels;++c) {
+                    auto& sample=outData.linearFloatBuffer[(std::size_t(y)*visibleWidth+x)*channels+c];
+                    const float black=Processing::BlackLevelAt(m,settings,active,left+x,top+y,c);
+                    const float white=Processing::WhiteLevelForColor(m,settings,c);
+                    sample=(sample-black)/(white-black);
+                    if (!(white>black) || !std::isfinite(sample)) {
+                        m.error="Invalid floating-point linear DNG sample or black/white calibration.";
+                        return false;
+                    }
+                }
+            }
+            m.bitDepth=32; m.uploadFormat="RGBA32F";
         }
         if (!ExtractLinearStats(outData, shouldCancel)) {
             MarkCancelled(outData);

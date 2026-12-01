@@ -22,9 +22,9 @@ set(OPENCV_SKIP_PYTHON_LOADER ON CACHE BOOL "" FORCE)
 FetchContent_Declare(stack_opencv
     URL https://github.com/opencv/opencv/archive/2e1f8da65e4f9fa1a98423e6ac223187438a4db8.tar.gz)
 FetchContent_MakeAvailable(stack_opencv)
-# Only the result codec includes zlib directly. The burst and desktop targets
-# already link this pinned library through OpenCV.
+# The result codec and the model downloader use the same pinned zlib as OpenCV.
 set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/Raw/Bracketing/ResultSerialization.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/OnlineDenoise/OnlineModelArchive.cpp"
     APPEND PROPERTY INCLUDE_DIRECTORIES "${stack_opencv_SOURCE_DIR}/3rdparty/zlib" "${stack_opencv_BINARY_DIR}/3rdparty/zlib")
 add_library(StackBracketExr STATIC "${CMAKE_CURRENT_SOURCE_DIR}/src/Persistence/BracketRgbMaster.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Persistence/BracketAuxiliaryStorage.cpp")

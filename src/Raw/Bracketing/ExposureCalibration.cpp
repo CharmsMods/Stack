@@ -70,7 +70,7 @@ bool Calibrate(const ProcessingRequest& request,PreparedDataset& data,
             ?std::log2(data.sources[i].scale):0;
         if(!data.sources[i].enabled&&i!=data.origin) {fixed[i]=true;continue;}
         if(i==data.origin) {gains[i]=0;continue;}
-        if(allowFallback&&!deferUnconnected&&data.sources[i].exposureCalibrated) {
+        if(allowFallback&&!deferUnconnected&&(data.sources[i].exposureCalibrated||data.sources[i].overviewExposureMeasured)) {
             // Prior measurements can reconnect sparse local evidence, but
             // are not exact anchors and must not freeze better local fits.
             const double scale=data.sources[i].scale;

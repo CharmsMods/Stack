@@ -25,16 +25,12 @@ void GalleryNavigator::PreparePalette(ImVec4 surface) {
     m_PaletteReady = true;
     m_PaletteInputs = inputs;
     m_Surface = surface;
-    m_Text = inputs[1];
-    m_Secondary = Header::Blend(surface, m_Text, .72f);
-    m_Hover = Header::Blend(surface, m_Text, .065f);
-    m_Selected = Header::Blend(surface, m_Text, .14f);
-    // A small neutral backing distinguishes the two view choices; no card.
-    m_Control = Header::Blend(surface, m_Text, .035f);
+    m_Buttons=Ui::GalleryColors(surface,inputs[1]);
+    m_Secondary=Header::Blend(surface,m_Buttons.text,.72f);
 }
 
 void GalleryNavigator::Text(const char* text, ImVec2 minimum, ImVec2 maximum, bool secondary) {
-    ImGui::PushStyleColor(ImGuiCol_Text, secondary ? m_Secondary : m_Text);
+    ImGui::PushStyleColor(ImGuiCol_Text, secondary ? m_Secondary : m_Buttons.text);
     ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), minimum, maximum,
         maximum.x, text, text + std::strlen(text), nullptr);
     ImGui::PopStyleColor();
@@ -42,11 +38,12 @@ void GalleryNavigator::Text(const char* text, ImVec2 minimum, ImVec2 maximum, bo
 
 bool GalleryNavigator::Button(const char* id, const char* label, Ui::Icon icon,
     ImVec2 size, bool selected, const char* count, ButtonLayout layout) {
-    const bool control = layout == ButtonLayout::Centered;
+    if (layout==ButtonLayout::Centered)
+        return Ui::GalleryCenteredButton(id,label,icon,size,selected,m_Unit,m_Buttons);
     const float leading = layout == ButtonLayout::Folder ? 14.f : 0.f;
-    ImGui::PushStyleColor(ImGuiCol_Button, selected ? m_Selected : ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, selected ? m_Selected : m_Hover);
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, m_Selected);
+    ImGui::PushStyleColor(ImGuiCol_Button, selected ? m_Buttons.selected : ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, selected ? m_Buttons.selected : m_Buttons.hover);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, m_Buttons.selected);
     const bool clicked = ImGui::Button(id, size);
     ImGui::PopStyleColor(3);
     if (!ImGui::IsItemVisible()) return clicked;
@@ -54,15 +51,12 @@ bool GalleryNavigator::Button(const char* id, const char* label, Ui::Icon icon,
     auto* draw = ImGui::GetWindowDrawList();
     const float alpha = ImGui::GetStyle().Alpha;
     const auto ink = [&](ImVec4 color) { color.w *= alpha; return ImGui::ColorConvertFloat4ToU32(color); };
-    if (selected && !control) draw->AddRectFilled(ImVec2(minimum.x, minimum.y + 9 * m_Unit),
-        ImVec2(minimum.x + 2 * m_Unit, maximum.y - 9 * m_Unit), ink(m_Text), m_Unit);
-    const bool hasLabel = label[0] != '\0' && (!control ||
-        ImGui::CalcTextSize(label).x + 41 * m_Unit <= maximum.x - minimum.x);
-    if (!hasLabel && label[0] && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", label);
-    const float iconLeft = control ? ((maximum.x - minimum.x) -
-        (hasLabel ? ImGui::CalcTextSize(label).x + 25 * m_Unit : 17 * m_Unit)) * .5f : (10 + leading) * m_Unit;
+    if (selected) draw->AddRectFilled(ImVec2(minimum.x, minimum.y + 9 * m_Unit),
+        ImVec2(minimum.x + 2 * m_Unit, maximum.y - 9 * m_Unit), ink(m_Buttons.text), m_Unit);
+    const bool hasLabel = label[0] != '\0';
+    const float iconLeft = (10 + leading) * m_Unit;
     Ui::DrawIcon(icon, ImVec2(minimum.x + iconLeft, (minimum.y + maximum.y - 17 * m_Unit) * .5f),
-        17 * m_Unit, ink(m_Text));
+        17 * m_Unit, ink(m_Buttons.text));
     float textRight = maximum.x - 10 * m_Unit;
     if (layout == ButtonLayout::Sort) {
         textRight -= 16 * m_Unit;
@@ -73,7 +67,7 @@ bool GalleryNavigator::Button(const char* id, const char* label, Ui::Icon icon,
         ImGui::PushFont(nullptr, 12 * m_Unit);
         const auto measured = ImGui::CalcTextSize(count);
         draw->AddText(ImVec2(textRight - measured.x, (minimum.y + maximum.y - measured.y) * .5f),
-            ink(selected ? m_Text : m_Secondary), count);
+            ink(selected ? m_Buttons.text : m_Secondary), count);
         textRight -= measured.x + 12 * m_Unit;
         ImGui::PopFont();
     }
@@ -95,9 +89,9 @@ GalleryNavigatorAction GalleryNavigator::Render(GalleryFolderTree& tree, Mode ca
     const float rowHeight = (compact ? 30.f : 32.f) * m_Unit;
     const auto* selectedFolder = filter ? tree.Find(*filter) : &tree.root;
     ImGui::PushFont(nullptr, 14 * m_Unit);
-    ImGui::PushStyleColor(ImGuiCol_Text, m_Text);
+    ImGui::PushStyleColor(ImGuiCol_Text, m_Buttons.text);
     ImGui::PushStyleColor(ImGuiCol_TextDisabled, m_Secondary);
-    ImGui::PushStyleColor(ImGuiCol_Separator, Header::Blend(m_Surface, m_Text, .14f));
+    ImGui::PushStyleColor(ImGuiCol_Separator, Header::Blend(m_Surface, m_Buttons.text, .14f));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5 * m_Unit);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
@@ -188,16 +182,13 @@ GalleryNavigatorFooterAction GalleryNavigator::RenderFooter(bool grid, bool prop
     Action result = Action::None;
     const float width = ImGui::GetContentRegionAvail().x;
     const auto origin = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddRectFilled(origin,
-        ImVec2(origin.x + width, origin.y + 36 * m_Unit), ImGui::GetColorU32(m_Control), 7 * m_Unit);
+    const auto layout=Ui::GalleryLayoutSwitch(grid,width,m_Unit,m_Buttons,[](bool gridButton) {
+        using namespace Stack::UiPerformance;
+        Probe::Item(gridButton ? Probe::Visual::GridButton : Probe::Visual::FilmstripButton);
+    });
+    if(layout==Ui::GalleryLayoutAction::Grid) result=Action::Grid;
+    if(layout==Ui::GalleryLayoutAction::Filmstrip) result=Action::Filmstrip;
     ImGui::PushFont(nullptr, 12 * m_Unit);
-    const float half = std::max(1.f, (width - 10 * m_Unit) * .5f);
-    ImGui::SetCursorScreenPos(ImVec2(origin.x + 3 * m_Unit, origin.y + 3 * m_Unit));
-    if (Button("##Grid", "Grid", Ui::Icon::View, ImVec2(half, 30 * m_Unit), grid, nullptr, ButtonLayout::Centered)) result = Action::Grid;
-    Stack::UiPerformance::Probe::Item(Stack::UiPerformance::Probe::Visual::GridButton);
-    ImGui::SetCursorScreenPos(ImVec2(origin.x + 7 * m_Unit + half, origin.y + 3 * m_Unit));
-    if (Button("##Filmstrip", "Filmstrip", Ui::Icon::Filmstrip, ImVec2(half, 30 * m_Unit), !grid, nullptr, ButtonLayout::Centered)) result = Action::Filmstrip;
-    Stack::UiPerformance::Probe::Item(Stack::UiPerformance::Probe::Visual::FilmstripButton);
     ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + 44 * m_Unit));
     const float sortWidth = std::max(32 * m_Unit, width - 72 * m_Unit);
     ImGui::BeginDisabled(!canSort);

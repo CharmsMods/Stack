@@ -17,6 +17,7 @@ struct BurstSpatialGuide {
     std::array<float,4> At(float x,float y) const;
 };
 bool MeasureSpatialGuide(const ProcessingRequest&,PreparedDataset&,std::vector<std::string>&,std::string&);
+void SmoothVerifiedFlatPatch(Observation& output,const Observation* center,unsigned pitch,float confidence);
 Observation SmoothBurstSample(const Observation* row,unsigned pitch,
-    const std::array<float,4>& agreement);
+    const std::array<float,4>& agreement,bool adaptive=false,float strength=1.f,int phaseX=0,int phaseY=0,float chroma=0);
 }

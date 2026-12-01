@@ -4,40 +4,73 @@
 #include <memory>
 #include <optional>
 #include <imgui.h>
+
 namespace Stack::Editor::RawLabInternal {
-// Owns asynchronous directory listings, never photo/catalog mutations.
-class GalleryFilesystemBrowser {
+// The listing, search and navigation surface is shared by both applications.
+// The editor adds file-operation services. A capture picker only returns paths.
+class GalleryFilesystemView {
 public:
-    GalleryFilesystemBrowser();
-    ~GalleryFilesystemBrowser();
-    void Open(const std::filesystem::path& current);
     struct Action {
         std::optional<std::filesystem::path> folder, image;
         std::vector<BrowserFiles::Change> changes;
+        std::vector<std::filesystem::path> picked;
+        std::optional<std::filesystem::path> openFolder;
     };
-    using ProtectionProvider = std::function<std::vector<std::filesystem::path>()>;
-    void SetProtectionProvider(ProtectionProvider provider) { protectionProvider_ = std::move(provider); }
-    bool FileOperationBusy() const;
+    struct Thumbnail {
+        ImTextureID texture = 0;
+        int width = 0, height = 0;
+        std::shared_ptr<void> lease;
+    };
+    using ThumbnailProvider = std::function<Thumbnail(const std::filesystem::path&, bool folder)>;
+    GalleryFilesystemView();
+    virtual ~GalleryFilesystemView();
     Action RenderPopup();
+    bool NeedsFrame() const;
+    const std::filesystem::path& Location() const;
+
+protected:
+    void OpenView(const std::filesystem::path& current, const std::filesystem::path& indexCache, bool focusSearch=false);
+    void SetSearchWake(std::function<void()> wake);
+    void SetCapturePicker(ThumbnailProvider provider) { capturePreview_ = std::move(provider); }
+    virtual bool FileOperationBusy() const { return false; }
+    virtual void RenderFileDialogs() {}
+    virtual void RenderFileStatus() {}
+    virtual void RenderFileHistory() {}
+    virtual void RenderFolderCommands(const std::filesystem::path&) {}
+    virtual void SubmitFile(BrowserFiles::Request) {}
+    virtual void PumpFiles(Action&) {}
+    virtual bool FileInputAvailable() const { return false; }
+    struct State;
+    std::shared_ptr<State> state_;
 private:
     std::optional<std::filesystem::path> Render(const std::filesystem::path& current);
     void RenderTiles(std::optional<std::filesystem::path>& navigate);
-    void RenderFileDialogs();
-    void RenderFileStatus();
-    void RenderFileHistory();
-    void RenderFolderCommands(const std::filesystem::path&);
-    void BeginFolderName(BrowserFiles::Action, const std::filesystem::path&);
-    void SubmitFile(BrowserFiles::Request);
-    void PumpFiles(Action&);
     void FinishGridInput();
-    bool FileInputAvailable() const;
     bool FolderDropTarget(const std::filesystem::path&, bool hovered);
+    ThumbnailProvider capturePreview_;
+    std::function<void()> searchWake_;
+    bool openRequested_ = false;
+    ImVec2 popupSize_{};
+};
+
+class GalleryFilesystemBrowser final : public GalleryFilesystemView {
+public:
+    GalleryFilesystemBrowser();
+    void Open(const std::filesystem::path& current);
+    using ProtectionProvider = std::function<std::vector<std::filesystem::path>()>;
+    void SetProtectionProvider(ProtectionProvider provider) { protectionProvider_ = std::move(provider); }
+    bool FileOperationBusy() const override;
+private:
+    void RenderFileDialogs() override;
+    void RenderFileStatus() override;
+    void RenderFileHistory() override;
+    void RenderFolderCommands(const std::filesystem::path&) override;
+    void BeginFolderName(BrowserFiles::Action, const std::filesystem::path&);
+    void SubmitFile(BrowserFiles::Request) override;
+    void PumpFiles(Action&) override;
+    bool FileInputAvailable() const override;
     struct FileSession;
     std::shared_ptr<FileSession> files_;
     ProtectionProvider protectionProvider_;
-    bool openRequested_ = false;
-    ImVec2 popupSize_{};
-    struct State;
-    std::shared_ptr<State> state_;
 };
 }

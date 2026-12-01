@@ -2,6 +2,7 @@
 #include "PresentationEvidence.h"
 #include "PreparedTileSampler.h"
 #include "BurstNoise.h"
+#include "ReviewNoiseCalibration.h"
 #include "Raw/RawTechnicalEvidence.h"
 #include <array>
 
@@ -49,6 +50,7 @@ bool RefineBurstNoise(const ProcessingRequest& request,PreparedDataset& data,
     std::vector<std::string>& diagnostics,std::string& error) {
     Mfd::CfaLayout layout;
     if(!Mfd::CfaLayout::TryCreate(data.sources[data.origin].frame.activeCfaPattern,layout)) return false;
+    if(!BootstrapShadowNoise(request,data,diagnostics,error))return false;
     std::vector<bool> analyzed(data.sources.size(),false);
     std::string presentedCapture;
     for(std::size_t anchorIndex=0;anchorIndex<data.sources.size();++anchorIndex) {
@@ -99,7 +101,7 @@ bool RefineBurstNoise(const ProcessingRequest& request,PreparedDataset& data,
             const auto& alternate=data.sources[members[member]];
             if(!SameNoiseDomain(anchor,alternate)) continue;
             ++pairs;
-            PreparedTileSampler sampler(data.directory,8);
+            PreparedTileSampler sampler(data.OpenTileCache(),8);
             const unsigned stride=std::max(32u,static_cast<unsigned>(
                 std::sqrt(static_cast<double>(data.width)*data.height/384))/2*2);
             for(unsigned y=4;y+36<data.height;y+=stride) for(unsigned x=4;x+36<data.width;x+=stride) {

@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -26,6 +27,8 @@ public:
     void SetScope(const std::filesystem::path& folder);
     // Empty extensions includes all files; otherwise filter files before ranking/capping.
     std::uint64_t Search(const std::wstring& name,const std::vector<std::wstring>& extensions={});
+    // Worker notification for event-driven hosts. TryTakeResult stays on the owner thread.
+    void SetWake(std::function<void()> wake);
     void Refresh();
     void Suspend();
     // Atomic fast path when nothing changed; no catalog traversal or disk access.

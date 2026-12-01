@@ -74,14 +74,72 @@ void CheckDonorContinuity() {
     }
 }
 
+void CheckBracketSaturation() {
+    using namespace Raw::Bracketing;
+    BracketingRecipe recipe;recipe.groups.resize(2);
+    ColorObservations samples;std::array<Pixel,4> pixels{};
+    for(unsigned s=0;s<4;++s) {
+        samples[s].resize(2);
+        auto& owner=samples[s][1];
+        owner.finite=true;owner.exposure=1;owner.fallback=1;owner.value=1.4+.1*s;
+        if(s==0) {
+            pixels[s].value=.8;pixels[s].valid=true;pixels[s].support=2;pixels[s].actual[0]=1;
+        } else {
+            owner.clipped=owner.fallbackClipped=true;
+            owner.clippedReference=ClippedReference::BracketCompletion;
+        }
+        auto& alternate=samples[s][0];alternate.finite=true;alternate.exposure=.25;
+        alternate.fallback=s==0?.8:3.;alternate.localRejected=true;
+    }
+    Check(RecoverClippedBayerFallback(samples,recipe,pixels),"Bracket saturation was not applied");
+    Check(pixels[0].value==.8&&pixels[0].support==2&&pixels[0].actual[0]==1,"A measured anchor was displaced");
+    for(unsigned s=1;s<4;++s) {
+        const auto& p=pixels[s];
+        Check(p.value==samples[s][1].value&&p.actual[1]==1,"A rejected donor repainted a completed highlight");
+        Check(p.clipped&&!p.valid&&p.fallback&&p.support==0,"Inferred bracket colour acquired measurement support");
+    }
+}
+
+void CheckUnobservedCore() {
+    using namespace Raw::Bracketing;
+    BracketingRecipe recipe;recipe.groups.resize(2);
+    ColorObservations samples;
+    for(unsigned s=0;s<4;++s) {
+        samples[s].resize(2);
+        auto& ref=samples[s][0];
+        ref.finite=ref.clipped=ref.fallbackClipped=true;
+        ref.exposure=1;ref.fallback=1;ref.value=1.4+.1*s;
+        ref.clippedReference=ClippedReference::EstimatedColor;
+        auto& alternate=samples[s][1];
+        alternate.finite=true;alternate.exposure=.25;alternate.fallback=3.;
+    }
+    for(unsigned scenario=0;scenario<4;++scenario) {
+        samples[0][1].localRejected=scenario==0||scenario==3;
+        samples[0][1].fallbackClipped=scenario==1;
+        if(scenario==3)for(auto& site:samples)site[0].clippedReference=ClippedReference::LowerBound;
+        std::array<Pixel,4> pixels{};
+        for(auto& p:pixels)p.localRejected=true;
+        Check(RecoverClippedBayerFallback(samples,recipe,pixels),"Unobserved core was not handled");
+        const unsigned owner=scenario==2?1:0;
+        for(unsigned s=0;s<4;++s) {
+            const auto& p=pixels[s];
+            const double expected=owner?3.:scenario==3?samples[s][0].fallback:samples[s][0].value;
+            Check(p.value==expected&&p.actual[owner]==1,
+                "Unanchored colour came from an unverified location or an incomplete donor");
+            Check(!p.valid&&!p.clipped&&p.support==0&&p.fallback&&p.localRejected,
+                "Unobserved colour was reported as measured or proven saturated");
+        }
+    }
+}
+
 }
 int main() {
     try {
         for(unsigned phase=0;phase<4;++phase)for(unsigned reference=0;reference<2;++reference)
             for(double gauge:{.125,1.,8.})for(bool donor:{false,true})for(bool boundary:{false,true})
                 CheckCompletion(phase,reference,gauge,donor,boundary);
-        CheckDonorContinuity();
-        std::cout<<"96 highlight cases and donor continuity sweep passed: CFA phase, group order, radiance scale, donor priority, measured-color preservation and clipping evidence.\n";
+        CheckDonorContinuity();CheckBracketSaturation();CheckUnobservedCore();
+        std::cout<<"96 highlight cases, donor continuity, bracket saturation and unobserved core checks passed.\n";
         return 0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

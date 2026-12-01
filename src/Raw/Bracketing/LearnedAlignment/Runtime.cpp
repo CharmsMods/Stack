@@ -1,4 +1,5 @@
 #include "Internal.h"
+#include "PackagePath.h"
 #include <fstream>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -29,7 +30,10 @@ bool RunModel(const ProcessingRequest& request,const std::filesystem::path& jobP
     std::wstring module(32768,L'\0');const auto length=GetModuleFileNameW(nullptr,module.data(),DWORD(module.size()));
     if(!length||length>=module.size()){error="Could not locate the AI alignment runtime.";return false;}
     module.resize(length);
-    const auto root=std::filesystem::path(module).parent_path()/"Stack"/"Models"/"SeaRaft";
+    const auto deployment=std::filesystem::path(module).parent_path();
+    auto root=UserModelDirectory();
+    const bool managed=!root.empty() && std::filesystem::is_regular_file(root/"runtime.json");
+    if(!managed) root=deployment/"Stack"/"Models"/"SeaRaft";
     const auto manifest=root/"runtime.json";
     if(!std::filesystem::exists(manifest)||std::filesystem::file_size(manifest)>16384){
         error="The optional SEA-RAFT model package is not installed for this copy of Stack Burst. Install the package or turn AI-assisted alignment off.";return false;
@@ -37,7 +41,10 @@ bool RunModel(const ProcessingRequest& request,const std::filesystem::path& jobP
     std::ifstream input(manifest);const auto config=nlohmann::json::parse(input);
     if(config.value("version",0)!=1||config.value("profile",std::string())!=Profile){error="The SEA-RAFT runtime package is incompatible. Rebuild the optional package for the CUDA-only runtime or turn AI-assisted alignment off.";return false;}
     auto python=std::filesystem::u8path(config.value("python",std::string("python/python.exe")));
-    if(python.is_relative())python=root/python;
+    if(managed) {
+        if(python!=L"@burst-embedded") {error="Use Burst's alignment model download to repair its runtime.";return false;}
+        python=deployment/"Stack"/"App"/"Tools"/"AlignmentInstaller"/"python"/"python.exe";
+    } else if(python.is_relative())python=root/python;
     const auto script=root/"worker.py";
     if(!std::filesystem::is_regular_file(python)||!std::filesystem::is_regular_file(script)){
         error="The optional SEA-RAFT runtime is incomplete. Repair its package or turn AI-assisted alignment off.";return false;

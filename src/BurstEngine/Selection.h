@@ -14,6 +14,8 @@ struct SelectionDiagnostic {
 };
 struct SelectedBurst {
     std::string identity, name;
+    unsigned width = 0, height = 0;
+    bool transposeForDisplay = false;
     std::filesystem::path parentDirectory;
     std::vector<Raw::Bracketing::Source> sources;
     Raw::Bracketing::BracketingRecipe recipe;

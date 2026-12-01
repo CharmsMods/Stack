@@ -22,7 +22,7 @@ inline void WriteBracketQualityChecks(Raw::Bracketing::ProcessingRequest request
             observations[c].push_back({s.value,s.variance,s.headroom,s.support,s.fallback,s.exposure,
                 s.finite,s.clipped,s.localRejected,s.fixedReference,s.measurementVariance,s.uncertaintyVariance});
         }
-        const auto automatic=BlendColor(observations,{},request.recipe);
+        const auto automatic=BlendColor(observations,{},request.recipe,4,&data.hdrExposures);
         for(unsigned c=0;c<4;++c) {
             bool valid=false;for(std::size_t g=0;g<count;++g)
                 valid|=request.recipe.groups[g].enabled&&observations[c][g].support>0;

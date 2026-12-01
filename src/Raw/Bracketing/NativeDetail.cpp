@@ -15,16 +15,17 @@ Preview RenderNativeDetail(const ProcessingRequest& request,unsigned centerX,uns
     const auto& analysis=*request.analysis;const auto& data=*analysis.prepared;
     auto groupRequest=request;
     const bool native=analysis.resolutionDecision?!analysis.resolutionDecision->reconstruct:
-        request.recipe.reconstruction==ReconstructionMode::Standard;
+        IsNativeBayerMode(request.recipe.reconstruction);
     ResolveGroupReconstruction(groupRequest.recipe,native);
     const auto region=DetailInternal::ChooseRegion(data.width,data.height,centerX,centerY,size);
     const unsigned width=region.width,height=region.height,left=region.left,top=region.top;
     if(!width||!height)return {};
     const auto groups=request.recipe.groups.size(),pixels=static_cast<std::size_t>(width)*height;
     const auto tilePixels=static_cast<std::uint64_t>(data.sources[data.origin].frame.tileRawPixels)*data.sources[data.origin].frame.tileRawPixels;
+    const auto detailBytes=groupRequest.recipe.reconstruction==ReconstructionMode::NativeDenoise?0:
+        LocalDetailWorkingBytes(data.sources.size(),data.sources[data.origin].frame.tileRawPixels,request.memoryBudgetBytes);
     if(pixels*(groups*5+4+data.sources.size()*5)*sizeof(float)+tilePixels*(groups*(sizeof(Observation)+16)+48)+
-       LocalDetailWorkingBytes(data.sources.size(),data.sources[data.origin].frame.tileRawPixels,
-           request.memoryBudgetBytes)>request.memoryBudgetBytes)
+       detailBytes>request.memoryBudgetBytes)
         throw std::runtime_error("Native detail exceeds the available memory budget.");
     std::vector<float> merged(pixels);std::vector<std::vector<float>> sources(groups,std::vector<float>(pixels));
     Preview out;out.width=width;out.height=height;out.sensorOriginX=left;out.sensorOriginY=top;
@@ -50,7 +51,7 @@ Preview RenderNativeDetail(const ProcessingRequest& request,unsigned centerX,uns
                 Evaluate(request.recipe.automatic?analysis.suggestion:request.recipe.knots,ev,shares);
                 const auto q=((y&~1u)-tile.originY)*tile.extent.width+x-tile.originX;
                 GatherColorCell(observations,q,tile.extent.width,colorInput);
-                color=BlendColor(colorInput,shares,request.recipe);
+                color=BlendColor(colorInput,shares,request.recipe,4,&data.hdrExposures);
             }
             for(std::size_t g=0;g<groups;++g) {const auto& v=observations[g][p];sources[g][i]=static_cast<float>(v.support>0?v.value:v.fallback);out.requested[i*groups+g]=static_cast<float>(shares[g]);}
             const auto& pixel=color[(y%2)*2+x%2];merged[i]=static_cast<float>(pixel.value);

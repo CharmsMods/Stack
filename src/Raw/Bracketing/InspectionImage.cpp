@@ -33,13 +33,13 @@ std::shared_ptr<const CapturePreview> RenderInspectionImage(const ProcessingRequ
     out->exposureScale=kind==InspectionImageKind::Capture?source.scale:1;
     std::vector<float> mosaic(linear?0:pixels);std::vector<std::uint8_t> clipping(linear?0:pixels);
     if(!linear) {
-        Mfd::DirectoryNormalizedTileCache cache(data.directory);
+        auto cache=data.OpenTileCache();
         for(unsigned ty=0;ty<source.frame.tileRows;++ty)for(unsigned tx=0;tx<source.frame.tileColumns;++tx) {
             if(request.shouldCancel&&request.shouldCancel())return {};
             Mfd::PreparedRawTile tile;std::string error;std::vector<std::vector<Observation>> groups;
             if(kind==InspectionImageKind::Group) {
                 if(!ReadGroups(request,data,tx,ty,groups,tile,error))throw std::runtime_error(error);
-            } else if(Mfd::ReadPreparedTile(source.frame,cache,tx,ty,tile,&error)!=Mfd::TileCacheReadStatus::Hit)throw std::runtime_error(error);
+            } else if(Mfd::ReadPreparedTile(source.frame,*cache,tx,ty,tile,&error)!=Mfd::TileCacheReadStatus::Hit)throw std::runtime_error(error);
             for(unsigned y=0;y<tile.extent.height;++y)for(unsigned x=0;x<tile.extent.width;++x) {
                 const auto q=std::size_t(y)*tile.extent.width+x,p=(tile.originY+y)*width+tile.originX+x;
                 if(kind==InspectionImageKind::Group) {

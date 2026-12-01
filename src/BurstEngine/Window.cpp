@@ -1,236 +1,583 @@
 #include "Window.h"
-#include "WindowStyle.h"
-#include "Batch.h"
-#include "Protocol.h"
-#include <commctrl.h>
-#include <shellapi.h>
-#include <atomic>
-#include <algorithm>
-#include <chrono>
-#include <memory>
-#include <mutex>
-#include <sstream>
-#include <thread>
+#include "WindowExports.h"
 
-#pragma comment(linker,"/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+#include "WindowRenderer.h"
+#include "WindowSession.h"
+#include "WindowStyle.h"
+#include "WindowView.h"
+#include "imgui_impl_dx11.h"
+#include "imgui_impl_win32.h"
+#include "imgui_internal.h"
+
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <windowsx.h>
+
+#include <algorithm>
+#include <optional>
+#include <utility>
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
 namespace Stack::BurstEngine {
 namespace {
-constexpr UINT Updated=WM_APP+1;
-enum Control { Title=100, Summary, FormatLabel, Dng, Tiff, Jpeg, Png, LocationLabel,
-    Beside, Folder, AiAlignment, Hint, Stage, Progress, Details, Reveal, Start, Close, AutoResolution };
-enum class Phase { Analyzing, Ready, Processing, Finished };
-std::wstring Count(std::size_t n,const wchar_t* singular,const wchar_t* plural){return std::to_wstring(n)+L" "+(n==1?singular:plural);}
-std::wstring Wide(const std::string& text){return TextPath(text).wstring();}
-struct Snapshot {
-    Phase phase=Phase::Analyzing;
-    double fraction=0;
-    std::wstring detail=L"Reading the selected images...";
-    std::shared_ptr<SelectionResult> plan;
-    std::shared_ptr<BatchResult> batch;
-};
-struct Session {
-    HWND window=nullptr;
-    std::atomic<bool> cancel{false};
-    std::mutex mutex;
-    Snapshot snapshot;
-    bool pending=false;
-    std::chrono::steady_clock::time_point lastNotice{};
-    // One bounded mailbox; progress replaces the previous snapshot. No timer,
-    // retained callback, rendering loop or work is scheduled while idle.
-    void Publish(Snapshot value){std::lock_guard<std::mutex> lock(mutex);const bool terminal=value.phase==Phase::Ready||value.phase==Phase::Finished;
-        snapshot=std::move(value);const auto now=std::chrono::steady_clock::now();
-        if(!pending&&(terminal||now-lastNotice>=std::chrono::milliseconds(50))){pending=true;lastNotice=now;PostMessageW(window,Updated,0,0);}}
-    Snapshot Take(){std::lock_guard<std::mutex> lock(mutex);pending=false;return snapshot;}
-};
-struct Window {
-    HWND handle=nullptr;
-    std::shared_ptr<Session> session=std::make_shared<Session>();
-    Snapshot current;
+
+constexpr wchar_t WindowClass[] = L"StackBurstWindow";
+constexpr wchar_t Title[] = L"Stack Burst";
+constexpr DWORD WindowFlags = WS_OVERLAPPEDWINDOW;
+constexpr UINT TrayMessage = WM_APP + 1;
+constexpr UINT PreviewMessage = WM_APP + 2;
+constexpr UINT TrayIcon = 1;
+constexpr UINT OpenCommand = 100;
+constexpr UINT ExitCommand = 101;
+constexpr UINT SystemExitCommand = 0x1F10;
+
+std::vector<std::filesystem::path> DroppedPaths(HDROP drop)
+{
+    struct FinishDrop {
+        HDROP handle;
+        ~FinishDrop() { DragFinish(handle); }
+    } finish{drop};
+
+    const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+    if (count > 100000)
+        throw std::runtime_error("Drop up to 100,000 files at a time.");
+
     std::vector<std::filesystem::path> paths;
-    HBRUSH background=CreateSolidBrush(WindowStyle::Background());
-    HFONT font=nullptr,heading=nullptr;
-    unsigned dpi=96;
-    bool busy=true,closing=false;
-    int Scale(int value)const{return MulDiv(value,int(dpi),96);}
-    HWND Item(int id)const{return GetDlgItem(handle,id);}
-    void Text(int id,const std::wstring& text){SetWindowTextW(Item(id),text.c_str());}
-    void Place(int id,int x,int y,int width,int height){MoveWindow(Item(id),Scale(x),Scale(y),Scale(width),Scale(height),TRUE);}
-    HWND Add(int id,const wchar_t* type,const wchar_t* text,DWORD style=0){
-        return CreateWindowExW(0,type,text,
-            WS_CHILD|WS_VISIBLE|style,0,0,0,0,handle,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
+    paths.reserve(count);
+    for (UINT index = 0; index < count; ++index) {
+        const UINT length = DragQueryFileW(drop, index, nullptr, 0);
+        if (length == 0)
+            throw std::runtime_error("Windows could not read one of the dropped paths.");
+        std::wstring path(length + 1, L'\0');
+        if (DragQueryFileW(drop, index, path.data(), length + 1) != length)
+            throw std::runtime_error("Windows could not read one of the dropped paths.");
+        path.resize(length);
+        paths.emplace_back(std::move(path));
     }
-    void Layout(){
-        if(font)DeleteObject(font);if(heading)DeleteObject(heading);
-        font=CreateFontW(-Scale(14),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
-        heading=CreateFontW(-Scale(23),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
-        for(int id=Title;id<=Close;++id)SendMessageW(Item(id),WM_SETFONT,reinterpret_cast<WPARAM>(id==Title?heading:font),TRUE);
-        Place(Title,24,22,560,34);Place(Summary,24,62,560,24);
-        Place(FormatLabel,24,106,560,20);
-        Place(Dng,24,134,133,44);Place(Tiff,165,134,133,44);Place(Png,306,134,133,44);Place(Jpeg,447,134,133,44);
-        Place(LocationLabel,24,200,560,20);Place(Beside,24,228,274,44);Place(Folder,306,228,274,44);
-        Place(AiAlignment,24,282,310,26);Place(AutoResolution,338,282,242,26);
-        Place(Hint,24,316,556,42);Place(Stage,24,368,556,38);Place(Progress,24,412,556,8);
-        RECT client{};GetClientRect(handle,&client);const int footer=MulDiv(client.bottom,96,int(dpi))-58;
-        Place(Details,32,438,540,std::max(40,footer-458));Place(Reveal,24,footer,180,36);Place(Start,286,footer,190,36);Place(Close,484,footer,96,36);
-    }
-    void Create(){
-        dpi=GetDpiForWindow(handle);session->window=handle;
-        Add(Title,L"STATIC",L"Burst denoise");Add(Summary,L"STATIC",L"Organizing your selection...");
-        Add(FormatLabel,L"STATIC",L"Output format  ·  choose one or more");
-        for(const auto& pair:{std::pair{Dng,L"DNG"},std::pair{Tiff,L"TIFF 16-bit"},std::pair{Png,L"PNG 16-bit"},std::pair{Jpeg,L"JPEG"}})
-            Add(pair.first,L"BUTTON",pair.second,BS_AUTOCHECKBOX|BS_PUSHLIKE|WS_TABSTOP);
-        SendMessageW(Item(Dng),BM_SETCHECK,BST_CHECKED,0);
-        Add(LocationLabel,L"STATIC",L"Save outputs");
-        Add(Beside,L"BUTTON",L"Beside originals",BS_AUTORADIOBUTTON|BS_PUSHLIKE|WS_TABSTOP|WS_GROUP);
-        Add(Folder,L"BUTTON",L"New subfolder",BS_AUTORADIOBUTTON|BS_PUSHLIKE|WS_TABSTOP);
-        SendMessageW(Item(Folder),BM_SETCHECK,BST_CHECKED,0);
-        Add(AiAlignment,L"BUTTON",L"AI-assisted alignment (experimental)",BS_AUTOCHECKBOX|WS_TABSTOP);
-        SendMessageW(Item(AiAlignment),BM_SETCHECK,BST_UNCHECKED,0);
-        Add(AutoResolution,L"BUTTON",L"Auto resolution",BS_AUTOCHECKBOX|WS_TABSTOP);
-        SendMessageW(Item(AutoResolution),BM_SETCHECK,BST_CHECKED,0);
-        Add(Hint,L"STATIC",L"Full-resolution outputs in a new Stack Burst folder.\r\nDNG stays editable; TIFF, PNG and JPEG are finished images.");
-        Add(Stage,L"STATIC",L"Reading selected images...");Add(Progress,PROGRESS_CLASSW,L"");
-        SendMessageW(Item(Progress),PBM_SETRANGE32,0,1000);
-        Add(Details,L"EDIT",L"",ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL|WS_VSCROLL|WS_TABSTOP);
-        Add(Reveal,L"BUTTON",L"Show output folder",BS_PUSHBUTTON|WS_TABSTOP|WS_GROUP);
-        Add(Start,L"BUTTON",L"Denoise sets",BS_DEFPUSHBUTTON|WS_TABSTOP);
-        Add(Close,L"BUTTON",L"Cancel",BS_PUSHBUTTON|WS_TABSTOP);
-        Layout();
-        Text(Summary,std::to_wstring(paths.size())+L" selected files  ·  organizing sets...");
-        EnableWindow(Item(Start),FALSE);ShowWindow(Item(Reveal),SW_HIDE);
-        const auto worker=session;auto inputs=std::move(paths);
-        std::thread([worker,inputs=std::move(inputs)]{
-            Snapshot value;
-            try{
-                SelectionRequest request;request.paths=inputs;request.shouldCancel=[worker]{return worker->cancel.load();};
-                request.reportProgress=[worker](std::size_t done,std::size_t total,const std::string& detail){
-                    Snapshot update;update.fraction=total?double(done)/double(total):0;update.detail=Wide(detail);worker->Publish(std::move(update));};
-                value.plan=std::make_shared<SelectionResult>(AnalyzeSelection(request));
-                value.phase=Phase::Ready;value.fraction=0;
-            }catch(const std::exception& error){value.plan=std::make_shared<SelectionResult>();value.plan->error=error.what();value.phase=Phase::Ready;}
-            worker->Publish(std::move(value));
-        }).detach();
-    }
-    std::vector<Output::Format> Formats(){std::vector<Output::Format> formats;
-        for(const auto& pair:{std::pair{Dng,Output::Format::Dng},std::pair{Tiff,Output::Format::Tiff16},std::pair{Jpeg,Output::Format::Jpeg},std::pair{Png,Output::Format::Png}})
-            if(SendMessageW(Item(pair.first),BM_GETCHECK,0,0)==BST_CHECKED)formats.push_back(pair.second);
-        return formats;
-    }
-    void UpdateStart(){EnableWindow(Item(Start),!busy&&current.phase==Phase::Ready&&current.plan&&
-        !current.plan->bursts.empty()&&!current.plan->canceled&&current.plan->error.empty()&&!Formats().empty());}
-    void Refresh(){
-        auto next=session->Take();const bool transition=next.phase!=current.phase;current=std::move(next);
-        busy=current.phase==Phase::Analyzing||current.phase==Phase::Processing;
-        if(closing&&!busy){DestroyWindow(handle);return;}
-        SendMessageW(Item(Progress),PBM_SETPOS,WPARAM(std::clamp(current.fraction,0.0,1.0)*1000),0);
-        if(busy){Text(Stage,session->cancel.load()?L"Canceling and cleaning up temporary work...":current.detail);return;}
-        Text(Close,L"Close");EnableWindow(Item(Close),TRUE);
-        if(transition&&current.phase==Phase::Ready){
-            const auto& plan=*current.plan;
-            Text(Summary,std::to_wstring(plan.bursts.size())+L" sets ready  ·  "+std::to_wstring(plan.skipped.size())+L" files skipped");
-            Text(Start,L"Denoise "+Count(plan.bursts.size(),L"set",L"sets"));
-            Text(Stage,plan.canceled?L"Selection canceled.":!plan.error.empty()?Wide(plan.error):plan.bursts.empty()?L"No compatible burst sets found. Select two or more related RAW images.":L"Ready to denoise");
-            std::wostringstream details;
-            for(const auto& set:plan.bursts)details<<Wide(set.name)<<L" — "<<set.sources.size()<<L" images\r\n";
-            for(const auto& skip:plan.skipped)details<<skip.path.filename().wstring()<<L": "<<Wide(skip.message)<<L"\r\n";
-            Text(Details,details.str());UpdateStart();
-        }else if(transition&&current.phase==Phase::Finished){
-            const auto& batch=*current.batch;
-            Text(Summary,std::to_wstring(batch.completedSets)+L" sets completed  ·  "+std::to_wstring(batch.outputs.size())+L" files saved");
-            Text(Stage,batch.canceled?L"Canceled. Completed files have been kept.":!batch.failures.empty()?L"Finished with some errors. See the details below.":L"Your burst outputs are ready.");
-            std::wostringstream details;
-            for(const auto& output:batch.outputs)details<<output.wstring()<<L"\r\n";
-            for(const auto& failure:batch.failures)details<<Wide(failure.set)<<L": "<<Wide(failure.message)<<L"\r\n";
-            Text(Details,details.str());ShowWindow(Item(Reveal),batch.outputs.empty()?SW_HIDE:SW_SHOW);Text(Start,L"Finished");
-        }
-    }
-    void Begin(){
-        if(busy||!current.plan||current.plan->bursts.empty())return;
-        BatchOptions options;options.formats=Formats();if(options.formats.empty())return;
-        options.location=SendMessageW(Item(Beside),BM_GETCHECK,0,0)==BST_CHECKED?OutputLocation::BesideOriginals:OutputLocation::NewFolder;
-        options.aiAlignment=SendMessageW(Item(AiAlignment),BM_GETCHECK,0,0)==BST_CHECKED;
-        options.autoResolution=SendMessageW(Item(AutoResolution),BM_GETCHECK,0,0)==BST_CHECKED;
-        auto plan=current.plan;auto worker=session;worker->cancel=false;busy=true;current.phase=Phase::Processing;
-        for(int id:{Dng,Tiff,Jpeg,Png,Beside,Folder,AiAlignment,AutoResolution,Start})EnableWindow(Item(id),FALSE);
-        Text(Close,L"Cancel");Text(Stage,L"Starting burst processing...");
-        std::thread([worker,plan,options]{
-            auto batch=std::make_shared<BatchResult>();
-            try{*batch=RunBatch(*plan,options,[worker]{return worker->cancel.load();},[worker](const BatchProgress& progress){
-                Snapshot update;update.phase=Phase::Processing;update.fraction=progress.fraction;
-                update.detail=L"Set "+std::to_wstring(progress.set)+L" of "+std::to_wstring(progress.total)+L"  ·  "+Wide(progress.detail);worker->Publish(std::move(update));});
-            }catch(const std::exception& error){batch->failures.push_back({"Batch",error.what()});}
-            Snapshot value;value.phase=Phase::Finished;value.fraction=batch->canceled?0:1;value.batch=std::move(batch);worker->Publish(std::move(value));
-        }).detach();
-    }
-    void Cancel(bool close){
-        if(!busy){DestroyWindow(handle);return;}
-        closing=closing||close;session->cancel=true;Text(Stage,L"Canceling and cleaning up temporary work...");EnableWindow(Item(Close),FALSE);
-        if(closing)ShowWindow(handle,SW_HIDE);
-    }
-    ~Window(){DeleteObject(background);if(font)DeleteObject(font);if(heading)DeleteObject(heading);}
+    return paths;
+}
+
+class WindowHost {
+public:
+    ~WindowHost();
+    void Initialize();
+    int Run(std::vector<std::filesystem::path> paths);
+
+private:
+    static LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
+    LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
+
+    void Draw();
+    void Open();
+    void HideToTray();
+    void Exit();
+    void OnFilesDropped(HDROP drop);
+    bool AddTrayIcon();
+    void UpdateTrayIcon();
+    void ShowTrayMenu(LPARAM lParam, WPARAM wParam);
+    void OnJobUpdate();
+
+    NOTIFYICONDATAW TrayData() const;
+    unsigned Dpi() const;
+    bool CanDraw() const { return visible_ && !minimized_ && !quitting_; }
+
+    HWND window_ = nullptr;
+    HINSTANCE instance_ = GetModuleHandleW(nullptr);
+    HICON icon_ = nullptr;
+    UINT taskbarCreated_ = 0;
+    bool classRegistered_ = false;
+    bool platformReady_ = false;
+    bool rendererReady_ = false;
+    bool trayAdded_ = false;
+    bool trayVersion4_ = false;
+    bool trayExitPending_ = false;
+    bool visible_ = false;
+    bool maximized_ = false;
+    bool minimized_ = false;
+    bool redraw_ = true;
+    bool appearanceChanged_ = true;
+    bool exitPending_ = false;
+    bool quitting_ = false;
+    unsigned inputFrames_ = 0;
+    unsigned resizeWidth_ = 0;
+    unsigned resizeHeight_ = 0;
+    WindowPhase trayPhase_ = WindowPhase::Empty;
+    std::string notice_;
+    ImGuiContext* imgui_ = nullptr;
+    WindowRenderer renderer_;
+    WindowSession session_;
+    std::optional<WindowView> view_{std::in_place};
 };
-LRESULT CALLBACK Procedure(HWND handle,UINT message,WPARAM wparam,LPARAM lparam){
-    auto window=reinterpret_cast<Window*>(GetWindowLongPtrW(handle,GWLP_USERDATA));
-    if(message==WM_NCCREATE){window=static_cast<Window*>(reinterpret_cast<CREATESTRUCTW*>(lparam)->lpCreateParams);window->handle=handle;SetWindowLongPtrW(handle,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(window));}
-    if(!window)return DefWindowProcW(handle,message,wparam,lparam);
-    switch(message){
-    case WM_CREATE:window->Create();return 0;
-    case Updated:window->Refresh();return 0;
-    case WM_COMMAND:
-        switch(LOWORD(wparam)){
-        case IDOK:case Start:window->Begin();break;
-        case IDCANCEL:case Close:window->Cancel(false);break;
-        case Dng:case Tiff:case Jpeg:case Png:window->UpdateStart();break;
-        case AiAlignment:
-            window->Text(Hint,SendMessageW(window->Item(AiAlignment),BM_GETCHECK,0,0)==BST_CHECKED?
-                L"SEA-RAFT suggests motion; RAW verification still decides.\r\nRequires the optional model package and may take longer.":
-                L"Standard alignment. DNG stays editable;\r\nTIFF, PNG and JPEG are finished images.");break;
-        case Beside:case Folder:
-            window->Text(Hint,LOWORD(wparam)==Beside?L"Full-resolution outputs beside each set's originals.\r\nExisting files are kept.":L"Full-resolution outputs in a new Stack Burst folder.\r\nDNG stays editable; TIFF, PNG and JPEG are finished images.");break;
-        case Reveal:
-            if(window->current.batch&&!window->current.batch->outputs.empty())ShellExecuteW(handle,L"open",window->current.batch->outputs.front().parent_path().c_str(),nullptr,nullptr,SW_SHOWNORMAL);break;
-        }return 0;
-    case WM_CLOSE:window->Cancel(true);return 0;
-    case WM_DPICHANGED:{window->dpi=HIWORD(wparam);const auto rectangle=reinterpret_cast<RECT*>(lparam);
-        SetWindowPos(handle,nullptr,rectangle->left,rectangle->top,rectangle->right-rectangle->left,rectangle->bottom-rectangle->top,SWP_NOZORDER|SWP_NOACTIVATE);window->Layout();return 0;}
-    case WM_NOTIFY:{
-        auto notification=reinterpret_cast<NMHDR*>(lparam);
-        if(notification->code==NM_CUSTOMDRAW&&(notification->idFrom==Dng||notification->idFrom==Tiff||notification->idFrom==Png||notification->idFrom==Jpeg||notification->idFrom==Beside||notification->idFrom==Folder||notification->idFrom==Start||notification->idFrom==Close||notification->idFrom==Reveal))return WindowStyle::Button(*reinterpret_cast<NMCUSTOMDRAW*>(lparam),notification->idFrom==Start,window->dpi);
-        break;
+
+WindowHost::~WindowHost()
+{
+    view_.reset();
+    if (trayAdded_) {
+        auto tray = TrayData();
+        Shell_NotifyIconW(NIM_DELETE, &tray);
     }
-    case WM_ERASEBKGND:{RECT r{};GetClientRect(handle,&r);FillRect(reinterpret_cast<HDC>(wparam),&r,window->background);return 1;}
-    case WM_SETTINGCHANGE:
-        DeleteObject(window->background);window->background=CreateSolidBrush(WindowStyle::Background());
-        RedrawWindow(handle,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);break;
-    case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:{
-        const int id=GetDlgCtrlID(reinterpret_cast<HWND>(lparam));
-        SetTextColor(reinterpret_cast<HDC>(wparam),WindowStyle::Foreground(id==Summary||id==Hint));
-        SetBkColor(reinterpret_cast<HDC>(wparam),WindowStyle::Background());
-        return reinterpret_cast<LRESULT>(window->background);
-    }
-    case WM_DESTROY:PostQuitMessage(0);return 0;
-    }
-    return DefWindowProcW(handle,message,wparam,lparam);
+    if (rendererReady_)
+        ImGui_ImplDX11_Shutdown();
+    if (platformReady_)
+        ImGui_ImplWin32_Shutdown();
+    platformReady_ = false;
+    if (imgui_)
+        ImGui::DestroyContext(imgui_);
+    if (window_)
+        DestroyWindow(window_);
+    if (classRegistered_)
+        UnregisterClassW(WindowClass, instance_);
 }
+
+void WindowHost::Initialize()
+{
+    icon_ = LoadIconW(instance_, MAKEINTRESOURCEW(1));
+    taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
+    WNDCLASSEXW type{sizeof(type)};
+    type.lpfnWndProc = Procedure;
+    type.hInstance = instance_;
+    type.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    type.hIcon = icon_;
+    type.lpszClassName = WindowClass;
+    classRegistered_ = RegisterClassExW(&type) != 0;
+    if (!classRegistered_)
+        throw std::runtime_error(WindowsError("Register Stack Burst window"));
+
+    const unsigned dpi = GetDpiForSystem();
+    RECT size{0, 0, MulDiv(1100, dpi, 96), MulDiv(740, dpi, 96)};
+
+    int width = size.right - size.left;
+    int height = size.bottom - size.top;
+    RECT area{};
+    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0)) {
+        width = std::min(width, static_cast<int>(area.right - area.left));
+        height = std::min(height, static_cast<int>(area.bottom - area.top));
+    }
+    if (!CreateWindowExW(0, WindowClass, Title, WindowFlags, CW_USEDEFAULT, CW_USEDEFAULT,
+        width, height, nullptr, nullptr, instance_, this)) {
+        window_ = nullptr;
+        throw std::runtime_error(WindowsError("Open Stack Burst window"));
+    }
+    const COLORREF border = DWMWA_COLOR_NONE;
+    DwmSetWindowAttribute(window_, DWMWA_BORDER_COLOR, &border, sizeof(border));
+    DragAcceptFiles(window_, TRUE);
+    if (HMENU menu = GetSystemMenu(window_, FALSE)) {
+        InsertMenuW(menu, SC_CLOSE, MF_BYCOMMAND | MF_SEPARATOR, 0, nullptr);
+        InsertMenuW(menu, SC_CLOSE, MF_BYCOMMAND | MF_STRING, SystemExitCommand, L"E&xit Stack Burst");
+    }
+
+    renderer_.Initialize(window_);
+    resizeWidth_ = resizeHeight_ = 0;
+    IMGUI_CHECKVERSION();
+    imgui_ = ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.IniFilename = nullptr;
+    io.LogFilename = nullptr;
+    WindowStyle::ConfigureFont();
+
+    platformReady_ = ImGui_ImplWin32_Init(window_);
+    if (!platformReady_)
+        throw std::runtime_error("Could not initialize input for the Stack Burst window.");
+    rendererReady_ = ImGui_ImplDX11_Init(renderer_.Device(), renderer_.Context());
+    if (!rendererReady_)
+        throw std::runtime_error("Could not initialize Dear ImGui for Stack Burst.");
+
+    view_->SetWake([window=window_]{ PostMessageW(window, PreviewMessage, 0, 0); });
+    Open();
+    AddTrayIcon();
 }
-int RunWindow(std::vector<std::filesystem::path> paths){
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_PROGRESS_CLASS|ICC_STANDARD_CLASSES};InitCommonControlsEx(&controls);
-    const auto instance=GetModuleHandleW(nullptr);WNDCLASSEXW type{sizeof(type)};
-    type.lpfnWndProc=Procedure;type.hInstance=instance;type.hCursor=LoadCursor(nullptr,IDC_ARROW);
-    type.hbrBackground=nullptr;type.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(1));type.lpszClassName=L"StackBurstWindow";
-    RegisterClassExW(&type);Window window;window.paths=std::move(paths);
-    const DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
-    const auto dpi=GetDpiForSystem();RECT rectangle{0,0,MulDiv(604,dpi,96),MulDiv(604,dpi,96)};
-    AdjustWindowRectExForDpi(&rectangle,style,FALSE,0,dpi);
-    RECT workArea{};SystemParametersInfoW(SPI_GETWORKAREA,0,&workArea,0);
-    rectangle.bottom=std::min(rectangle.bottom,rectangle.top+workArea.bottom-workArea.top-MulDiv(24,dpi,96));
-    const auto handle=CreateWindowExW(0,type.lpszClassName,L"Stack Burst",style,CW_USEDEFAULT,CW_USEDEFAULT,
-        rectangle.right-rectangle.left,rectangle.bottom-rectangle.top,nullptr,nullptr,instance,&window);
-    if(!handle)throw std::runtime_error("Could not open the Stack Burst window.");
-    ShowWindow(handle,SW_SHOWNORMAL);MSG message{};
-    while(GetMessageW(&message,nullptr,0,0)>0){if(!IsDialogMessageW(handle,&message)){TranslateMessage(&message);DispatchMessageW(&message);}}
+
+int WindowHost::Run(std::vector<std::filesystem::path> paths)
+{
+    view_->OpenPaths(session_,std::move(paths));
+    UpdateTrayIcon();
+    const HANDLE event = session_.UpdateEvent();
+
+    while (!quitting_) {
+        MSG message{};
+        while (!quitting_ && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            if (message.message == WM_QUIT)
+                return static_cast<int>(message.wParam);
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        if (quitting_)
+            break;
+        if (CanDraw() && (redraw_ || inputFrames_ != 0))
+            Draw();
+
+        const bool animate = CanDraw() && view_->NeedsFrame();
+        const bool modelProgress = CanDraw() && view_->NeedsModelRefresh();
+        const DWORD timeout = CanDraw() && (redraw_ || inputFrames_ != 0) ? 0
+            : animate ? 16 : modelProgress ? 250 : INFINITE;
+        const DWORD result = MsgWaitForMultipleObjectsEx(1, &event, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (result == WAIT_OBJECT_0)
+            OnJobUpdate();
+        else if (result == WAIT_TIMEOUT && (animate || modelProgress))
+            redraw_ = true;
+        else if (result == WAIT_FAILED)
+            throw std::runtime_error(WindowsError("Wait for Stack Burst events"));
+    }
     return 0;
 }
+
+void WindowHost::Draw()
+{
+    redraw_ = false;
+    if (inputFrames_ > 0)
+        --inputFrames_;
+    if (resizeWidth_ && resizeHeight_) {
+        renderer_.Resize(resizeWidth_, resizeHeight_);
+        resizeWidth_ = resizeHeight_ = 0;
+    }
+    if (appearanceChanged_) {
+        const bool highContrast = WindowStyle::HighContrast();
+        WindowStyle::Apply(static_cast<float>(Dpi()) / 96.0f, highContrast);
+        const BOOL dark = !highContrast;
+        DwmSetWindowAttribute(window_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+        appearanceChanged_ = false;
+    }
+
+    ImGui_ImplDX11_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGui::NewFrame();
+    const auto action = view_->Draw(session_, notice_, maximized_, renderer_.Device());
+    ImGui::Render();
+
+    const auto& background = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+    const float clear[]{background.x, background.y, background.z, background.w};
+    renderer_.Present(ImGui::GetDrawData(), clear);
+
+    // ImGui can defer part of a burst of input events to the next frame. Drain
+    // that queue while visible, then return to waiting for native events.
+    if (imgui_->InputEventsQueue.Size > 0)
+        inputFrames_ = std::max(inputFrames_, 2u);
+
+    UpdateTrayIcon();
+    if (action == WindowAction::Minimize)
+        ShowWindow(window_, SW_MINIMIZE);
+    else if (action == WindowAction::ToggleMaximize)
+        ShowWindow(window_, maximized_ ? SW_RESTORE : SW_MAXIMIZE);
+    else if (action == WindowAction::ShowOutputFolder) {
+        const auto& folder = session_.State().outputFolder;
+        if (reinterpret_cast<INT_PTR>(ShellExecuteW(window_, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+            notice_ = "Windows could not open the output folder.";
+            redraw_ = true;
+        }
+    } else if (action == WindowAction::OpenWith || action == WindowAction::RevealFile) {
+        const auto& paths = view_->ActionPaths();
+        notice_ = action == WindowAction::OpenWith ? OpenExportsWith(window_, paths)
+            : paths.empty() ? "" : RevealExport(paths.front());
+        redraw_ = true;
+    } else if (action == WindowAction::HideToTray) {
+        HideToTray();
+    }
 }
+
+unsigned WindowHost::Dpi() const
+{
+    const auto dpi = GetDpiForWindow(window_);
+    return dpi == 0 ? 96 : dpi;
+}
+
+void WindowHost::Open()
+{
+    visible_ = true;
+    ShowWindow(window_, minimized_ ? SW_RESTORE : SW_SHOW);
+    redraw_ = true;
+    SetForegroundWindow(window_);
+}
+
+void WindowHost::HideToTray()
+{
+    if (!trayAdded_ && !AddTrayIcon()) {
+        notice_ = "The system tray is unavailable. Use Exit Stack Burst in the window menu.";
+        redraw_ = true;
+        return;
+    }
+    if (GetCapture() == window_)
+        ReleaseCapture();
+    visible_ = false;
+    ShowWindow(window_, SW_HIDE);
+}
+
+void WindowHost::Exit()
+{
+    if (exitPending_)
+        return;
+    if (WaitForSingleObject(session_.UpdateEvent(), 0) == WAIT_OBJECT_0)
+        OnJobUpdate();
+    if (!session_.Busy()) {
+        quitting_ = true;
+        return;
+    }
+    if (MessageBoxW(window_, L"Cancel running and queued bursts and exit Stack Burst? Completed files will be kept.",
+        Title, MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND) != IDOK)
+        return;
+    exitPending_ = true;
+    session_.CancelAll();
+    redraw_ = true;
+    UpdateTrayIcon();
+}
+
+void WindowHost::OnFilesDropped(HDROP drop)
+{
+    if (exitPending_) { DragFinish(drop); return; }
+    try {
+        auto paths = DroppedPaths(drop);
+        if (!paths.empty()) {
+            notice_.clear();
+            view_->OpenPaths(session_,std::move(paths));
+            UpdateTrayIcon();
+        }
+    } catch (const std::exception& error) {
+        notice_ = error.what();
+    }
+    redraw_ = true;
+}
+
+NOTIFYICONDATAW WindowHost::TrayData() const
+{
+    NOTIFYICONDATAW data{sizeof(data)};
+    data.hWnd = window_;
+    data.uID = TrayIcon;
+    return data;
+}
+
+bool WindowHost::AddTrayIcon()
+{
+    auto data = TrayData();
+    data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    data.uCallbackMessage = TrayMessage;
+    data.hIcon = icon_;
+    wcscpy_s(data.szTip, Title);
+    trayAdded_ = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
+    if (trayAdded_) {
+        data.uVersion = NOTIFYICON_VERSION_4;
+        trayVersion4_ = Shell_NotifyIconW(NIM_SETVERSION, &data) != FALSE;
+        trayPhase_ = WindowPhase::Empty;
+        trayExitPending_ = false;
+        UpdateTrayIcon();
+    }
+    return trayAdded_;
+}
+
+void WindowHost::UpdateTrayIcon()
+{
+    const auto phase = session_.WorkPhase();
+    if (!trayAdded_ || (phase == trayPhase_ && exitPending_ == trayExitPending_))
+        return;
+
+    auto data = TrayData();
+    data.uFlags = NIF_TIP | NIF_SHOWTIP;
+    const wchar_t* description = Title;
+    if (exitPending_)
+        description = L"Stack Burst - Cleaning up";
+    else if (phase == WindowPhase::Analyzing)
+        description = L"Stack Burst - Reading selected images";
+    else if (phase == WindowPhase::Processing)
+        description = L"Stack Burst - Merging captures";
+    else if (phase == WindowPhase::WaitingForMemory)
+        description = L"Stack Burst - Waiting for memory";
+    else if (phase == WindowPhase::Queued)
+        description = L"Stack Burst - Jobs queued";
+    else if (phase == WindowPhase::Failed)
+        description = L"Stack Burst - Check project details";
+    else if (phase == WindowPhase::Finished)
+        description = L"Stack Burst - Batch finished";
+    wcscpy_s(data.szTip, description);
+    Shell_NotifyIconW(NIM_MODIFY, &data);
+    trayPhase_ = phase;
+    trayExitPending_ = exitPending_;
+}
+
+void WindowHost::ShowTrayMenu(LPARAM lParam, WPARAM wParam)
+{
+    const auto event = LOWORD(lParam);
+    if (event == NIN_SELECT || event == NIN_KEYSELECT || event == WM_LBUTTONUP) {
+        Open();
+        return;
+    }
+    if (event != WM_CONTEXTMENU && event != WM_RBUTTONUP)
+        return;
+
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    AppendMenuW(menu, MF_STRING, OpenCommand, L"Open Stack Burst");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, ExitCommand, L"Exit");
+    SetMenuDefaultItem(menu, OpenCommand, FALSE);
+    POINT cursor{};
+    if (trayVersion4_)
+        cursor = {GET_X_LPARAM(wParam), GET_Y_LPARAM(wParam)};
+    else
+        GetCursorPos(&cursor);
+    SetForegroundWindow(window_);
+    const auto command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+        cursor.x, cursor.y, 0, window_, nullptr);
+    DestroyMenu(menu);
+    PostMessageW(window_, WM_NULL, 0, 0);
+    if (command == OpenCommand)
+        Open();
+    else if (command == ExitCommand)
+        Exit();
+}
+
+void WindowHost::OnJobUpdate()
+{
+    session_.ReceiveUpdates();
+    if (!session_.Busy())
+        notice_.clear();
+    redraw_ = true;
+    if (exitPending_ && !session_.Busy())
+        quitting_ = true;
+    else
+        UpdateTrayIcon();
+}
+
+LRESULT CALLBACK WindowHost::Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    auto* host = reinterpret_cast<WindowHost*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (message == WM_NCCREATE) {
+        const auto* creation = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+        host = static_cast<WindowHost*>(creation->lpCreateParams);
+        host->window_ = window;
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(host));
+    }
+    if (!host)
+        return DefWindowProcW(window, message, wParam, lParam);
+    return host->HandleMessage(message, wParam, lParam);
+}
+
+LRESULT WindowHost::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (platformReady_) {
+        if ((message >= WM_MOUSEFIRST && message <= WM_MOUSELAST)
+            || (message >= WM_KEYFIRST && message <= WM_KEYLAST)
+            || message == WM_MOUSELEAVE || message == WM_NCMOUSELEAVE
+            || message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_CAPTURECHANGED)
+            inputFrames_ = 2;
+        if (const LRESULT handled = ImGui_ImplWin32_WndProcHandler(window_, message, wParam, lParam))
+            return handled;
+    }
+
+    if (taskbarCreated_ && message == taskbarCreated_) {
+        trayAdded_ = false;
+        if (!AddTrayIcon() && !visible_)
+            Open();
+        return 0;
+    }
+    switch (message) {
+    case WM_NCCALCSIZE:
+        // The client owns the whole surface. Keep a maximized window inside its monitor work area.
+        if (wParam && IsZoomed(window_)) {
+            MONITORINFO monitor{sizeof(monitor)};
+            if (GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor))
+                reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam)->rgrc[0] = monitor.rcWork;
+        }
+        return 0;
+    case WM_NCHITTEST: {
+        POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        ScreenToClient(window_, &pt);
+        RECT client{};
+        GetClientRect(window_, &client);
+        const auto dpi = Dpi();
+        if (!IsZoomed(window_)) {
+            const int grip = MulDiv(6, dpi, 96);
+            const bool left = pt.x < grip, right = pt.x >= client.right - grip;
+            if (pt.y < grip)
+                return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
+            if (pt.y >= client.bottom - grip)
+                return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
+            if (left || right)
+                return left ? HTLEFT : HTRIGHT;
+        }
+        if (pt.y < MulDiv(CaptionHeight, dpi, 96)
+            && pt.x < client.right - MulDiv(3 * CaptionButtonWidth, dpi, 96))
+            return HTCAPTION;
+        return HTCLIENT;
+    }
+    case PreviewMessage:
+        redraw_ = true;
+        return 0;
+    case WM_DROPFILES:
+        OnFilesDropped(reinterpret_cast<HDROP>(wParam));
+        return 0;
+    case TrayMessage:
+        ShowTrayMenu(lParam, wParam);
+        return 0;
+    case WM_SYSCOMMAND:
+        if (wParam == SystemExitCommand) {
+            Exit();
+            return 0;
+        }
+        break;
+    case WM_CLOSE:
+        HideToTray();
+        return 0;
+    case WM_SIZE:
+        maximized_ = wParam == SIZE_MAXIMIZED;
+        minimized_ = wParam == SIZE_MINIMIZED;
+        if (!minimized_) {
+            resizeWidth_ = LOWORD(lParam);
+            resizeHeight_ = HIWORD(lParam);
+            redraw_ = true;
+        }
+        return 0;
+    case WM_GETMINMAXINFO: {
+        auto* size = reinterpret_cast<MINMAXINFO*>(lParam);
+        const auto dpi = static_cast<int>(Dpi());
+        RECT minimum{0, 0, MulDiv(443, dpi, 96), MulDiv(390, dpi, 96)};
+
+        size->ptMinTrackSize.x = minimum.right - minimum.left;
+        size->ptMinTrackSize.y = minimum.bottom - minimum.top;
+        return 0;
+    }
+    case WM_DPICHANGED: {
+        const auto* suggested = reinterpret_cast<const RECT*>(lParam);
+        SetWindowPos(window_, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
+            suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        appearanceChanged_ = redraw_ = true;
+        return 0;
+    }
+    case WM_SETTINGCHANGE:
+    case WM_THEMECHANGED:
+    case WM_SYSCOLORCHANGE:
+        appearanceChanged_ = redraw_ = true;
+        break;
+    case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        BeginPaint(window_, &paint);
+        EndPaint(window_, &paint);
+        redraw_ = true;
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_ENDSESSION:
+        if (wParam) {
+            session_.CancelAll();
+            quitting_ = true;
+        }
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(window_, message, wParam, lParam);
+}
+
+} // namespace
+
+int RunWindow(std::vector<std::filesystem::path> paths)
+{
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    WindowHost host;
+    host.Initialize();
+    return host.Run(std::move(paths));
+}
+
+} // namespace Stack::BurstEngine

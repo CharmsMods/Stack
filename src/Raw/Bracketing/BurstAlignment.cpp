@@ -15,7 +15,8 @@
 namespace Raw::Bracketing {
 namespace {
 bool NeedsBurstRefinement(const ProcessingRequest& request,const PreparedDataset& data) {
-    return request.recipe.alignmentMode==AlignmentMode::AutomaticLocal&&
+    return request.recipe.reconstruction!=ReconstructionMode::NativeDenoise&&
+        request.recipe.alignmentMode==AlignmentMode::AutomaticLocal&&
         std::count_if(data.sources.begin(),data.sources.end(),[](const auto& s){return s.enabled;})>=3;
 }
 struct RefinementMemoryPlan {
@@ -175,9 +176,10 @@ bool AdmitLocalAlignmentMemory(const ProcessingRequest& request,const PreparedDa
 }
 
 bool PreflightBurstRefinement(const ProcessingRequest& request,const PreparedDataset& data,
-    std::vector<std::string>& diagnostics,std::string& error) {
+    std::vector<std::string>& diagnostics,std::string& error,std::uint64_t* requiredBytes) {
     std::uint64_t localBytes=0;
     if(!AdmitLocalAlignmentMemory(request,data,localBytes,error))return false;
+    if(requiredBytes)*requiredBytes=localBytes;
     if(localBytes)diagnostics.push_back("Full-quality local alignment preflight: estimated "+
         MiB(localBytes)+" MiB of host memory; memory budget "+MiB(request.memoryBudgetBytes)+" MiB.");
     if(!NeedsBurstRefinement(request,data))return true;
@@ -187,6 +189,7 @@ bool PreflightBurstRefinement(const ProcessingRequest& request,const PreparedDat
     const auto spacing=std::max(8u,CaptureAlignmentParameters(data).registration.finestStridePlanePixels);
     const auto plan=PlanRefinementMemory(request,data,spacing);
     if(!AdmitRefinement(request,plan,error))return false;
+    if(requiredBytes)*requiredBytes=std::max(localBytes,plan.requiredBytes);
     diagnostics.push_back("Full-quality burst alignment preflight: estimated "+
         MiB(plan.requiredBytes)+" MiB; memory budget "+MiB(request.memoryBudgetBytes)+" MiB.");
     return true;
@@ -218,7 +221,7 @@ bool RefineBurstAlignment(const ProcessingRequest& request,PreparedDataset& data
     const auto rows=height>2?height-2:0;
     const bool success=ProcessParallelIndices(plan.guideWorkers,plan.guideWorkers,request.shouldCancel,
         [&](std::size_t worker) {
-            PreparedTileSampler sampler(data.directory,plan.cacheTiles);
+            PreparedTileSampler sampler(data.OpenTileCache(),plan.cacheTiles);
             std::string workerError;
             const auto first=1+std::size_t(rows)*worker/plan.guideWorkers;
             const auto end=1+std::size_t(rows)*(worker+1)/plan.guideWorkers;
@@ -251,7 +254,7 @@ bool RefineBurstAlignment(const ProcessingRequest& request,PreparedDataset& data
     }
     auto parameters=CaptureAlignmentParameters(data);parameters.registration.finestPatchPlanePixels=16;
     Mfd::CfaPlanePyramid reference;
-    if(!BuildCapturePyramid(data.sources[data.origin],data.directory,parameters,request.shouldCancel,reference,error))return false;
+    if(!BuildCapturePyramid(data.sources[data.origin],data,parameters,request.shouldCancel,reference,error))return false;
     std::vector<std::unique_ptr<PreparedSource>> pending(data.sources.size());
     // All candidates see the same frozen initial fields and subset guide.
     for(std::size_t index=0;index<data.sources.size();++index) {
@@ -262,9 +265,12 @@ bool RefineBurstAlignment(const ProcessingRequest& request,PreparedDataset& data
         if(request.shouldCancel&&request.shouldCancel()){error="Canceled";return false;}
         if(request.reportProgress)request.reportProgress(.50+.02*double(index)/data.sources.size(),"Refining supported burst alignment");
         Mfd::CfaPlanePyramid alternate;
-        if(!BuildCapturePyramid(source,data.directory,parameters,request.shouldCancel,alternate,error))return false;
+        if(!BuildCapturePyramid(source,data,parameters,request.shouldCancel,alternate,error))return false;
         Mfd::BidirectionalLocalMotionRequest motion;
-        motion.reference=&reference;motion.alternate=&alternate;motion.referenceToAlternate=source.alignment;
+        motion.reference=&reference;motion.alternate=&alternate;
+        // Both residuals below must use the field's own baseline. A locally
+        // verified overview rotation need not be an accepted global warp.
+        motion.referenceToAlternate=source.localMotion->globalWarp;
         motion.exposureScale=source.scale;motion.options.registration=parameters.registration;motion.shouldCancel=request.shouldCancel;
         std::shared_ptr<MotionRefinementField> field;std::size_t accepted=0;
         for(unsigned y=1;y+1<height;++y)for(unsigned x=1;x+1<width;++x) {

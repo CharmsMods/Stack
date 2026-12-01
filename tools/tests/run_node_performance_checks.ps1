@@ -48,6 +48,7 @@ $compileOptions = @(
 $commonSources = @(
     'src/Hdr/SdrAppearance.cpp',
     'src/Raw/RawDevelopmentRecipe.cpp',
+    'src/Raw/Denoise/RawRgbDenoiseRecipe.cpp',
     'src/Raw/Tone/SceneTone.cpp',
     'src/Raw/Curves/LocalEvCurveNormalization.cpp',
     'src/Raw/ColorWarpMath.cpp',

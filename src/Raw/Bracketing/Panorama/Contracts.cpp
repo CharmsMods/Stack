@@ -8,6 +8,7 @@
 namespace Raw::Bracketing::Panorama {
 std::string PreparationIdentity(const ProcessingRequest& request) {
     auto recipe=request.recipe;recipe.panorama={};recipe.knots=EqualCurves(recipe.groups.size());recipe.automatic=true;
+    recipe.clippedHighlights=ClippedHighlightMode::SmoothWhite;
     for(auto& group:recipe.groups){group.name.clear();group.colorSlot=-1;for(auto& f:group.frames){f.manualExposure=false;f.relativeEv=0;}}
     auto j=Serialize(recipe);j["panoramaRevision"]=Revision;
     j["decoderProfile"]=Stack::RawEvidence::kRawDecoderIdentityVersion;

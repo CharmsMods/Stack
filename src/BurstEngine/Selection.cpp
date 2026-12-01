@@ -162,7 +162,9 @@ SelectionResult AnalyzeSelection(const SelectionRequest& request) {
                 continue;
             }
             capture.similarity = {selected.displayKey, folder, captures.size(),
-                RawWorkspace::BuildRawGallerySimilarityDescriptor(pixels.data(), width, height)};
+                RawWorkspace::BuildRawGallerySimilarityDescriptor(pixels.data(), width, height),
+                metadata.hasCaptureTimestamp ? metadata.captureTimestamp : 0,
+                RawWorkspace::BuildGalleryCaptureMetadata(metadata)};
             captures.push_back(std::move(capture));
             seenContent.emplace(contentKey, path);
         }
@@ -174,7 +176,7 @@ SelectionResult AnalyzeSelection(const SelectionRequest& request) {
             inputs.push_back(capture.similarity);
             byKey.emplace(capture.similarity.sourceKey, &capture);
         }
-        const auto stacks = RawWorkspace::BuildRawGallerySimilarityStacks(inputs, request.shouldCancel);
+        const auto stacks = RawWorkspace::GroupSelectedBurstPixels(inputs, request.shouldCancel);
         for (const auto& stack : stacks) {
             if (canceled()) break;
             if (stack.sourceKeys.size() < 2) {
@@ -200,6 +202,9 @@ SelectionResult AnalyzeSelection(const SelectionRequest& request) {
                 continue;
             }
             SelectedBurst burst;
+            burst.width = static_cast<unsigned>(std::max(0, reference.metadata.visibleWidth));
+            burst.height = static_cast<unsigned>(std::max(0, reference.metadata.visibleHeight));
+            burst.transposeForDisplay = reference.metadata.orientation >= 5 && reference.metadata.orientation <= 8;
             burst.name = reference.source.path.stem().u8string() + " Burst";
             burst.parentDirectory = reference.source.path.parent_path();
             std::vector<Raw::Bracketing::CaptureExposure> exposures;

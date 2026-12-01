@@ -137,9 +137,10 @@ with diagnostics rather than assigned an EXIF gain or causing usable captures to
 information is not recovered HDR. Decoder black/white levels and CFA calibration
 remain necessary to interpret sensor samples correctly. Temporal noise fitting
 requires calibrated image gain, accepted geometry and compatible measured noise
-profiles; ISO equality alone is not a sensor-noise model. The final generic prior
-remains uncalibrated and may use a finite ISO hint when image noise fitting fails;
-its precision must not be represented as measured noise confidence. Multi-capture GPU
+profiles; ISO equality alone is not a sensor-noise model. For generic captures, corresponding image patches can establish separate channel
+noise scales before compatible frames share a temporal fit. Narrow signal ranges
+constrain noise at the sampled brightness. The final generic prior is independent
+of ISO and carries unverified precision. Multi-capture GPU
 combining first estimates a common scene signal from admitted observations, using
 observed headroom and without detail or authored group preferences. The final pass
 predicts each capture's noise and headroom from that signal at its calibrated gain;
@@ -166,6 +167,13 @@ sampling phase, noise-model error and dominant moving foreground remain limits.
 Optional learned/external motion proposals preserve these native cohorts and
 measured anchor choices. Rebase a proposal through the accepted origin-to-anchor
 map for the actual pair; a bounded inverse failure omits that hint only.
+
+GPU-assisted local search ranks the full displacement domain. The native verifier
+scores the leading candidate and a spatially distinct rival first. Their complete
+scores can bound the remaining shortlist. Compare accumulated nonnegative loss
+against the largest possible final sample count and preserve native coverage for
+finest-level ambiguity. Complete partial scores when a tie at the cutoff or a
+change in runner-up eligibility leaves the ranking unresolved.
 
 Native subpixel fitting uses a common measured support across its bounded seed
 neighborhood and fixed seed noise denominators, with residual-dependent Huber
@@ -232,8 +240,14 @@ Capture combining uses the prepared-session [TemporalGpu](../../src/Raw/Bracketi
 owner for double-precision sampling, uncertainty propagation and ordered temporal/detail
 fusion. CPU correspondence and local-detail evidence remain authoritative. Tile buffers
 are bounded and reused across captures. The joined group-processing stage may retain
-one idle exact-layout workspace for reuse between tiles; its final operation scope
+one idle workspace when each buffer has enough capacity for the next tile; its final operation scope
 drains that storage, so retained prepared results do not retain bulk GPU buffers.
+Groups without detail bands can initialize their sums on the first capture and
+finish into the output buffer on the last. A group with no enabled captures
+publishes empty observations directly and preserves the shared pilot for later groups.
+Keep a separate output pass when
+detail bands still read neighboring samples. The pilot and final measurement
+can share CPU source mappings within the tile worker's existing reservation.
 Leased, idle and retiring bytes remain budgeted until confirmed cleanup through
 the context executor; uncertain cleanup stops further admission. In particular,
 unavailable compute, allocation, verification or execution failures stop the job
@@ -294,7 +308,15 @@ the overlay and cursor probe must select the cell actually used by processing.
 Legacy inspection without stride remains readable, but its exact grid is
 unavailable rather than inferred by proportional scaling.
 
-In Automatic local, a verified patch supports its own footprint. Between
+When global registration fails in Automatic local, matched features in linear
+RAW overviews can propose a small rotation, scale change and translation.
+Check the proposed fit on separate parts of both images and verify the resulting
+patches against original CFA data in both directions. A weaker overview can
+locate candidates for independent, distributed same-CFA exposure checks. A
+measured gain constrains radiometry. Native transfer through that overview
+requires corroborated positions in the region and a separate noise-aware
+neighborhood check. Fade its confidence inside the supported region's boundary.
+A verified local patch supports its own footprint. Between
 patches, use surrounding verified centers. When the global warp cannot
 describe the scene across the frame, require local radiance agreement before
 using it in an ambiguous region. Compare exposure-matched, filtered CFA
@@ -334,26 +356,48 @@ and unselected. The preview worker serves cached thumbnails on demand. A
 missing piece is an unavailable source. Users wire a mask to Gaussian Blur or
 another operation in Graph. A failure in optional depth extraction or storage must preserve a valid merged image and report why the masks are unavailable.
 
-New noise and HDR brackets publish native Bayer group measurements without
-directional smoothing. Super-resolution retains its directional guide, broad
-estimate and native fallback. Auto evaluates the same resolution evidence as
-explicitly enabling smoothing and uses unsmoothed groups and HDR weights when
-it selects native Bayer. The saved smoothing policy also applies to inspection.
-The optional all-results setting uses four same-CFA neighbour directions and
-a local range gate before HDR weighting. These measurements run on the worker.
+New burst recipes adapt native Bayer smoothing to measured noise, local agreement
+and independent frame support. Adaptive resolution tests repeatable detail against
+the original captures before selecting a finer reconstruction. Stored recipes retain
+their chosen smoothing policy. Spatial neighbours do not add independent support.
 
-In native HDR and noise bursts, retain accepted CFA measurements when another channel in the
-cell has clipped. Use the fixed capture's saturation as a lower bound at that
-location, including when the reference exposure group is itself a noise burst.
-For an unsupported channel the worker can estimate display color from the
-nearby unclipped highlight boundary or a compatible shorter exposure. Missing
-channels that need a donor share one coherent donor color; per-channel medians
-rank candidate donors rather than constructing a color from different captures.
-Tied donor choices are stable under group reordering, including their clipping
-masks. The estimate carries zero measurement support. When every reference channel is lost, first use a mapped shorter exposure if its exposure-normalized values satisfy all four clipping bounds. Prefer the capture with the most surviving sites and retain clipping flags on its lost channels. This fallback retains zero measurement support. If that evidence is unavailable, use the
-dimmest as-shot neutral consistent with the clipping bounds if camera white
-balance is available. The brightness stays marked unrecoverable. Use the same observations for the
-native preview, inspection and master.
+Stack and the standalone executable share one burst review panel. Aligned crops,
+exposure, uncertainty and recommendations come from the worker on an operation
+request. Region instructions in the recipe can reduce speckles, preserve detail,
+exclude a specific frame locally or create an editable masked exposure. A confirmed
+shadow treatment travels with the linear master as a semantic mask. Remembered
+examples are stored locally only when enabled and require confirmation on a new set.
+
+Automatic HDR fusion uses a common exposure decision for the color cell whenever
+complete measurements exist. Weak short exposures may contribute zero in shadows
+when a brighter, unclipped group has enough precision and spatial support. Derive
+shot/read noise and alignment risk from measurements. A local excess in brightness
+or chroma can increase an exposure's model uncertainty where a shorter capture
+resolves a bright edge and the backgrounds agree. Preserve consistent scene glow
+and the user's authored shares.
+
+In native HDR and noise bursts, preserve supported CFA sites around clipped
+channels. If every enabled capture certifies a missing site's registered sensor
+center as saturated, preserve the strongest lower bound and mark the inferred
+color as clipped with zero measurement support. Smooth white uses the camera
+neutral and a short color transition. Estimate color uses a wider, confidence-
+limited search around the shortest enabled capture. Respect surviving channels,
+boundary color variation, distance and geometric uncertainty. A fully unsupported
+core can borrow bounded brightness from a connected, partially measured shoulder
+independently of the color fade. Defective sites and gaps interrupt propagation.
+Reconstructed RGB
+falls back to these Bayer decisions when it lacks a supported color.
+
+When the fixed capture clips without proof across the whole bracket, keep its
+bound at the fixed location. A compatible shorter exposure or nearby boundary
+can supply missing color. Blend candidate colors jointly across missing sites,
+fading on donor disagreement. With no anchors, a shorter donor must be
+registered, intact across all four sites and consistent with their bounds.
+Otherwise, use the fixed capture's own color boundary and the chosen highlight
+mode. Keep this estimate at zero support and distinguish uncertain correspondence
+from confirmed saturation across the bracket. A disabled
+coordinate reference contributes no data to this fallback. Use the same
+observations for the native master, preview and inspection.
 
 If only some reference channels are lost and neither boundary color nor a
 compatible donor is available, complete only those missing channels using the
@@ -365,6 +409,15 @@ colors merely because a clipped region extends beyond its search radius. Fade
 boundary-color confidence toward unresolved completion at the search limit and
 at the surviving-channel compatibility limit, rather than switching colors there.
 
+New burst merges default to native Bayer denoising. They align captures, verify
+motion and apply the selected smoothing. Enabling **Search for extra detail**
+adds burst-supported alignment refinement, local detail patches and automatic
+resolution selection. Depth-mask generation remains independent of that choice.
+During processing, prepared Bayer tiles are shared by source preparation identity
+and tile coordinates. Read-only consumers can borrow the validated samples. The
+job charges resident tiles to its memory budget and releases them on exit. Retained
+analyses and jobs with less RAM can read the same tiles from session scratch.
+Saved Standard (Bayer) recipes retain their native detail refinement.
 Auto resolution tests distributed textured regions using green RAW samples at
 their measured positions. Compare a multi-capture native estimate with a
 single training capture and verify higher bands against independently withheld

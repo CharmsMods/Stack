@@ -86,7 +86,7 @@ inline bool RankAlignmentAnchors(const ProcessingRequest& request,const Prepared
     using namespace AlignmentAnchorEvidence;
     if(request.shouldCancel&&request.shouldCancel()){error="Canceled";return false;}
     if(data.origin>=data.sources.size())return true;
-    auto pending=cohorts;PreparedTileSampler sampler(data.directory,8);
+    auto pending=cohorts;PreparedTileSampler sampler(data.OpenTileCache(),8);
     std::vector<bool> visited(data.sources.size());
     for(const auto medianAnchor:cohorts.order) {
         if(visited[medianAnchor]||cohorts.anchorForSource[medianAnchor]!=medianAnchor||

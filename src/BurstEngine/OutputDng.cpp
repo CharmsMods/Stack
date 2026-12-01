@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <limits>
 
@@ -87,7 +88,8 @@ Bytes GainOpcodes(const Raw::RawMetadata& m) {
 }
 void WriteDngSamples(const std::filesystem::path& path,const Raw::RawMetadata& m,
     unsigned width,unsigned height,const std::vector<float>& mosaic,const Request& request,
-    const std::string& masterMetadata,bool rgb,const std::vector<Raw::DepthMask>& masks) {
+    const std::string& masterMetadata,bool rgb,const std::vector<Raw::DepthMask>& masks,
+    const std::string& description = {}) {
     const unsigned channels=rgb?3:1;
     if (!width || !height || std::uint64_t(width)*height*channels != mosaic.size())
         throw std::runtime_error("Invalid RAW raster dimensions.");
@@ -107,7 +109,8 @@ void WriteDngSamples(const std::filesystem::path& path,const Raw::RawMetadata& m
     raw.Longs(254,{0});raw.Longs(256,{width});raw.Longs(257,{height});
     if(rgb)raw.Shorts(258,{32,32,32});else raw.Shorts(258,{32});
     raw.Shorts(259,{1});raw.Shorts(262,{rgb?34892u:32803u});
-    raw.Text(270,masterMetadata.empty() ? (rgb?"Stack burst reconstructed linear camera RGB.":"Stack burst denoise; calibrated floating-point camera CFA; source captures unchanged.") : masterMetadata);
+    raw.Text(270,!masterMetadata.empty() ? masterMetadata : !description.empty() ? description :
+        (rgb?"Stack burst reconstructed linear camera RGB.":"Stack burst denoise; calibrated floating-point camera CFA; source captures unchanged."));
     if (!masterMetadata.empty() && !m.dngGainMaps.empty())
         raw.BytesTag(51009,7,GainOpcodes(m));
     raw.Text(271,m.cameraMake);raw.Text(272,m.cameraModel);
@@ -154,6 +157,13 @@ void WriteDngSamples(const std::filesystem::path& path,const Raw::RawMetadata& m
     }
     if(second&&m.hasDngForwardMatrix2)raw.Array(50965,m.dngForwardMatrix2,true);
     exif.BytesTag(36864,7,{'0','2','3','2'});
+    if(!description.empty() && m.hasCaptureTimestamp) {
+        const std::time_t time=static_cast<std::time_t>(m.captureTimestamp);
+        std::tm local{};
+        char timestamp[20]{};
+        if(localtime_s(&local,&time)==0 && std::strftime(timestamp,sizeof(timestamp),"%Y:%m:%d %H:%M:%S",&local))
+            exif.Text(36867,timestamp);
+    }
     if(m.hasExposureTime&&m.exposureTimeSeconds>0)exif.Rational(33434,{m.exposureTimeSeconds});
     if(m.hasApertureFNumber&&m.apertureFNumber>0)exif.Rational(33437,{m.apertureFNumber});
     if(m.hasIsoSpeed&&m.isoSpeed>0)exif.Shorts(34855,{unsigned(std::clamp(m.isoSpeed,1.f,65535.f))});
@@ -207,7 +217,7 @@ void WriteDngSamples(const std::filesystem::path& path,const Raw::RawMetadata& m
     stream.flush();stream.close();
 }
 void WriteDng(const std::filesystem::path& path,const Image& image,const Request& request) {
-    WriteDngSamples(path,image.metadata,image.width,image.height,image.reconstructed?*image.reconstructed:image.mosaic,request,{},image.reconstructed!=nullptr, image.depth?image.depth->masks:std::vector<Raw::DepthMask>{});
+    WriteDngSamples(path,image.metadata,image.width,image.height,image.reconstructed?*image.reconstructed:image.mosaic,request,{},image.reconstructed!=nullptr, image.depth?image.depth->masks:std::vector<Raw::DepthMask>{},image.description);
 }
 }
 

@@ -163,7 +163,7 @@ const ThemeDefinition* FindPresetById(const AppearanceLibrary& library, const st
 ThemeDefinition* FindPresetById(AppearanceLibrary& library, const std::string& presetId);
 
 bool LoadAppearanceLibrary(AppearanceLibrary& outLibrary);
-bool LoadAppearanceLibrary(const std::filesystem::path& settingsPath, AppearanceLibrary& outLibrary);
+bool LoadAppearanceLibrary(const std::filesystem::path& settingsPath, AppearanceLibrary& outLibrary, bool saveMigration=true);
 bool SaveAppearanceLibrary(const AppearanceLibrary& library, std::string* errorMessage = nullptr);
 bool SaveAppearanceLibrary(const std::filesystem::path& settingsPath,
     const AppearanceLibrary& library, std::string* errorMessage = nullptr);
@@ -193,7 +193,7 @@ public:
     bool SaveCreamPalette(const std::string& variantName = {});
     bool HasCreamPaletteChanges() const;
 
-    bool Load();
+    bool Load(bool saveMigration=true);
     bool Save(std::string* errorMessage = nullptr) const;
 
     const ThemeDefinition& GetFactoryTheme() const;

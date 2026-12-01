@@ -1,0 +1,218 @@
+#include "GalleryViewState.h"
+#include "Library/LibraryControls.h"
+#include <algorithm>
+#include <utility>
+
+namespace Stack::BurstEngine {
+
+GalleryView::GalleryView() : state_(std::make_unique<State>()) {}
+GalleryView::~GalleryView() = default;
+GalleryView::GalleryView(GalleryView&&) noexcept = default;
+GalleryView& GalleryView::operator=(GalleryView&&) noexcept = default;
+
+void GalleryView::SetItems(std::vector<GalleryItem> items, std::uint64_t revision) {
+    auto& s = *state_;
+    if (s.revision == revision) return;
+    auto next = std::make_shared<GalleryPresentation>();
+    next->items = std::move(items);
+    next->Prepare();
+    s.revision = revision;
+    s.Adopt(std::move(next));
+}
+
+void GalleryView::State::Adopt(std::shared_ptr<const GalleryPresentation> next) {
+    const auto remap = [&](int index) {
+        if (index < 0) return -1;
+        const auto found = next->positions.find(display->items[index].path);
+        return found == next->positions.end() ? -1 : found->second;
+    };
+    std::set<int> retained;
+    for (int i : selected) {
+        const int j = remap(i);
+        if (j >= 0) retained.insert(j);
+    }
+    selected = std::move(retained);
+    const int oldFocus = focus;
+    focus = remap(focus);
+    anchor = remap(anchor);
+    auto previous = std::exchange(display, std::move(next));
+    if (sorter) sorter->Retire(std::move(previous));
+    gridChanged = true;
+    collapseOnRelease = -1;
+    if (focus < 0 && !display->items.empty()) focus = std::clamp(oldFocus, 0, int(display->items.size()) - 1);
+    if (anchor < 0) anchor = focus;
+    if (!hadOutput && display->outputCount == 1 && !interacted && selected.empty()) {
+        focus = anchor = display->lastOutput;
+        SetMode(GalleryMode::Filmstrip);
+        focusNext = false;
+        reveal = true;
+    }
+    hadOutput = display->outputCount != 0;
+}
+
+void GalleryView::State::SetMode(GalleryMode target) {
+    if (mode == target) return;
+    mode = target;
+    strip.glide.Reset(stripScroll);
+    reveal = mode == GalleryMode::Grid ? !gridSeen : !stripSeen;
+    focusNext = true;
+}
+void GalleryView::SetMode(GalleryMode mode) { state_->interacted = true; state_->SetMode(mode); }
+GalleryMode GalleryView::Mode() const { return state_->mode; }
+std::size_t GalleryView::SelectedCount() const { return state_->folderBusy ? 0 : state_->selected.size(); }
+bool GalleryView::FocusSource(const std::filesystem::path& path) {
+    auto& s = *state_;
+    if (s.folderBusy) return false;
+    const auto found = s.display->positions.find(path);
+    if (found == s.display->positions.end() || s.display->items[found->second].finished) return false;
+    s.Select(found->second, false, false);
+    s.SetMode(GalleryMode::Filmstrip);
+    s.reveal = true;
+    return true;
+}
+bool GalleryView::Animating() const {
+    return state_->focusNext || state_->reveal || state_->redrawOnce ||
+        (state_->mode == GalleryMode::Filmstrip && state_->strip.glide.Active());
+}
+
+std::vector<std::filesystem::path> GalleryView::SelectedPaths(bool sourcesOnly) const {
+    std::vector<std::filesystem::path> paths;
+    if (state_->folderBusy) return paths;
+    paths.reserve(state_->selected.size());
+    for (int i : state_->selected) {
+        const auto& item = state_->display->items[i];
+        if (!sourcesOnly || !item.finished) paths.push_back(item.path);
+    }
+    return paths;
+}
+
+void GalleryView::State::Select(int index, bool extend, bool toggle) {
+    const auto& items = display->items;
+    if (index < 0 || index >= int(items.size())) return;
+    interacted = true;
+    if (extend && anchor >= 0) {
+        if (!toggle) selected.clear();
+        for (int i = std::min(index, anchor); i <= std::max(index, anchor); ++i)
+            selected.insert(i);
+    } else {
+        if (!toggle) selected.clear();
+        if (!toggle || !selected.erase(index)) selected.insert(index);
+        anchor = index;
+    }
+    focus = index;
+}
+
+void GalleryView::State::Activate(int index) {
+    const auto& items = display->items;
+    if (index < 0 || index >= int(items.size())) return;
+    if (items[index].finished) {
+        activated = items[index].path;
+    } else {
+        SetMode(GalleryMode::Filmstrip);
+        reveal = true;
+    }
+}
+
+void GalleryView::State::Keys(int columns, int page) {
+    const auto& items = display->items;
+    auto& io = ImGui::GetIO();
+    if (modeButtonFrame == ImGui::GetFrameCount() ||
+        !ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) || io.WantTextInput ||
+        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) ||
+        items.empty() || folderBusy) return;
+    if (io.KeyAlt && CustomOrder() && !selected.empty()) {
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) && *selected.begin() > 0)
+            MoveSelection(std::size_t(*selected.begin() - 1));
+        else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow) && *selected.rbegin() + 1 < int(items.size()))
+            MoveSelection(std::size_t(*selected.rbegin() + 2));
+        return;
+    }
+    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false)) {
+        interacted = true;
+        selected.clear();
+        for (int i = 0; i < int(items.size()); ++i) selected.insert(selected.end(), i);
+        return;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Enter, false)) { Activate(focus); return; }
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && mode==GalleryMode::Filmstrip) {
+        SetMode(GalleryMode::Grid);
+        return;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
+        Select(focus, io.KeyShift, io.KeyCtrl);
+        return;
+    }
+    int next = focus;
+    if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) ++next;
+    else if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) --next;
+    else if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) next += columns;
+    else if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) next -= columns;
+    else if (ImGui::IsKeyPressed(ImGuiKey_PageDown)) next += page;
+    else if (ImGui::IsKeyPressed(ImGuiKey_PageUp)) next -= page;
+    else if (ImGui::IsKeyPressed(ImGuiKey_Home)) next = 0;
+    else if (ImGui::IsKeyPressed(ImGuiKey_End)) next = int(items.size()) - 1;
+    else return;
+    interacted = true;
+    next = std::clamp(next, 0, int(items.size()) - 1);
+    if (io.KeyCtrl && !io.KeyShift) focus = next;
+    else Select(next, io.KeyShift, io.KeyCtrl);
+    reveal = true;
+}
+
+std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache) {
+    auto& s = *state_;
+    UpdateFolder();
+    s.redrawOnce = false;
+    ImGui::PushID(&s);
+    const auto choose = [&](GalleryMode mode) {
+        s.interacted = true;
+        s.SetMode(mode);
+        s.modeButtonFrame = ImGui::GetFrameCount();
+        s.focusNext = true;
+    };
+    const float unit=ImGui::GetFontSize()/16.f;
+    const float available=std::max(1.f,ImGui::GetContentRegionAvail().x);
+    const float width=std::min(available,244*unit);
+    const auto origin=ImGui::GetCursorScreenPos();
+    const float optionsWidth = 38 * unit;
+    const bool separateOptions = s.catalog && available < width + 2 * (optionsWidth + 8 * unit);
+    const auto left=origin.x+(available-width)*.5f;
+    ImGui::SetCursorScreenPos({left,origin.y});
+    const auto colors=LibraryUi::GalleryColors(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg),
+        ImGui::GetStyleColorVec4(ImGuiCol_Text));
+    const auto layout=LibraryUi::GalleryLayoutSwitch(s.mode==GalleryMode::Grid,width,unit,colors);
+    if(layout==LibraryUi::GalleryLayoutAction::Grid) choose(GalleryMode::Grid);
+    if(layout==LibraryUi::GalleryLayoutAction::Filmstrip) choose(GalleryMode::Filmstrip);
+    float bottom=origin.y+36*unit;
+    if (s.catalog) {
+        ImGui::SetCursorScreenPos({origin.x,separateOptions ? bottom + 4 * unit : origin.y});
+        s.ViewOptions(unit);
+        if (separateOptions) bottom = ImGui::GetItemRectMax().y;
+    }
+    if (!s.folderBusy && !s.selected.empty()) {
+        const float countLeft=left+width+12*unit;
+        if(origin.x+available-countLeft>=110*unit)
+            ImGui::SetCursorScreenPos({countLeft,origin.y+(36*unit-ImGui::GetTextLineHeight())*.5f});
+        else {
+            ImGui::SetCursorScreenPos({origin.x,bottom+4*unit});
+            bottom+=ImGui::GetTextLineHeight()+4*unit;
+        }
+        ImGui::TextDisabled("%zu selected",s.selected.size());
+    }
+    ImGui::SetCursorScreenPos({origin.x,bottom+8*unit});
+    if(!s.preferenceWarning.empty())ImGui::TextWrapped("%s",s.preferenceWarning.c_str());
+    if ((s.folderBusy && s.hideWhileSorting) || !s.sortError.empty() || s.display->items.empty()) {
+        if (!s.sortError.empty()) ImGui::TextWrapped("%s",s.sortError.c_str());
+        else ImGui::TextDisabled("%s",s.folderBusy ? "Organizing images…" : s.catalog ? "No images in this folder." : "No project images.");
+        s.reveal = s.focusNext = false;
+    } else {
+        ImGui::BeginDisabled(s.folderBusy);
+        if (s.mode == GalleryMode::Grid) s.DrawGrid(cache);
+        else s.DrawFilmstrip(cache);
+        ImGui::EndDisabled();
+    }
+    ImGui::PopID();
+    return std::exchange(s.activated, std::nullopt);
+}
+
+} // namespace Stack::BurstEngine

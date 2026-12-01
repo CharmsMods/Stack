@@ -3,18 +3,28 @@
 #include "BurstSpatialGuide.h"
 #include "CaptureMotion.h"
 #include "GroupProcessingMetrics.h"
+#include "HdrExposureSet.h"
+#include "HdrEdgeEvidence.h"
 #include "Raw/ReconstructionDepth.h"
 #include "ProcessingTimer.h"
+#include "SharedPreparedTiles.h"
 #include "Raw/MultiFrameDenoise/Preparation.h"
 #include "Raw/MultiFrameDenoise/NoiseModel.h"
 #include "Raw/MultiFrameDenoise/GlobalRegistration.h"
 #include "Raw/MultiFrameDenoise/LocalMotion.h"
 #include "Raw/MultiFrameDenoise/Reliability.h"
+#include <optional>
 
 namespace Raw::Bracketing {
 class TemporalGpu;
+struct ReviewWeights;
 struct PreparedSource {
     std::string id;
+    std::vector<std::array<float,4>> reviewExclusions;
+    bool Excluded(double x,double y)const {
+        for(const auto& r:reviewExclusions){const double dx=(x-r[0])*r[2],dy=(y-r[1])*r[3];if(dx*dx+dy*dy<=1)return true;}
+        return false;
+    }
     std::size_t group=0;
     bool enabled=true;
     RawMetadata metadata;
@@ -29,6 +39,11 @@ struct PreparedSource {
     std::vector<std::uint8_t> calibrationChannelMask;
     unsigned proxyStride=2;
     Mfd::AffineModel alignment;
+    // Output-to-source search candidate only; global fallback cannot use it.
+    std::optional<Mfd::AffineModel> overviewSearchWarp;
+    std::optional<Mfd::AffineModel> overviewPatchWarp;
+    bool overviewExposureMeasured=false;
+    std::uint64_t nativeOverviewBins=0;
     CaptureAlignment alignmentDiagnostic;
     std::shared_ptr<Mfd::LocalMotionGrid> localMotion;
     bool exposureGroupMotion=false;
@@ -49,11 +64,21 @@ struct PreparedDataset {
     }
     bool removeCacheOnRelease=false;
     std::filesystem::path directory;
+    // The directory survives with the analysis. Only an active job reserves RAM.
+    std::shared_ptr<SharedPreparedTiles> sharedTiles;
+    std::shared_ptr<Mfd::NormalizedTileCache> OpenTileCache() const {
+        if (sharedTiles) return sharedTiles;
+        return std::make_shared<Mfd::DirectoryNormalizedTileCache>(directory);
+    }
     std::vector<PreparedSource> sources;
     std::size_t origin=0;
     std::string motionIdentity;
     std::string depthIdentity;
+    HdrExposureSet hdrExposures;
+    HdrEdges::Plan hdrEdges;
     BurstSpatialGuide spatialGuide;
+    std::shared_ptr<const BurstReview> review;
+    std::shared_ptr<const ReviewWeights> reviewWeights;
     std::shared_ptr<const ReconstructionDepth> depth;
     unsigned width=0,height=0;
     std::map<std::string,double> stageSeconds;
@@ -73,6 +98,10 @@ struct Observation {
     // For an unsupported clipped site only, value can hold a display estimate.
     // fallback remains the actual sensor lower bound.
     ClippedReference clippedReference=ClippedReference::None;
+    // Fresh group measurement only. Positive when every enabled member has
+    // a registered, clipped same-CFA center. Holds their strongest observed
+    // scene-linear lower bound before highlight completion and tile storage.
+    float confirmedClipFloor=0;
 };
 struct Pixel {
     double value=0,variance=0,support=0;

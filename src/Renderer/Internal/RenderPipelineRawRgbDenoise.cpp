@@ -8,6 +8,8 @@
 #include "Renderer/ViewportTextureCopy.h"
 #include "Renderer/Internal/RawRgbDenoiseIdentity.h"
 #include "Restormer/RestormerClient.h"
+#include "OnlineDenoise/Inference.h"
+#include "OnlineDenoise/OnlineDenoiseModels.h"
 #include "Utils/PixelBufferUtils.h"
 
 #include <algorithm>
@@ -35,6 +37,20 @@ namespace {
 
 using Stack::Renderer::RawDenoise::RestormerNeutralFingerprint;
 using Stack::Renderer::RawDenoise::RestormerApplicationFingerprint;
+
+Stack::Restormer::DenoiseResult RunRgbModel(const Stack::RawRecipe::RawRgbDenoiseRecipe& settings,
+    const std::vector<float>& proxy,int width,int height,Stack::Restormer::Quality quality,
+    std::uint64_t generation,const std::function<bool()>& cancel) {
+    if (settings.method==Stack::RawRecipe::RawRgbDenoiseMethod::DownloadedRgbV1)
+        return Stack::OnlineDenoise::Denoise(settings,proxy,width,height,quality,generation,cancel);
+    return Stack::Restormer::Client::Instance().Denoise(settings,proxy,width,height,quality,generation,cancel);
+}
+
+std::size_t RgbModelFingerprint(std::size_t input,const Stack::RawRecipe::RawRgbDenoiseRecipe& settings) {
+    if (settings.method==Stack::RawRecipe::RawRgbDenoiseMethod::DownloadedRgbV1)
+        input^=Stack::OnlineDenoise::InstallationRevision(settings.modelSha256);
+    return RestormerNeutralFingerprint(input,settings);
+}
 
 void SetStringNoThrow(
     std::string& target,
@@ -399,10 +415,10 @@ bool RenderPipeline::ConsumeRawRgbDenoiseAsyncCompletion() {
             "AI denoise superseded; preparing the newest edit.";
     } else {
         m_RawRgbDenoiseState->lastCompletedError = result.error.empty()
-            ? "Restormer inference failed."
+            ? "RGB denoise inference failed."
             : result.error;
         m_RawRgbDenoiseState->status.clear();
-        std::cerr << "[RAW] Restormer asynchronous denoise failed: "
+        std::cerr << "[RAW] RGB model denoise failed: "
                   << m_RawRgbDenoiseState->lastCompletedError << "\n";
     }
 
@@ -1034,12 +1050,12 @@ unsigned int RenderPipeline::RenderRawDevelopmentRgbDenoise(
         return 0;
     }
 
-    const bool restormer =
+    const bool usesModel =
         settings.method !=
         Stack::RawRecipe::RawRgbDenoiseMethod::ClassicalMultiscaleV1;
-    if (restormer) {
+    if (usesModel) {
         const std::size_t modelFingerprint =
-            RestormerNeutralFingerprint(
+            RgbModelFingerprint(
                 neutralInputFingerprint, settings);
         const std::size_t applicationFingerprint =
             RestormerApplicationFingerprint(
@@ -1050,7 +1066,7 @@ unsigned int RenderPipeline::RenderRawDevelopmentRgbDenoise(
                 ? Stack::Renderer::RawDevelopmentCache::BuildStageFingerprints(*viewportRecipe,0)
                 : Stack::Renderer::RawDevelopmentCache::StageFingerprints{};
             const std::size_t nativeModel = viewportRecipe
-                ? RestormerNeutralFingerprint(nativeStages.rawBase,settings) : 0;
+                ? RgbModelFingerprint(nativeStages.rawBase,settings) : 0;
             const bool nativeJobMatches = nativeModel != 0 &&
                 m_RawRgbDenoiseState->modelFingerprint == nativeModel;
             const std::size_t nativeApplication = nativeModel
@@ -1222,7 +1238,7 @@ unsigned int RenderPipeline::RenderRawDevelopmentRgbDenoise(
                         std::move(cachedModel);
                     if (!modelOutput) {
                         const Stack::Restormer::DenoiseResult modelResult =
-                            Stack::Restormer::Client::Instance().Denoise(
+                            RunRgbModel(
                                 settings,
                                 *proxy,
                                 width,
@@ -1325,7 +1341,7 @@ unsigned int RenderPipeline::RenderRawDevelopmentRgbDenoise(
 
         if (!modelCacheHit) {
             const Stack::Restormer::DenoiseResult modelResult =
-                Stack::Restormer::Client::Instance().Denoise(
+                RunRgbModel(
                     settings,
                     inputProxy,
                     m_Width,
@@ -1368,7 +1384,7 @@ unsigned int RenderPipeline::RenderRawDevelopmentRgbDenoise(
             UploadFloatRgbaTexture(m_Width, m_Height, outputRgba);
         if (outputTexture == 0) {
             m_RawRgbDenoiseState->error =
-                "Stack could not upload the Restormer scene-linear result.";
+                "Stack could not upload the denoised scene-linear result.";
         } else if (m_RawRgbDenoiseState->lastCompletedModelFingerprint == modelFingerprint) {
             // A verified synchronous retry supersedes this model's previous
             // async failure; later interactive work may use it normally.

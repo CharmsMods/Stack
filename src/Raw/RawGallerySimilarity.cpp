@@ -1,4 +1,5 @@
 #include "Raw/RawGallerySimilarity.h"
+#include "Raw/RawImageData.h"
 
 #include <algorithm>
 #include <cctype>
@@ -10,6 +11,22 @@
 #include <utility>
 
 namespace Stack::RawWorkspace {
+
+GalleryCaptureMetadata BuildGalleryCaptureMetadata(const Raw::RawMetadata& metadata) {
+    GalleryCaptureMetadata capture;
+    capture.checked = true;
+    capture.make = metadata.cameraMake;
+    capture.model = metadata.cameraModel;
+    capture.lens = metadata.lensModel;
+    capture.width = metadata.rawWidth;
+    capture.height = metadata.rawHeight;
+    capture.shutter = metadata.hasExposureTime ? metadata.exposureTimeSeconds : 0.0;
+    capture.aperture = metadata.hasApertureFNumber ? metadata.apertureFNumber : 0.0;
+    capture.iso = metadata.hasIsoSpeed ? metadata.isoSpeed : 0.0;
+    capture.focalLength = metadata.hasFocalLength ? metadata.focalLengthMm : 0.0;
+    return capture;
+}
+
 namespace {
 
 constexpr float kMaximumAspectRatioScale = 1.08f;
@@ -592,17 +609,39 @@ std::vector<RawGallerySimilarityStack> BuildRawGallerySimilarityStacks(
 }
 
 namespace {
+// A shorter shutter reduces contrast in the gamma-encoded neutral thumbnail
+// even when the measured spatial pattern stays intact. Use this exception
+// only for a known exposure sequence in an explicitly selected Burst.
+bool SupportsDarkBracketFrame(const RawGallerySimilarityInput& a,const RawGallerySimilarityInput& b) {
+    const bool aShorter=a.capture.shutter<b.capture.shutter;
+    const auto& low=aShorter?a:b;
+    const auto& high=aShorter?b:a;
+    const auto& s=low.capture;const auto& l=high.capture;
+    if(high.descriptor.edgeEnergy<kMinimumEdgeEnergy || !s.CameraKnown() || !l.CameraKnown() ||
+       s.model!=l.model || s.make!=l.make || s.lens!=l.lens ||
+       low.captureTimestamp<=0 || high.captureTimestamp<=0 ||
+       std::abs(low.captureTimestamp-high.captureTimestamp)>std::clamp(l.shutter+10.,10.,65.))
+        return false;
+    if(s.focalLength>0 && l.focalLength>0 && std::max(s.focalLength,l.focalLength)>1.05*std::min(s.focalLength,l.focalLength))
+        return false;
+    // The thumbnail encoder uses a 1/2.2 power. Cap the adjustment at 2x
+    // so dark noise or a nearly flat silhouette cannot supply scene evidence.
+    const double contrast=std::max(.5,std::pow(s.shutter/l.shutter,1./2.2));
+    return low.descriptor.edgeEnergy>=kMinimumEdgeEnergy*contrast;
+}
+
 std::vector<RawGallerySimilarityStack> CaptureStacks(const std::vector<RawGallerySimilarityInput>& inputs,
-    const std::function<bool()>& cancelled, bool brackets) {
+    const std::function<bool()>& cancelled, bool brackets,bool selectedPixels=false) {
     struct Prepared { const RawGallerySimilarityInput* source; std::string partition; };
     std::vector<Prepared> ordered;ordered.reserve(inputs.size());
     for(const auto& input:inputs) {
         const auto& c=input.capture;
-        ordered.push_back({&input,input.folderKey+"\n"+c.make+"\n"+c.model+"\n"+
+        ordered.push_back({&input,input.folderKey+"\n"+(selectedPixels?std::string{}:c.make+"\n"+c.model)+"\n"+
             std::to_string(c.width)+"x"+std::to_string(c.height)});
     }
-    std::sort(ordered.begin(),ordered.end(),[](const auto& a,const auto& b) {
+    std::sort(ordered.begin(),ordered.end(),[selectedPixels](const auto& a,const auto& b) {
         if(a.partition!=b.partition)return a.partition<b.partition;
+        if(selectedPixels)return a.source->catalogIndex<b.source->catalogIndex;
         if(a.source->captureTimestamp!=b.source->captureTimestamp)return a.source->captureTimestamp<b.source->captureTimestamp;
         return a.source->sourceKey<b.source->sourceKey;
     });
@@ -616,11 +655,15 @@ std::vector<RawGallerySimilarityStack> CaptureStacks(const std::vector<RawGaller
     };
     const auto visual=[&](const auto& a,const auto& b,bool exposureSequence) {
         const auto& x=a.descriptor;const auto& y=b.descriptor;
-        if(!x.IsValid()||!y.IsValid()||x.edgeEnergy<kMinimumEdgeEnergy||y.edgeEnergy<kMinimumEdgeEnergy||
+        if(!x.IsValid()||!y.IsValid()||
             !AspectRatiosCompatible(x.aspectRatio,y.aspectRatio))return -1.f;
+        const bool lowEnergy=std::min(x.edgeEnergy,y.edgeEnergy)<kMinimumEdgeEnergy;
+        if(lowEnergy&&!(selectedPixels&&exposureSequence&&SupportsDarkBracketFrame(a,b)))return -1.f;
         const float gradient=GradientCosineSimilarity(x,y),light=NormalizedLuminanceCorrelation(x,y);
         const int hash=HashDistance(x.perceptualHash,y.perceptualHash);
+        if(lowEnergy)return gradient>=.82f&&light>=.75f&&hash<=16?gradient+.2f*light:-1.f;
         const bool ordinary=gradient>=.82f&&light>=.55f&&hash<=24;
+        if(selectedPixels)return ordinary||(gradient>=.76f&&light>=.48f&&hash<=26)?gradient+.2f*light:-1.f;
         const bool exposure=exposureSequence&&gradient>=(brackets?.75f:.65f)&&light>=(brackets?.35f:.20f)&&hash<=32;
         return ordinary||exposure?gradient+.2f*light:-1.f;
     };
@@ -630,7 +673,7 @@ std::vector<RawGallerySimilarityStack> CaptureStacks(const std::vector<RawGaller
         if(partition!=item.partition){partition=item.partition;recent.clear();}
         std::size_t chosen=groups.size();float best=-1;
         const bool known=input.captureTimestamp>0&&input.capture.CameraKnown();
-        if(known)for(auto it=recent.rbegin();it!=recent.rend();++it) {
+        if(known||selectedPixels)for(auto it=recent.rbegin();it!=recent.rend();++it) {
             auto& group=groups[*it];const auto& first=*group.members.front();const auto& last=*group.members.back();
             const auto span=input.captureTimestamp-first.captureTimestamp;
             const auto& c=input.capture;const auto& anchor=first.capture;
@@ -639,11 +682,11 @@ std::vector<RawGallerySimilarityStack> CaptureStacks(const std::vector<RawGaller
             // exposures need that allowance, but every sequence has a hard cap.
             const double gapLimit=exposure?std::max(brackets?5.:10.,std::min(65.,last.capture.shutter+3.)):(brackets?5.:10.);
             const double spanLimit=exposure?std::max(brackets?12.:30.,std::min(180.,group.shutterSeconds+8.)):(brackets?12.:30.);
-            if(span>spanLimit||input.captureTimestamp-last.captureTimestamp>gapLimit)continue;
+            if(!selectedPixels&&(span>spanLimit||input.captureTimestamp-last.captureTimestamp>gapLimit))continue;
             if(brackets&&group.members.size()>=9)continue;
-            if(first.folderKey!=input.folderKey||anchor.make!=c.make||anchor.model!=c.model)continue;
-            if(!anchor.lens.empty()&&!c.lens.empty()&&anchor.lens!=c.lens)continue;
-            if(anchor.focalLength>0&&c.focalLength>0&&
+            if(first.folderKey!=input.folderKey||(!selectedPixels&&(anchor.make!=c.make||anchor.model!=c.model)))continue;
+            if(!selectedPixels&&!anchor.lens.empty()&&!c.lens.empty()&&anchor.lens!=c.lens)continue;
+            if(!selectedPixels&&anchor.focalLength>0&&c.focalLength>0&&
                 std::max(anchor.focalLength,c.focalLength)/std::min(anchor.focalLength,c.focalLength)>1.05)continue;
             if(brackets&&!exposure)continue;
             // Keep repeated bracket cycles separate, even if they share a scene.
@@ -669,7 +712,7 @@ std::vector<RawGallerySimilarityStack> CaptureStacks(const std::vector<RawGaller
         if(chosen==groups.size()) {
             Group group;group.stack.folderKey=input.folderKey;group.stack.anchorCatalogIndex=input.catalogIndex;
             groups.push_back(std::move(group));
-            if(known) {
+            if(known||selectedPixels) {
                 recent.push_back(chosen);
                 if(recent.size()>64)recent.erase(recent.begin());
             }
@@ -693,6 +736,9 @@ std::vector<RawGallerySimilarityStack> CaptureStacks(const std::vector<RawGaller
 std::vector<RawGallerySimilarityStack> BuildRawGallerySimilarityStacks(
     const std::vector<RawGallerySimilarityInput>& inputs,const std::function<bool()>& shouldCancel) {
     return CaptureStacks(inputs,shouldCancel,false);
+}
+std::vector<RawGallerySimilarityStack> GroupSelectedBurstPixels(const std::vector<RawGallerySimilarityInput>& inputs,const std::function<bool()>& cancel){
+    return CaptureStacks(inputs,cancel,false,true);
 }
 
 RawGallerySimilarityResult BuildRawGallerySimilarityResult(

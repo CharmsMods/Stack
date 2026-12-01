@@ -277,7 +277,8 @@ AdapterResult BuildInputProxy(
     int width,
     int height,
     Raw::RawWorkingSpace workingSpace,
-    std::vector<float>& outSrgbProxy) {
+    std::vector<float>& outSrgbProxy,
+    const std::function<bool()>& shouldCancel) {
     AdapterResult result;
     if (!DimensionsAreValid(
             sourceRgba, nullptr, nullptr, width, height, result.error)) {
@@ -290,6 +291,8 @@ AdapterResult BuildInputProxy(
         sourceRgba, width, height, workingSpace);
     outSrgbProxy.resize(pixelCount * 3U);
     for (std::size_t pixel = 0; pixel < pixelCount; ++pixel) {
+        if (!(pixel & 65535U) && shouldCancel && shouldCancel())
+            return {false, "RGB denoising canceled."};
         const Vec3 working {
             FiniteOr(sourceRgba[pixel * 4U + 0U]),
             FiniteOr(sourceRgba[pixel * 4U + 1U]),
@@ -314,7 +317,8 @@ AdapterResult ApplyOutput(
     int height,
     Raw::RawWorkingSpace workingSpace,
     const RawRecipe::RawRgbDenoiseRecipe& requestedSettings,
-    std::vector<float>& outRgba) {
+    std::vector<float>& outRgba,
+    const std::function<bool()>& shouldCancel) {
     AdapterResult result;
     if (!DimensionsAreValid(
             sourceRgba,
@@ -339,8 +343,22 @@ AdapterResult ApplyOutput(
         return result;
     }
 
+    // Photographic models predict bounded sRGB. Near white the inverse proxy
+    // can amplify a small prediction error into a large scene-linear change.
+    // Fade across the last stop before a channel reaches diffuse white, or
+    // earlier if the proxy exposure has already compressed that channel.
+    const bool protectHighlights =
+        settings.method == RawRecipe::RawRgbDenoiseMethod::DownloadedRgbV1 &&
+        settings.mapping == RawRecipe::RawRgbDenoiseMapping::SceneLinearSafeV1;
+    const float shoulderStart = std::min(0.5f * inputExposureGain, 3.0f);
+    const float shoulderEnd = std::min(inputExposureGain, 8.0f);
+    const float proxyStart = SrgbEncode(shoulderStart / (1.0f + shoulderStart));
+    const float proxyEnd = SrgbEncode(shoulderEnd / (1.0f + shoulderEnd));
+
     std::vector<Vec3> opponentDelta(pixelCount);
     for (std::size_t pixel = 0; pixel < pixelCount; ++pixel) {
+        if (!(pixel & 65535U) && shouldCancel && shouldCancel())
+            return {false, "RGB denoising canceled."};
         const Vec3 inputLinear = ProxyDecode(
             &inputSrgbProxy[pixel * 3U], inputExposureGain);
         const Vec3 outputLinear = ProxyDecode(
@@ -357,6 +375,8 @@ AdapterResult ApplyOutput(
         for (int channel = 0; channel < 3; ++channel) {
             std::vector<float> values(pixelCount);
             for (std::size_t pixel = 0; pixel < pixelCount; ++pixel) {
+                if (!(pixel & 65535U) && shouldCancel && shouldCancel())
+                    return {false, "RGB denoising canceled."};
                 values[pixel] = opponentDelta[pixel][channel];
             }
             dc[channel] = Median(values);
@@ -364,10 +384,22 @@ AdapterResult ApplyOutput(
     }
 
     for (int y = 0; y < height; ++y) {
+        if (shouldCancel && shouldCancel()) return {false, "RGB denoising canceled."};
         for (int x = 0; x < width; ++x) {
             const std::size_t pixel =
                 static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
                 static_cast<std::size_t>(x);
+            float modelWeight = 1.0f;
+            if (protectHighlights) {
+                const float* input = &inputSrgbProxy[pixel * 3U];
+                const float* output = &modelOutputSrgbProxy[pixel * 3U];
+                const float peak = std::max({
+                    input[0], input[1], input[2], output[0], output[1], output[2] });
+                modelWeight = 1.0f - SmoothStep(proxyStart, proxyEnd, peak);
+                if (modelWeight == 0.0f) {
+                    continue; // outRgba already contains the original HDR sample.
+                }
+            }
             Vec3 delta = opponentDelta[pixel];
 
             if (settings.mapping ==
@@ -409,7 +441,7 @@ AdapterResult ApplyOutput(
                 workingSpace,
                 settings.detailProtection);
             for (float& component : delta) {
-                component *= detailAttenuation;
+                component *= detailAttenuation * modelWeight;
             }
 
             Vec3 workingDelta =

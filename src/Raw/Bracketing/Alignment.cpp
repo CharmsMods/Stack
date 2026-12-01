@@ -1,6 +1,7 @@
 #include "Alignment.h"
 #include "AlignmentProxy.h"
 #include "AlignmentExposureSeed.h"
+#include "OverviewRegistration.h"
 #include "PresentationEvidence.h"
 #include "ProcessingTimer.h"
 
@@ -166,6 +167,8 @@ bool Align(const ProcessingRequest& request,PreparedDataset& data,
         const auto referenceExposure=ExposureDistribution(reference);
         for(auto& source:data.sources) {
             source.alignment={};source.alignment.centerRaw=center;
+            source.overviewSearchWarp.reset();
+            source.overviewPatchWarp.reset();source.overviewExposureMeasured=false;source.nativeOverviewBins=0;
             source.alignmentDiagnostic={};source.alignmentDiagnostic.message="Fixed reference coordinates.";
             source.scale=(&source==&reference)?1.:PreliminaryScale(request,source,referenceExposure);
         }
@@ -183,6 +186,7 @@ bool Align(const ProcessingRequest& request,PreparedDataset& data,
     // affine evidence and the three phase workspaces for all alternate captures.
     std::vector<Mfd::AffineReferenceSample> affineSamples;
     bool affineSamplesPrepared=false;
+    OverviewRegistration overviewRegistration;
     std::vector<Mfd::GlobalPlanePair> pairs(3);
     for(std::size_t i=0;i<data.sources.size();++i) {
         if(i==data.origin) continue;
@@ -232,8 +236,26 @@ bool Align(const ProcessingRequest& request,PreparedDataset& data,
                 source.alignment={};source.alignment.centerRaw=center;
                 source.alignmentDiagnostic.accepted=false;
                 source.alignmentDiagnostic.model=CaptureAlignment::Model::Identity;
+                unsigned heldInliers=0,heldTotal=0;bool heldSpread=false;
+                if(phase.failure==Mfd::PhaseTranslationFailure::PlaneDisagreement||
+                   phase.failure==Mfd::PhaseTranslationFailure::AmbiguousPeak||
+                   phase.failure==Mfd::PhaseTranslationFailure::InsufficientTexture||
+                   phase.failure==Mfd::PhaseTranslationFailure::InsufficientCoverage||
+                   phase.failure==Mfd::PhaseTranslationFailure::InsufficientOverlap)
+                    source.overviewPatchWarp=overviewRegistration.Match(*reference.original,*source.original,
+                        source.proxyStride,center,heldInliers,heldTotal,heldSpread);
+                if(heldSpread)source.overviewSearchWarp=source.overviewPatchWarp;
                 source.alignmentDiagnostic.message=
                     "Global alignment was uncertain; Automatic local will test the capture from the fixed-grid initializer.";
+                if(source.overviewSearchWarp) {
+                    const auto& warp=*source.overviewSearchWarp;
+                    source.alignmentDiagnostic.message="Global phase alignment was uncertain. Overview feature search supplied a local initializer with "+
+                        std::to_string(heldInliers)+"/"+std::to_string(heldTotal)+
+                        " held-out matches, center shift ("+std::to_string(warp.translationRaw.x)+", "+
+                        std::to_string(warp.translationRaw.y)+") RAW pixels and rotation "+
+                        std::to_string(RotationDegrees(warp))+" degrees.";
+                }else if(source.overviewPatchWarp)source.alignmentDiagnostic.message+=
+                    " Overview matches had insufficient held-out spatial coverage for local search; testing independent RAW patches only.";
                 diagnostics.push_back(source.id+": "+source.alignmentDiagnostic.message+
                     " "+(phase.message.empty()?phaseError:phase.message)+planeDetails);
                 ObserveAlignment(request,data,source);

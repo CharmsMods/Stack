@@ -10,7 +10,7 @@ inline const char* Common=R"GLSL(
 layout(local_size_x=64) in;
 struct Observation {
     double value,variance,headroom,support,fallback,exposure,measurement,uncertainty;
-    uint flags; uint padding;
+    uint flags; float confirmedClipFloor;
 };
 struct Accumulator {
     Observation o;
@@ -33,7 +33,27 @@ const uint FINITE=1u,CLIPPED=2u,REJECTED=4u,REFERENCE=8u,FALLBACK_CLIP=16u;
 // Transient accumulator provenance; not exported as a measurement flag.
 const uint FALLBACK_REJECTED=32u;
 bool finiteValue(double x){return !isnan(x)&&!isinf(x);}
-Observation emptyObservation(){return Observation(0.LF,0.LF,0.LF,0.LF,0.LF,0.LF,-1.LF,0.LF,0u,0u);}
+Observation emptyObservation(){return Observation(0.LF,0.LF,0.LF,0.LF,0.LF,0.LF,-1.LF,0.LF,0u,0.);}
+Accumulator emptyAccumulator(){
+    Accumulator a;a.o=emptyObservation();a.o.confirmedClipFloor=-1.;a.weight=0.LF;a.squared=0.LF;
+    a.bw=0.LF;a.dw=0.LF;a.bs=0.LF;a.ds=0.LF;a.base=0.LF;a.detail=0.LF;
+    a.bv=0.LF;a.dv=0.LF;a.cv=0.LF;a.bu=0.LF;a.du=0.LF;
+    return a;
+}
+Observation finishObservation(Accumulator a){
+    a.o.confirmedClipFloor=max(0.,a.o.confirmedClipFloor);
+    if(a.weight>0.LF){
+        a.o.value/=a.weight;a.o.variance/=a.weight*a.weight;a.o.measurement/=a.weight*a.weight;
+        a.o.uncertainty/=a.weight*a.weight;a.o.headroom/=a.weight;a.o.support=a.weight*a.weight/a.squared;a.o.flags&=~CLIPPED;
+        if(a.bw>0.LF&&a.dw>0.LF){
+            a.o.value=a.base/a.bw+a.detail/a.dw;
+            a.o.measurement=max(1e-12LF,a.bv/(a.bw*a.bw)+a.dv/(a.dw*a.dw)+2.LF*a.cv/(a.bw*a.dw));
+            a.o.uncertainty=a.bu/(a.bw*a.bw)+a.du/(a.dw*a.dw);a.o.variance=a.o.measurement+a.o.uncertainty;
+            a.o.support=min(a.bw*a.bw/a.bs,a.dw*a.dw/a.ds);
+        }
+    }
+    return a.o;
+}
 int siteAt(ivec2 p){return sites[(p.y&1)*2+(p.x&1)];}
 bool inside(ivec2 p){return all(greaterThanEqual(p,ivec2(0)))&&all(lessThan(p,sensor));}
 vec4 tapAt(ivec2 p){
@@ -116,10 +136,7 @@ void main(){
     }else guides[i]=dvec4(pilot,0.LF,0.LF,0.LF);
     }
     for(int g=0;g<groupCount;++g){
-        Accumulator a;a.o=emptyObservation();a.weight=0.LF;a.squared=0.LF;
-        a.bw=0.LF;a.dw=0.LF;a.bs=0.LF;a.ds=0.LF;a.base=0.LF;a.detail=0.LF;
-        a.bv=0.LF;a.dv=0.LF;a.cv=0.LF;a.bu=0.LF;a.du=0.LF;
-        sums[g*target.z*target.w+int(i)]=a;
+        sums[g*target.z*target.w+int(i)]=emptyAccumulator();
     }
 }
 )GLSL";
@@ -131,11 +148,15 @@ double derivative(double d){double t=abs(d);if(t==0.LF||t>=2.LF)return 0.LF;retu
 Observation sampleAt(int i,ivec2 p){
     Observation o=emptyObservation();double scale=params[16],scaleVariance=params[17],pilot=guides[i].x;
     int site=siteAt(p);
+    if(params[19]>0.LF&&maps[i].modelVarianceFactor<0.LF)return o;
     if(aligned==0){
         vec4 t=tapAt(p);double gain=double(t.y)*scale;
         o.value=double(t.x)*gain;o.fallback=o.value;o.exposure=1.LF/scale;
         if(!badTap(t)&&finiteValue(o.value)&&finiteValue(gain)&&gain>0.LF)o.flags|=FINITE;
-        if((uint(t.z)&9u)!=0u)o.flags|=CLIPPED|FALLBACK_CLIP;
+        if((uint(t.z)&9u)!=0u){
+            o.flags|=CLIPPED|FALLBACK_CLIP;
+            if((o.flags&FINITE)!=0u&&o.value>0.LF)o.confirmedClipFloor=float(o.value);
+        }
         if((o.flags&(FINITE|CLIPPED))==FINITE){
             o.measurement=max(1e-12LF,noiseVariance(site,gain,pilot));
             o.uncertainty=residualVariance(site,pilot)+pilot*pilot*scaleVariance/(scale*scale);
@@ -155,7 +176,14 @@ Observation sampleAt(int i,ivec2 p){
     bool nearestInside=all(greaterThanEqual(nearest,ivec2(0)))&&all(lessThan(nearest,extent));
     if(nearestInside){vec4 t=tapAt(nearest*2+(p&1));
         if(!badTap(t)){o.flags|=FINITE;o.fallback=double(t.x)*double(t.y)*scale;o.exposure=1.LF/scale;
-            if((uint(t.z)&9u)!=0u)o.flags|=CLIPPED|FALLBACK_CLIP;}}
+            if((uint(t.z)&9u)!=0u){
+                o.flags|=CLIPPED|FALLBACK_CLIP;
+                // The interpolation stencil can touch clipping across an edge.
+                // Only its registered sensor center can certify this location.
+                if(m.confidence>0.LF&&m.x>=0.LF&&m.y>=0.LF&&m.x<=double(sensor.x-1)&&
+                   m.y<=double(sensor.y-1)&&finiteValue(o.fallback)&&o.fallback>0.LF)
+                    o.confirmedClipFloor=float(o.fallback);
+            }}}
     ivec2 base=ivec2(floor(plane));bool interior=all(greaterThanEqual(base,ivec2(1)))&&all(lessThan(base+2,extent));
     if(!interior&&(any(lessThan(plane,dvec2(0)))||any(greaterThan(plane,dvec2(extent-1)))||any(lessThan(extent,ivec2(2)))))return o;
     if(!interior)base=min(base,extent-2);
@@ -222,8 +250,11 @@ void main(){int i=int(gl_GlobalInvocationID.x);if(i>=target.z*target.w)return;
 )GLSL";
 
 inline const char* AccumulationFunctions=R"GLSL(
-void accumulateAt(int i,Observation s,bool bands){
-    int index=groupIndex*target.z*target.w+i;Accumulator a=sums[index];
+void accumulateAt(inout Accumulator a,int i,Observation s,bool bands){
+    // -1 is the empty group, zero an irreversible veto. Every group member
+    // participates, even when excluded, rejected, defective or out of bounds.
+    if(a.o.confirmedClipFloor!=0.)
+        a.o.confirmedClipFloor=s.confirmedClipFloor>0.?max(a.o.confirmedClipFloor,s.confirmedClipFloor):0.;
     a.o.flags|=s.flags&REJECTED;double contribution=0.LF;
     if((s.flags&FINITE)!=0u){
         bool oldRejected=(a.o.flags&FALLBACK_REJECTED)!=0u,newRejected=(s.flags&REJECTED)!=0u;
@@ -268,20 +299,27 @@ void accumulateAt(int i,Observation s,bool bands){
         a.bv+=w*w*cv;a.dv+=d*d*max(0.LF,s.measurement+cv-2.LF*covariance);a.cv+=w*d*(covariance-cv);
         a.bu+=w*w*s.uncertainty;a.du+=d*d*s.uncertainty;
     }
-    sums[index]=a;
 }
 )GLSL";
 
 inline const std::string Accumulate=std::string(AccumulationFunctions)+R"GLSL(
 void main(){int i=int(gl_GlobalInvocationID.x);if(i>=target.z*target.w)return;
-    accumulateAt(i,samples[i],useBands!=0);}
+    Accumulator a=sums[i];accumulateAt(a,i,samples[i],useBands!=0);sums[i]=a;}
 )GLSL";
 
 // No neighborhood reads: keep each sampled observation in this invocation.
 // Detail bands retain separate dispatches so every neighboring sample exists.
 inline const std::string SampleAccumulate=std::string(SamplingFunctions)+AccumulationFunctions+R"GLSL(
+uniform int fusionPass;
 void main(){int i=int(gl_GlobalInvocationID.x);if(i>=target.z*target.w)return;
-    accumulateAt(i,sampleAt(i,target.xy+ivec2(i%target.z,i/target.z)),false);}
+    // The preliminary radiance estimate consumes only positive support.
+    // The final sampling pass still measures each registered display fallback.
+    if((fusionPass&4)!=0&&aligned!=0&&maps[i].confidence<=0.LF)return;
+    Accumulator a;
+    if((fusionPass&1)!=0)a=emptyAccumulator();else a=sums[i];
+    accumulateAt(a,i,sampleAt(i,target.xy+ivec2(i%target.z,i/target.z)),false);
+    if((fusionPass&2)!=0)samples[i]=finishObservation(a);else sums[i]=a;
+}
 )GLSL";
 
 // The preliminary accumulation includes every admitted exposure, without
@@ -307,18 +345,7 @@ void main(){
 inline const char* Finish=R"GLSL(
 void main(){
     int i=int(gl_GlobalInvocationID.x);if(i>=target.z*target.w)return;
-    int index=groupIndex*target.z*target.w+i;Accumulator a=sums[index];
-    if(a.weight>0.LF){
-        a.o.value/=a.weight;a.o.variance/=a.weight*a.weight;a.o.measurement/=a.weight*a.weight;
-        a.o.uncertainty/=a.weight*a.weight;a.o.headroom/=a.weight;a.o.support=a.weight*a.weight/a.squared;a.o.flags&=~CLIPPED;
-        if(a.bw>0.LF&&a.dw>0.LF){
-            a.o.value=a.base/a.bw+a.detail/a.dw;
-            a.o.measurement=max(1e-12LF,a.bv/(a.bw*a.bw)+a.dv/(a.dw*a.dw)+2.LF*a.cv/(a.bw*a.dw));
-            a.o.uncertainty=a.bu/(a.bw*a.bw)+a.du/(a.dw*a.dw);a.o.variance=a.o.measurement+a.o.uncertainty;
-            a.o.support=min(a.bw*a.bw/a.bs,a.dw*a.dw/a.ds);
-        }
-    }
-    samples[i]=a.o;
+    samples[i]=finishObservation(sums[i]);
 }
 )GLSL";
 }

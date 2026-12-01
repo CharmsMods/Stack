@@ -43,6 +43,7 @@ struct FolderIndex::Impl {
     std::shared_ptr<const Detail::Snapshot> snapshot;
     std::vector<std::shared_ptr<const Detail::Snapshot>> retired;
     Result completion;
+    std::function<void()> notifyResult;
     bool Current(std::uint64_t epoch) const {return !stopping.load() && generation.load()==epoch;}
     void Publish(std::uint64_t epoch,std::shared_ptr<const Detail::Snapshot> value,bool refreshing);
     void Monitor();

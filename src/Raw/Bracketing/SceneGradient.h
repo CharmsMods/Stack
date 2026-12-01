@@ -86,7 +86,7 @@ inline bool BuildSceneGradients(const ProcessingRequest& request,const PreparedD
 inline bool BuildSceneGradients(const ProcessingRequest& request,const PreparedDataset& data,
     const Mfd::PreparedRawTile& tile,std::vector<Mfd::RawSignalGradient>& gradients,
     std::string& error) {
-    PreparedTileSampler sampler(data.directory,16);
+    PreparedTileSampler sampler(data.OpenTileCache(),16);
     return BuildSceneGradients(request,data,tile,gradients,error,sampler);
 }
 

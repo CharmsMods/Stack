@@ -26,6 +26,7 @@ $common = @(
     'src/Raw/MultiFrameDenoise/GlobalRegistration.cpp',
     'src/Raw/MultiFrameDenoise/LocalMotion.cpp',
     'src/Raw/MultiFrameDenoise/LocalMotionPatch.cpp',
+    'src/Raw/MultiFrameDenoise/LocalMotionVerification.cpp',
     'src/Raw/MultiFrameDenoise/PyramidVariance.cpp',
     'src/Raw/MultiFrameDenoise/SameCfaSampler.cpp',
     # SameCfaSampler owns both the cubic math and prepared-sample entry

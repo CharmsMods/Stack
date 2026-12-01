@@ -188,10 +188,15 @@ float BlackLevelAt(
     const int repeatRows = metadata.dngBlackLevelRepeatDim[0];
     const int repeatColumns = metadata.dngBlackLevelRepeatDim[1];
     if (repeatRows > 0 && repeatColumns > 0 && !metadata.dngBlackLevelValues.empty()) {
-        const std::size_t index =
+        std::size_t index =
             static_cast<std::size_t>(PositiveModulo(sensorY - activeArea.top, repeatRows)) *
                 static_cast<std::size_t>(repeatColumns) +
             static_cast<std::size_t>(PositiveModulo(sensorX - activeArea.left, repeatColumns));
+        // LinearRaw stores one BlackLevel per sample in every repeat cell.
+        if (metadata.pixelLayout == RawPixelLayout::LinearRgb && metadata.linearChannels >= 3 &&
+            color >= 0 && color < metadata.linearChannels &&
+            metadata.dngBlackLevelValues.size() == std::size_t(repeatRows)*repeatColumns*metadata.linearChannels)
+            index = index*metadata.linearChannels+color;
         if (index < metadata.dngBlackLevelValues.size()) {
             black = metadata.dngBlackLevelValues[index];
         }

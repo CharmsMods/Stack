@@ -2,6 +2,30 @@
   "schemaVersion": 1,
   "components": [
     {
+      "id": "onnxruntime-cpu",
+      "name": "ONNX Runtime CPU",
+      "version": "1.24.4",
+      "homepage": "https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.24.4",
+      "license": "MIT; bundled dependencies have additional notices",
+      "copyright": "Copyright Microsoft Corporation and contributors",
+      "scope": "desktop",
+      "presence": "Stack/App/Tools/ModelService/onnxruntime.dll",
+      "licenseDirectory": "Stack/App/Tools/ModelService/Notices",
+      "licenseFiles": ["ONNXRuntime-MIT.txt", "ONNXRuntime-ThirdPartyNotices.txt"]
+    },
+    {
+      "id": "msvc-model-host-runtime",
+      "name": "Microsoft Visual C++ Redistributable libraries",
+      "version": "14.x, matching the release toolchain",
+      "homepage": "https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files",
+      "license": "Microsoft Visual Studio Distributable Code",
+      "copyright": "Copyright Microsoft Corporation",
+      "scope": "desktop",
+      "presence": "Stack/App/Tools/ModelService/msvcp140.dll",
+      "licenseDirectory": "Stack/App/Tools/ModelService/Notices",
+      "licenseFiles": ["MSVC-Redistributable-Notice.txt"]
+    },
+    {
       "id": "aces-sdr-appearance",
       "name": "ACES 2 perceptual functions / OpenColorIO generated SDR table",
       "version": "OpenColorIO 2.6.0; Stack tone and chroma policy, generated table only",

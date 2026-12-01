@@ -50,7 +50,6 @@ void EditorModule::BeginBracketingDraft(bool fresh) {
     m_Bracketing=std::make_shared<Stack::Editor::BracketingSession>();
     m_Project->nodeEditor.reset();
     m_Bracketing->newProject=true;
-    m_Bracketing->recipe.reconstruction=Raw::Bracketing::ReconstructionMode::Adaptive;
     m_Bracketing->boundDocument=EnsureProjectDocumentId();
     m_Bracketing->processRequired=true;
     m_Bracketing->status="Select captures in the filmstrip or Gallery, then press Process.";

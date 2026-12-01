@@ -46,7 +46,7 @@ Preview ReadCompletedResultDetail(const ProcessingRequest& request,const Bracket
            raw.normalizedMosaicInputContract!=NormalizedMosaicInputContract::BracketingPreGain||
            raw.metadata.cfaPattern!=origin.frame.activeCfaPattern)
             throw std::runtime_error("Saved native Bayer pixels do not match their preparation contract.");
-        PreparedTileSampler sampler(data.directory,4);Mfd::PreparedRawTile tile;std::string error;
+        PreparedTileSampler sampler(data.OpenTileCache(),4);Mfd::PreparedRawTile tile;std::string error;
         if(!ReadPreparedRegion(origin.frame,sampler,r.left,r.top,r.width,r.height,tile,error))throw std::runtime_error(error);
         std::vector<float> mosaic(regionCount);
         for(unsigned row=0;row<r.height;++row) {

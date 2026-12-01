@@ -160,7 +160,7 @@ std::string ScaleEvidence::Summary() const {
 }
 bool MeasureResolution(const ProcessingRequest& request,const BracketingAnalysis& analysis,
     ScaleEvidence& evidence,std::string& error) {
-    const auto& data=*analysis.prepared;PreparedTileSampler sampler(data.directory,4);
+    const auto& data=*analysis.prepared;PreparedTileSampler sampler(data.OpenTileCache(),4);
     std::vector<double> votes;
     for(const auto point:LocatePatches(analysis)) {
         if(request.shouldCancel&&request.shouldCancel()){error="Canceled";return false;}

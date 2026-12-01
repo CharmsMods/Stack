@@ -5,6 +5,18 @@
 #include <unordered_set>
 
 namespace Raw::Bracketing {
+const char* ClippedHighlightModeName(ClippedHighlightMode mode) {
+    switch (mode) {
+        case ClippedHighlightMode::SmoothWhite: return "smooth-white";
+        case ClippedHighlightMode::EstimateColor: return "estimate-color";
+    }
+    return "invalid";
+}
+bool ParseClippedHighlightMode(const std::string& text, ClippedHighlightMode& mode) {
+    for (auto value : {ClippedHighlightMode::SmoothWhite, ClippedHighlightMode::EstimateColor})
+        if (text == ClippedHighlightModeName(value)) { mode = value; return true; }
+    return false;
+}
 const char* ReconstructionModeName(ReconstructionMode mode) {
     switch(mode) {
         case ReconstructionMode::Standard:return "standard";
@@ -12,12 +24,13 @@ const char* ReconstructionModeName(ReconstructionMode mode) {
         case ReconstructionMode::SuperResolution2x:return "super-resolution-2x";
         case ReconstructionMode::Panorama:return "panorama";
         case ReconstructionMode::Adaptive:return "adaptive";
+        case ReconstructionMode::NativeDenoise:return "native-denoise";
     }
     return "invalid";
 }
 bool ParseReconstructionMode(const std::string& text,ReconstructionMode& mode) {
     for(auto value:{ReconstructionMode::Standard,
-            ReconstructionMode::SuperResolution1x,ReconstructionMode::SuperResolution2x,ReconstructionMode::Panorama,ReconstructionMode::Adaptive})
+            ReconstructionMode::SuperResolution1x,ReconstructionMode::SuperResolution2x,ReconstructionMode::Panorama,ReconstructionMode::Adaptive,ReconstructionMode::NativeDenoise})
         if(text==ReconstructionModeName(value)){mode=value;return true;}
     return false;
 }
@@ -122,20 +135,35 @@ void InsertKnot(std::vector<Knot>& knots, double ev) {
     knots.insert(it,std::move(k));
 }
 bool NeedsBurstSpatialGuide(const BracketingRecipe& r) {
+    if(r.smoothing==BurstSmoothing::NoiseAdaptive||std::any_of(r.reviewMarks.begin(),r.reviewMarks.end(),
+        [](const auto& m){return m.action==ReviewAction::ReduceSpeckles;}))return true;
     if(r.smoothing!=BurstSmoothing::SuperResolutionOnly)return r.smoothing==BurstSmoothing::All;
     return r.reconstruction==ReconstructionMode::Adaptive||r.reconstruction==ReconstructionMode::SuperResolution1x||
         r.reconstruction==ReconstructionMode::SuperResolution2x;
 }
 void ResolveGroupReconstruction(BracketingRecipe& recipe,bool nativeBayer) {
-    recipe.reconstruction=nativeBayer?ReconstructionMode::Standard:ReconstructionMode::SuperResolution1x;
-    recipe.smoothing=NeedsBurstSpatialGuide(recipe)?BurstSmoothing::All:BurstSmoothing::Off;
+    if(recipe.reconstruction!=ReconstructionMode::NativeDenoise)
+        recipe.reconstruction=nativeBayer?ReconstructionMode::Standard:ReconstructionMode::SuperResolution1x;
+    if(recipe.smoothing==BurstSmoothing::SuperResolutionOnly)
+        recipe.smoothing=nativeBayer?BurstSmoothing::Off:BurstSmoothing::All;
 }
 bool Validate(const BracketingRecipe& r, std::string& error, bool allowInactiveDraft) {
     const auto fail=[&](const char* e){error=e;return false;};
     for (const auto& entry : r.orientationOverrides)
         if (entry.first < 0 || entry.first > 8 || entry.second < 0 || entry.second > 8)
             return fail("Invalid bracket orientation correction.");
+    if (r.reviewMarks.size()>64) return fail("Too many burst review marks.");
+    for(const auto& m:r.reviewMarks) {
+        if(!std::isfinite(m.x)||!std::isfinite(m.y)||m.x<0||m.x>1||m.y<0||m.y>1||
+           int(m.action)<0||int(m.action)>3||!std::all_of(m.signature.begin(),m.signature.end(),[](float v){return std::isfinite(v);}))
+            return fail("Invalid burst review mark.");
+        if(m.action==ReviewAction::IgnoreFrame&&(m.frame.empty()||!std::any_of(r.groups.begin(),r.groups.end(),[&](const auto& g){
+            return std::any_of(g.frames.begin(),g.frames.end(),[&](const auto& f){return f.id==m.frame;});})))
+            return fail("Review mark refers to a missing capture.");
+    }
     if (r.version!=RecipeVersion) return fail("Unsupported bracketing recipe version.");
+    if (r.clippedHighlights!=ClippedHighlightMode::SmoothWhite && r.clippedHighlights!=ClippedHighlightMode::EstimateColor)
+        return fail("Invalid clipped highlight mode.");
     if(r.aiAlignment&&(r.alignmentMode!=AlignmentMode::AutomaticLocal||r.reconstruction==ReconstructionMode::Panorama))
         return fail("AI alignment needs Automatic local alignment and a non-panorama reconstruction.");
     if(std::string(ReconstructionModeName(r.reconstruction))=="invalid") return fail("Invalid reconstruction mode.");
@@ -179,15 +207,15 @@ std::vector<int> ColorSlots(const BracketingRecipe& recipe) {
     return slots;
 }
 nlohmann::json Serialize(const BracketingRecipe& r) {
-    const bool separate=r.smoothing==BurstSmoothing::SuperResolutionOnly;
-    const int version=separate?RecipeVersion:(r.smoothing==BurstSmoothing::All||r.reconstruction==ReconstructionMode::Adaptive?9:8);
-    nlohmann::json j={{"version",version},{"origin",r.originFrameId},{"automatic",r.automatic},
+    nlohmann::json j={{"version",RecipeVersion},{"origin",r.originFrameId},{"automatic",r.automatic},
         {"alignmentMode",AlignmentModeName(r.alignmentMode)},
         {"aiAlignment",r.aiAlignment},
         {"reconstruction",ReconstructionModeName(r.reconstruction)},
+        {"clippedHighlights",ClippedHighlightModeName(r.clippedHighlights)},
+        {"smoothingPolicy",int(r.smoothing)},{"reviewMarks",nlohmann::json::array()},
         {"groups",nlohmann::json::array()},{"knots",nlohmann::json::array()}};
-    if(separate)j["burstSmoothing"]="super-resolution-only";
-    else if(version==9)j["directionalDenoise"]=r.smoothing==BurstSmoothing::All;
+    for(const auto& m:r.reviewMarks)j["reviewMarks"].push_back({{"x",m.x},{"y",m.y},{"action",int(m.action)},
+        {"frame",m.frame},{"similar",m.similar},{"remember",m.remember},{"signature",m.signature}});
     j["panorama"]={{"projection",int(r.panorama.projection)},{"outputScale",r.panorama.outputScale},{"overlapDenoise",r.panorama.overlapDenoise}};
     j["orientationOverrides"] = nlohmann::json::object();
     for (const auto& entry : r.orientationOverrides)
@@ -209,7 +237,22 @@ bool Deserialize(const nlohmann::json& j,BracketingRecipe& output,std::string& e
         r.version=RecipeVersion;r.originFrameId=j.at("origin").get<std::string>();
         r.automatic=j.value("automatic",true);
         r.aiAlignment=j.value("aiAlignment",false);
-        if(storedVersion==10) {
+        // Earlier recipes inferred missing color from the highlight boundary.
+        r.clippedHighlights=ClippedHighlightMode::EstimateColor;
+        if(storedVersion>=13 && !ParseClippedHighlightMode(j.at("clippedHighlights").get<std::string>(),r.clippedHighlights))
+            throw std::runtime_error("Invalid clipped highlight mode.");
+        if(storedVersion>=11) {
+            const int policy=j.at("smoothingPolicy");
+            if(policy<0||policy>3)throw std::runtime_error("Invalid smoothing policy.");
+            r.smoothing=static_cast<BurstSmoothing>(policy);
+            const auto& marks=j.at("reviewMarks");
+            if(!marks.is_array()||marks.size()>64)throw std::runtime_error("Invalid burst review list.");
+            for(const auto& v:marks) {
+                ReviewMark m;m.x=v.at("x");m.y=v.at("y");m.action=static_cast<ReviewAction>(v.at("action").get<int>());
+                m.frame=v.at("frame");m.similar=v.at("similar");m.remember=v.at("remember");m.signature=v.at("signature").get<std::array<float,3>>();
+                r.reviewMarks.push_back(m);
+            }
+        } else if(storedVersion==10) {
             if(j.at("burstSmoothing")!="super-resolution-only"){error="Invalid burst smoothing policy.";return false;}
             r.smoothing=BurstSmoothing::SuperResolutionOnly;
         }
@@ -232,7 +275,9 @@ bool Deserialize(const nlohmann::json& j,BracketingRecipe& output,std::string& e
                 r.orientationOverrides[entry.key()[0]-'0'] = entry.value().get<int>();
             }
         }
-        if(storedVersion>=4&&!ParseReconstructionMode(j.value("reconstruction",std::string("standard")),r.reconstruction)) {
+        r.reconstruction=ReconstructionMode::Standard;
+        if(storedVersion>=4&&(!ParseReconstructionMode(j.value("reconstruction",std::string("standard")),r.reconstruction)||
+            (r.reconstruction==ReconstructionMode::NativeDenoise&&storedVersion<12))) {
             error="Invalid reconstruction mode.";return false;
         }
         if(storedVersion==1) r.alignmentMode=AlignmentMode::FixedCoordinates;
@@ -247,6 +292,14 @@ bool Deserialize(const nlohmann::json& j,BracketingRecipe& output,std::string& e
         const auto slots=ColorSlots(r);for(std::size_t i=0;i<r.groups.size();++i)r.groups[i].colorSlot=slots[i];
         if(!Validate(r,error,allowInactiveDraft)) return false;output=std::move(r);return true;
     } catch(const std::exception& e) {error=std::string("Invalid bracketing recipe: ")+e.what();return false;}
+}
+bool MatchesStoredRecipe(const nlohmann::json& stored, const nlohmann::json& current) {
+    if(stored==current) return true;
+    const auto version=stored.find("version");
+    if(version==stored.end() || !version->is_number_integer() || *version>=RecipeVersion) return false;
+    BracketingRecipe decoded;
+    std::string error;
+    return Deserialize(stored,decoded,error) && Serialize(decoded)==current;
 }
 int ResolveOrientation(const BracketingRecipe& recipe, int original) {
     const auto it = recipe.orientationOverrides.find(original);

@@ -12,6 +12,17 @@ struct ViewSwitchMotion {
     float trailing = -1.0f;
 };
 
+struct GalleryButtonColors {
+    ImVec4 text, hover, selected, backing;
+};
+GalleryButtonColors GalleryColors(ImVec4 surface, ImVec4 text);
+bool GalleryCenteredButton(const char* id, const char* label, Icon icon, ImVec2 size,
+    bool selected, float unit, const GalleryButtonColors& colors);
+enum class GalleryLayoutAction { None, Grid, Filmstrip };
+// Reports each segment immediately after submitting its ImGui item.
+GalleryLayoutAction GalleryLayoutSwitch(bool grid, float width, float unit,
+    const GalleryButtonColors& colors, void (*itemSubmitted)(bool grid) = nullptr);
+
 // Presentation only: callers own navigation, action eligibility and execution.
 bool ReducedMotion();
 void DrawIcon(Icon icon, ImVec2 origin, float size, ImU32 color);

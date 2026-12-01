@@ -198,7 +198,12 @@ void EditorModule::RenderRawInterpretationPanel() {
     ImGui::BeginDisabled(!context.canEdit);
     const bool reconstructed = context.multiFrameResult && m_HdrAdoptedRawResult && m_HdrAdoptedRawResult->rawData && m_HdrAdoptedRawResult->rawData->reconstructedCameraRgb;
     int request=0;
-    const bool changed = Stack::Editor::InterpretationUi::InterpretationControls(context, reconstructed, m_RawWorkspaceLabUi.lightInteractionActive,request,m_WhiteBalancePickerArmed);
+    bool changed = Stack::Editor::InterpretationUi::InterpretationControls(context, reconstructed, m_RawWorkspaceLabUi.lightInteractionActive,request,m_WhiteBalancePickerArmed);
+    bool interactionActive = m_RawWorkspaceLabUi.lightInteractionActive;
+    if (!context.multiFrameResult && ImGui::CollapsingHeader("RGB denoise")) {
+        changed |= RenderRawWorkspaceLabRgbDenoiseSurface(context);
+        interactionActive |= ImGui::IsAnyItemActive() && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
+    }
     ImGui::EndDisabled();
     if(request==2)m_WhiteBalancePickerArmed=!m_WhiteBalancePickerArmed;
     if(m_InterpretationWhiteBalance.Busy())ImGui::TextDisabled("Measuring white balance...");
@@ -210,10 +215,10 @@ void EditorModule::RenderRawInterpretationPanel() {
         auto recipe = ReadRawControlRecipe();
         recipe.technical = context.recipe.technical;
         recipe.whiteBalance = context.recipe.whiteBalance;
+        recipe.rgbDenoise = std::move(context.recipe.rgbDenoise);
         context.recipe = std::move(recipe);
     }
-    CommitRawWorkspaceEditContext(context, changed,
-        m_RawWorkspaceLabUi.lightInteractionActive);
+    CommitRawWorkspaceEditContext(context, changed, interactionActive);
     if(request==1)StartInterpretationWhiteBalance(std::nullopt);
     if (!context.error.empty()) ImGui::TextWrapped("%s", context.error.c_str());
 }

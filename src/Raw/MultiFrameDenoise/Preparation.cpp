@@ -1241,20 +1241,27 @@ PreparationResult PrepareRawFrame(
     return result;
 }
 
-TileCacheReadStatus ReadPreparedTile(
-    const PreparedRawFrame& frame,
-    NormalizedTileCache& cache,
-    std::uint32_t tileX,
-    std::uint32_t tileY,
-    PreparedRawTile& tile,
-    std::string* error) {
+static bool ValidPreparedTileRequest(const PreparedRawFrame& frame, std::uint32_t tileX,
+    std::uint32_t tileY, std::string* error) {
     if (frame.contractVersion != kPreparationContractVersion ||
         frame.contractId != kPreparationContractId ||
         tileX >= frame.tileColumns || tileY >= frame.tileRows) {
-        SetError(error, "MFD prepared-tile request does not match the preparation contract.");
-        return TileCacheReadStatus::IoError;
+        return SetError(error, "MFD prepared-tile request does not match the preparation contract.");
     }
+    return true;
+}
+
+TileCacheReadStatus ReadPreparedTile(const PreparedRawFrame& frame, NormalizedTileCache& cache,
+    std::uint32_t tileX, std::uint32_t tileY, PreparedRawTile& tile, std::string* error) {
+    if (!ValidPreparedTileRequest(frame,tileX,tileY,error)) return TileCacheReadStatus::IoError;
     return cache.Read(frame.cacheKey, tileX, tileY, tile, error);
+}
+
+TileCacheReadStatus ReadPreparedTile(const PreparedRawFrame& frame, NormalizedTileCache& cache,
+    std::uint32_t tileX, std::uint32_t tileY, std::shared_ptr<const PreparedRawTile>& tile,
+    std::string* error) {
+    if (!ValidPreparedTileRequest(frame,tileX,tileY,error)) return TileCacheReadStatus::IoError;
+    return cache.ReadShared(frame.cacheKey, tileX, tileY, tile, error);
 }
 
 } // namespace Raw::Mfd

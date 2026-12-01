@@ -811,11 +811,14 @@ struct GpuLocalMotionDiscreteEvaluator::Impl {
             return false;
         }
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, scoreBuffer);
+        const auto readbackStart=std::chrono::steady_clock::now();
         glGetBufferSubData(
             GL_SHADER_STORAGE_BUFFER, 0,
             static_cast<GLsizeiptr>(
                 packedScores.size() * sizeof(packedScores.front())),
             packedScores.data());
+        diagnostics.scoreReadbackSeconds+=std::chrono::duration<double>(
+            std::chrono::steady_clock::now()-readbackStart).count();
         if (!CheckGl("Local-motion GPU score readback", error)) {
             return false;
         }

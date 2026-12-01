@@ -17,12 +17,15 @@ struct Image {
     std::vector<float> mosaic;
     std::vector<float> cameraRgb;
     const std::vector<float>* reconstructed=nullptr;
+    std::string description;
     std::array<float,9> cameraToWorking{};
     Raw::ViewTransform::PreparedTransform display{};
     const Raw::ReconstructionDepth* depth=nullptr;
     unsigned width=0,height=0;
     unsigned outputWidth=0,outputHeight=0;
     float exposure=1;
+    const Raw::DepthMask* blackMask=nullptr;
+    std::shared_ptr<const Raw::DepthMask::Bytes> blackPixels;
     std::array<float,3> Pixel(unsigned x,unsigned y) const;
 };
 void WriteDng(const std::filesystem::path&,const Image&,const Request&);

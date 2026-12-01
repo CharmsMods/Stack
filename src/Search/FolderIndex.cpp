@@ -61,6 +61,15 @@ std::uint64_t FolderIndex::Search(const std::wstring& name,const std::vector<std
     {std::lock_guard lock(s.mutex);s.query=Detail::Fold(name);s.extensions=extensions;id=++s.querySerial;s.ready.store(false);}
     s.queryWake.notify_one();return id;
 }
+void FolderIndex::SetWake(std::function<void()> wake) {
+    std::function<void()> notify;
+    {
+        std::lock_guard lock(impl_->mutex);
+        impl_->notifyResult=std::move(wake);
+        if(impl_->ready.load())notify=impl_->notifyResult;
+    }
+    if(notify)notify();
+}
 void FolderIndex::Refresh() {
     auto& s=*impl_;
     {std::lock_guard lock(s.mutex);if(!s.active)return;++s.generation;s.refreshing=true;++s.revision;}
@@ -113,6 +122,7 @@ void FolderIndex::Impl::Query() {
                 const int score=Detail::MatchName(entry.name,entry.prepared,text,prepared);
                 if(score>=0)matches.push_back({score,&entry});
             }
+            if(stopping.load() || querySerial.load()!=id)continue;
             const auto count=std::min<std::size_t>(1000,matches.size());
             std::partial_sort(matches.begin(),matches.begin()+count,matches.end(),[](const auto& a,const auto& b){
                 if(a.score!=b.score)return a.score<b.score;
@@ -123,12 +133,15 @@ void FolderIndex::Impl::Query() {
             for(std::size_t i=0;i<count;++i)result.items.push_back({data->root/matches[i].entry->relative,matches[i].entry->directory});
         }
         Result previous;
+        std::function<void()> notify;
         lock.lock();
         if(active && !stopping.load() && querySerial.load()==id && revision==version) {
             previous=std::move(completion);
-            completion=std::move(result);ready.store(true);
+            completion=std::move(result);
+            if(!ready.exchange(true))notify=notifyResult;
         }
         lock.unlock(); // large retired snapshots/results are released off the UI lock
+        if(notify)notify();
     }
 }
 }

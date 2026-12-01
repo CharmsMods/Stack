@@ -1,6 +1,8 @@
 #include "ProcessingInternal.h"
+#include "ReviewEvidence.h"
 #include "CaptureCorrespondence.h"
 #include "GuideCovariance.h"
+#include "HdrEdgeEvidence.h"
 #include "PreparedTileSampler.h"
 #include "PreparedRegion.h"
 #include "TemporalGpu.h"
@@ -84,32 +86,65 @@ static bool EvaluateTemporalRegion(const ProcessingRequest& request,const Prepar
 
 bool ReadTemporalGroups(const ProcessingRequest& request,const PreparedDataset& data,unsigned tx,unsigned ty,
     std::vector<std::vector<Observation>>& groups,Mfd::PreparedRawTile& origin,std::string& error) {
-    Mfd::DirectoryNormalizedTileCache cache(data.directory);
+    auto cache=data.OpenTileCache();
     const auto& frame=data.sources[data.origin].frame;
-    if(Mfd::ReadPreparedTile(frame,cache,tx,ty,origin,&error)!=Mfd::TileCacheReadStatus::Hit) return false;
+    if(Mfd::ReadPreparedTile(frame,*cache,tx,ty,origin,&error)!=Mfd::TileCacheReadStatus::Hit) return false;
     const bool detailFusion=std::any_of(data.sources.begin(),data.sources.end(),
         [](const auto& source){return source.enabled&&source.detailPreference<.999;});
-    const bool useSpatialGuide=NeedsBurstSpatialGuide(request.recipe)&&!data.spatialGuide.cells.empty();
-    if(!detailFusion&&!useSpatialGuide) return EvaluateTemporalRegion(request,data,groups,origin,false,error);
-    const auto left=origin.originX>=4?origin.originX-4:0,top=origin.originY>=4?origin.originY-4:0;
-    const auto right=std::min<std::uint64_t>(data.width,origin.originX+origin.extent.width+4);
-    const auto bottom=std::min<std::uint64_t>(data.height,origin.originY+origin.extent.height+4);
-    PreparedTileSampler sampler(data.directory);Mfd::PreparedRawTile expanded;
+    const bool adaptive=request.recipe.smoothing==BurstSmoothing::NoiseAdaptive;
+    const bool useSpatialGuide=NeedsBurstSpatialGuide(request.recipe)&&(adaptive||data.reviewWeights||!data.spatialGuide.cells.empty());
+    const bool compareEdges=!data.hdrEdges.empty();
+    if(!detailFusion&&!useSpatialGuide&&!compareEdges)return EvaluateTemporalRegion(request,data,groups,origin,false,error);
+    const unsigned margin=compareEdges?HdrEdges::bayerMargin:4;
+    const auto left=origin.originX>=margin?origin.originX-margin:0,top=origin.originY>=margin?origin.originY-margin:0;
+    const auto right=std::min<std::uint64_t>(data.width,origin.originX+origin.extent.width+margin);
+    const auto bottom=std::min<std::uint64_t>(data.height,origin.originY+origin.extent.height+margin);
+    PreparedTileSampler sampler(data.OpenTileCache());Mfd::PreparedRawTile expanded;
     if(!ReadPreparedRegion(frame,sampler,left,top,static_cast<unsigned>(right-left),
         static_cast<unsigned>(bottom-top),expanded,error)) return false;
     std::vector<std::vector<Observation>> full;
     if(!EvaluateTemporalRegion(request,data,full,expanded,detailFusion,error)) return false;
     groups.resize(full.size());
     for(auto& group:groups)group.resize(origin.extent.width*origin.extent.height);
-    for(unsigned y=0;y<origin.extent.height;++y)for(unsigned x=0;x<origin.extent.width;++x) {
+    if(!useSpatialGuide) {
+        for(std::size_t g=0;g<groups.size();++g)for(unsigned y=0;y<origin.extent.height;++y) {
+            const auto i=(origin.originY-top+y)*expanded.extent.width+origin.originX-left;
+            std::copy_n(full[g].begin()+i,origin.extent.width,groups[g].begin()+std::size_t(y)*origin.extent.width);
+        }
+    } else for(unsigned y=0;y<origin.extent.height;++y)for(unsigned x=0;x<origin.extent.width;++x) {
         const unsigned px=unsigned(origin.originX)+x,py=unsigned(origin.originY)+y;
         const auto index=(py-top)*expanded.extent.width+px-left;
-        const bool smooth=useSpatialGuide&&px>=2&&py>=2&&px+2<data.width&&py+2<data.height;
-        const auto agreement=smooth?data.spatialGuide.At(float(px),float(py)):std::array<float,4>{};
+        const bool smooth=px>=2&&py>=2&&px+2<data.width&&py+2<data.height;
+        auto agreement=smooth?data.spatialGuide.At(float(px),float(py)):std::array<float,4>{};
+        const auto feedback=data.reviewWeights?data.reviewWeights->At((px+.5f)/data.width,(py+.5f)/data.height):std::array<float,4>{};
         for(std::size_t g=0;g<groups.size();++g) {
             const auto& sample=full[g][index];
-            groups[g][y*origin.extent.width+x]=smooth?SmoothBurstSample(&sample,expanded.extent.width,agreement):sample;
+            double strength=request.recipe.smoothing==BurstSmoothing::Off?0.:1.;
+            if(adaptive){
+                const double sd=std::sqrt(std::max(0.,sample.measurementVariance));
+                const double relative=sd/(std::abs(sample.value)+sd+1e-12);
+                strength=std::min(2.,6*relative)/std::sqrt(std::max(1.,sample.support));
+            }
+            strength=std::max(strength,2.0*feedback[0])*(1-feedback[1]);
+            auto& filtered=groups[g][y*origin.extent.width+x];
+            filtered=smooth&&strength>.001?
+                SmoothBurstSample(&sample,expanded.extent.width,agreement,adaptive||feedback[0]>0,float(strength),
+                    int(px&1),int(py&1),(px+3<data.width&&py+3<data.height)?feedback[0]:0.f):sample;
+            if(smooth)SmoothVerifiedFlatPatch(filtered,&sample,expanded.extent.width,
+                (1-feedback[1])*std::max(feedback[3],feedback[0]));
         }
+    }
+    if(compareEdges) {
+        Mfd::CfaLayout layout;Mfd::CfaLayout::TryCreate(frame.activeCfaPattern,layout);
+        std::array<unsigned,4> channels{};
+        for(unsigned s=0;s<4;++s) {
+            const auto site=layout.SiteAt(s%2,s/2);
+            channels[s]=site==Mfd::CfaSite::Red?0:site==Mfd::CfaSite::Blue?2:1;
+        }
+        if(!HdrEdges::MeasureBayer(data.hdrEdges,channels,full,
+            unsigned(expanded.extent.width),unsigned(expanded.extent.height),unsigned(origin.originX-left),
+            unsigned(origin.originY-top),unsigned(origin.extent.width),unsigned(origin.extent.height),groups,
+            request.shouldCancel)){error="Canceled";return false;}
     }
     return true;
 }

@@ -6,6 +6,7 @@
 #include "GalleryBrowserSelection.h"
 #include <atomic>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -13,7 +14,7 @@
 namespace Stack::Editor::RawLabInternal {
 // UI-owned model and worker mailbox. Workers publish immutable listings; only
 // the UI thread changes expansion, history, selection or animation state.
-struct GalleryFilesystemBrowser::State {
+struct GalleryFilesystemView::State {
     enum class Kind { Folder, Desktop, Downloads, Pictures, Drive, Removable, Network, Optical, Image };
     struct Node {
         std::filesystem::path path;
@@ -44,6 +45,7 @@ struct GalleryFilesystemBrowser::State {
     std::vector<std::shared_ptr<Node>> searchResults;
     std::shared_ptr<Search::FolderIndex> searchIndex;
     std::uint64_t searchRequest=0;
+    bool focusSearch=false;
     bool searchPending=false,searchScheduled=false,searchLimited=false,searchRefreshing=false;
     std::string searchStatus;
     double searchAt=0;
@@ -70,6 +72,11 @@ struct GalleryFilesystemBrowser::State {
     std::optional<BrowserFiles::Request> renameFile;
     bool nameRequested = false;
     char fileName[1024]{};
+    bool capturePicker = false, treeAnimating = false;
+    unsigned pendingListings = 0;
+    std::set<std::size_t> pickedIndices;
+    std::optional<std::size_t> pickAnchor;
+    void Pick(std::size_t index, bool add, bool range);
     bool GridSelected(std::size_t index) const;
     void CancelGridInput(bool clearSelection);
     bool resetGridScroll = false;
@@ -121,7 +128,7 @@ struct GalleryFilesystemBrowser::State {
     void RequestPreview(const std::shared_ptr<State>& self,const std::shared_ptr<Node>& node);
     void PumpPreviews();
     void ReleasePreviews();
-    void InvalidatePreviews(const std::vector<BrowserFiles::Change>&);
+    void InvalidatePreviews(const std::function<bool(const std::filesystem::path&)>& affected);
     void SearchChanged();
     void PumpSearch(const std::shared_ptr<State>& self);
 };

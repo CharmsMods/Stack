@@ -34,8 +34,19 @@ MemoryPlan PlanMemory(const MemoryRequirements& r,std::uint64_t requestedBudget,
     plan.additionalBudgetBytes=plan.budgetBytes>r.residentBytes?plan.budgetBytes-r.residentBytes:0;
     const auto fixed=Add(Add(r.residentBytes,r.outputBytes),r.workingBytes);
     const auto peak=[&](unsigned side,std::size_t cache) {
+        const auto span=[&](unsigned length)->std::uint64_t {
+            const std::uint64_t margin=r.outputTileMargin;
+            if(!length)return side+2*margin;
+            // The first tile has no left apron. The second has the largest
+            // possible two-sided span; later tiles can only lose right padding.
+            const auto first=std::min<std::uint64_t>(length,side+margin);
+            if(length<=side)return first;
+            const auto second=std::min<std::uint64_t>(length,2ull*side+margin)-
+                (side-std::min<std::uint64_t>(margin,side));
+            return std::max(first,second);
+        };
         return Add(Add(fixed,Multiply(r.sourceTileBytes,cache)),
-            Multiply(std::uint64_t(side)*side,r.bytesPerOutputTilePixel));
+            Multiply(Multiply(span(r.outputWidth),span(r.outputHeight)),r.bytesPerOutputTilePixel));
     };
     const auto desiredCache=std::max<std::size_t>(4,std::min<std::size_t>(r.preferredCacheTiles,
         256*MiB/std::max<std::uint64_t>(1,r.sourceTileBytes)));

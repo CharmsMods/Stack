@@ -3,6 +3,7 @@
 #include "Raw/RawDevelopmentRecipe.h"
 
 #include <string>
+#include <functional>
 #include <vector>
 
 namespace Stack::RawRestormer {
@@ -21,7 +22,8 @@ AdapterResult BuildInputProxy(
     int width,
     int height,
     Raw::RawWorkingSpace workingSpace,
-    std::vector<float>& outSrgbProxy);
+    std::vector<float>& outSrgbProxy,
+    const std::function<bool()>& shouldCancel = {});
 
 // Applies a neutral Restormer output back to the original scene-linear image.
 // The model output is interleaved sRGB-encoded RGB in the same proxy domain
@@ -35,6 +37,7 @@ AdapterResult ApplyOutput(
     int height,
     Raw::RawWorkingSpace workingSpace,
     const RawRecipe::RawRgbDenoiseRecipe& settings,
-    std::vector<float>& outRgba);
+    std::vector<float>& outRgba,
+    const std::function<bool()>& shouldCancel = {});
 
 } // namespace Stack::RawRestormer

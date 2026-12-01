@@ -1,6 +1,6 @@
 add_executable(StackPreparedTonalCurveTests
     tools/tests/prepared_tonal_curve_tests.cpp
-    src/Raw/RawDevelopmentRecipe.cpp
+    src/Raw/RawDevelopmentRecipe.cpp src/Raw/Denoise/RawRgbDenoiseRecipe.cpp
     src/Raw/Tone/SceneTone.cpp
     src/Raw/Curves/LocalEvCurveNormalization.cpp
     src/Raw/RawZoneAreaRecipe.cpp

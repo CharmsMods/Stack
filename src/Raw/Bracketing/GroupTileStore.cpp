@@ -98,7 +98,8 @@ bool ReadGroupTile(const ProcessingRequest& request,const PreparedDataset& data,
            !std::isfinite(p.support)||p.support<0||!std::isfinite(p.measurement)||
            (p.support>0&&p.measurement<0)||!std::isfinite(p.uncertainty)||p.uncertainty<0||
            !std::isfinite(p.headroom)||p.headroom<0||p.headroom>1||
-           !std::isfinite(p.fallback)||!std::isfinite(p.exposure)||p.exposure<0||p.flags>=128) return false;
+           !std::isfinite(p.fallback)||!std::isfinite(p.exposure)||p.exposure<0||
+           (p.flags>>5)>unsigned(ClippedReference::BracketCompletion)) return false;
         groups[i/pixels][i%pixels]={p.value,p.variance,p.headroom,p.support,p.fallback,p.exposure,
             bool(p.flags&1),bool(p.flags&2),bool(p.flags&4),bool(p.flags&8),p.measurement,p.uncertainty,bool(p.flags&16),static_cast<ClippedReference>(p.flags>>5)};
     }
@@ -126,7 +127,8 @@ bool WriteGroupTile(const ProcessingRequest& request,const PreparedDataset& data
     header.checksum=Checksum(packed);
     const auto path=TilePath(request,data,tx,ty);
     static std::atomic<std::uint64_t> sequence{(static_cast<std::uint64_t>(std::random_device{}())<<32)^std::random_device{}()};
-    const auto temporary=std::filesystem::path(path.string()+".tmp-"+std::to_string(sequence.fetch_add(1)));
+    auto temporary=path;
+    temporary+=".tmp-"+std::to_string(sequence.fetch_add(1));
     std::error_code filesystemError;
     std::filesystem::create_directories(path.parent_path(),filesystemError);
     if(filesystemError) {error="The group cache directory could not be created.";return false;}

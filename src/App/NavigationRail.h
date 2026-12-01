@@ -7,6 +7,9 @@
 #include <cstdint>
 
 namespace Stack::Navigation {
+inline constexpr float BarExtent = 52.f;
+inline constexpr float ButtonExtent = 38.f;
+inline constexpr float BarPadding = 7.f;
 
 // Shell presentation only. Project documents and jobs keep their existing owners.
 struct RailState {

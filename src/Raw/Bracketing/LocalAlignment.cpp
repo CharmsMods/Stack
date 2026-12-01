@@ -10,6 +10,7 @@
 #include "AlignmentAnchorEvidence.h"
 #include "LocalTranslationEvidence.h"
 #include "GlobalWarpPatch.h"
+#include "NativeOverviewEvidence.h"
 
 #include "Raw/MultiFrameDenoise/GpuLocalMotion.h"
 #include "GpuMotionSession.h"
@@ -134,7 +135,7 @@ double Variance(const PreparedSource& source,Mfd::CfaSite site,
         profile.offsetVariance+(profile.quantizationIncluded?0:profile.quantizationVariance))*gain*gain);
 }
 
-bool BuildPyramid(const PreparedSource& source,const std::filesystem::path& directory,
+bool BuildPyramid(const PreparedSource& source,const PreparedDataset& data,
     const Mfd::Parameters& parameters,const std::function<bool()>& canceled,
     Mfd::CfaPlanePyramid& pyramid,std::string& error) {
     Mfd::CfaLayout layout;
@@ -153,11 +154,12 @@ bool BuildPyramid(const PreparedSource& source,const std::filesystem::path& dire
             plane.clippedMask.assign(count,0);
         }
     } catch(const std::bad_alloc&) {error="The local-alignment pyramid base could not be allocated.";return false;}
-    Mfd::DirectoryNormalizedTileCache cache(directory);
+    auto cache=data.OpenTileCache();
     for(std::uint32_t ty=0;ty<source.frame.tileRows;++ty) for(std::uint32_t tx=0;tx<source.frame.tileColumns;++tx) {
         if(canceled&&canceled()) {error="Canceled";return false;}
-        Mfd::PreparedRawTile tile;
-        if(Mfd::ReadPreparedTile(source.frame,cache,tx,ty,tile,&error)!=Mfd::TileCacheReadStatus::Hit) return false;
+        std::shared_ptr<const Mfd::PreparedRawTile> lease;
+        if(Mfd::ReadPreparedTile(source.frame,*cache,tx,ty,lease,&error)!=Mfd::TileCacheReadStatus::Hit) return false;
+        const auto& tile=*lease;
         for(std::uint32_t y=0;y<tile.extent.height;++y) for(std::uint32_t x=0;x<tile.extent.width;++x) {
             const auto rawX=tile.originX+x,rawY=tile.originY+y;
             const auto packed=static_cast<std::size_t>(y)*tile.extent.width+x;
@@ -210,10 +212,10 @@ bool BuildFixedMotion(const PreparedSource& source,const Mfd::Parameters& parame
 
 } // namespace
 
-bool BuildCapturePyramid(const PreparedSource& source,const std::filesystem::path& directory,
+bool BuildCapturePyramid(const PreparedSource& source,const PreparedDataset& data,
     const Mfd::Parameters& parameters,const std::function<bool()>& canceled,
     Mfd::CfaPlanePyramid& pyramid,std::string& error) {
-    return BuildPyramid(source,directory,parameters,canceled,pyramid,error);
+    return BuildPyramid(source,data,parameters,canceled,pyramid,error);
 }
 
 bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
@@ -249,10 +251,12 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
     ReportPresentation(request,ProcessingStage::LocalAlignment,0,0,reference.id,"Reference pyramid");
     Mfd::CfaPlanePyramid referencePyramid;
     GpuMotionSession gpuSession(request);
+    double scoreRequestSeconds=0;
+    std::uint64_t prunedVerificationRivals=0;
     if(request.reportProgress) request.reportProgress(.10,"Building reference alignment pyramid");
     {
         ProcessingTimer timer(data.stageSeconds,"local_pyramids");
-        if(!BuildPyramid(reference,data.directory,pyramidParameters,request.shouldCancel,referencePyramid,error)) return false;
+        if(!BuildPyramid(reference,data,pyramidParameters,request.shouldCancel,referencePyramid,error)) return false;
     }
     const auto alternateCount=std::count_if(data.sources.begin(),data.sources.end(),
         [&](const PreparedSource& source){return source.enabled&&source.id!=reference.id;});
@@ -293,7 +297,7 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
         Mfd::CfaPlanePyramid alternatePyramid;
         {
             ProcessingTimer timer(data.stageSeconds,"local_pyramids");
-            if(!BuildPyramid(source,data.directory,pyramidParameters,request.shouldCancel,alternatePyramid,error)) return false;
+            if(!BuildPyramid(source,data,pyramidParameters,request.shouldCancel,alternatePyramid,error)) return false;
         }
         Mfd::BidirectionalLocalMotionRequest motionRequest;
         const auto anchorIndex=cohorts.anchorForSource[index];
@@ -308,9 +312,11 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
         if(pyramidReference!=pairReference) {
             ProcessingTimer timer(data.stageSeconds,"local_pyramids");
             referencePyramid={};
-            if(!BuildPyramid(data.sources[pairReference],data.directory,pyramidParameters,request.shouldCancel,referencePyramid,error))return false;
+            if(!BuildPyramid(data.sources[pairReference],data,pyramidParameters,request.shouldCancel,referencePyramid,error))return false;
             pyramidReference=pairReference;
         }
+        if(!reuseGroup&&!groupPair&&!MeasureNativeOverviewExposure(request,reference,source,
+            referencePyramid,alternatePyramid,diagnostics)){error="Canceled";return false;}
         motionRequest.reference=&referencePyramid;motionRequest.alternate=&alternatePyramid;
         motionRequest.referenceToAlternate=groupPair?pairWarp:source.alignment;
         motionRequest.exposureScale=source.scale/(groupPair?data.sources[anchorIndex].scale:1.);
@@ -323,6 +329,12 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
             ProcessingTimer timer(data.stageSeconds,"alignment_proposal_load");
             if(!source.localMotion&&!AttachAlignmentProposal(request,data.sources[pairReference],source,motionRequest,error))return false;
         }
+        const bool externalProposal=bool(motionRequest.forwardProposal);
+        const bool overviewSearch=!reuseGroup&&!groupPair&&!externalProposal&&source.overviewSearchWarp.has_value();
+        // Apply the rotation within the local RAW patch as well as positioning
+        // its center. The grid owns this search model; global fallback remains
+        // disabled until independently accepted by its existing policy.
+        if(overviewSearch)motionRequest.referenceToAlternate=*source.overviewSearchWarp;
         if(request.reportPresentation&&!groupPair)motionRequest.reportObservation=[&](const Mfd::LocalMotionGrid& grid,bool provisional) {
             ObserveMotion(request,source,grid,provisional);
         };
@@ -352,13 +364,18 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
             accelerated.evaluateDiscreteCandidates=[&](const Mfd::LocalMotionDirectionRequest& direction,
                 const std::vector<Mfd::LocalMotionDiscreteCandidate>& candidates,
                 std::vector<Mfd::LocalMotionDiscreteScore>& scores,std::string& evaluationError) {
-                return gpuSession.Evaluate(direction,candidates,scores,evaluationError);
+                const auto start=std::chrono::steady_clock::now();
+                const bool ok=gpuSession.Evaluate(direction,candidates,scores,evaluationError);
+                scoreRequestSeconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+                return ok;
             };
             accepted=Mfd::EstimateBidirectionalLocalMotion(accelerated,motion,&localError);
+            prunedVerificationRivals+=motion.forward.prunedVerificationRivals+motion.reverse.prunedVerificationRivals;
             source.alignmentDiagnostic.backend="gpu-search/cpu-verified";
         }
-        if(motionRequest.forwardProposal&&!reuseMotion)
+        if(externalProposal&&!reuseMotion)
             source.alignmentDiagnostic.backend+=groupPair?"/external-proposal-cohort-raw-verified":"/external-proposal-raw-verified";
+        if(overviewSearch)source.alignmentDiagnostic.backend+="/overview-similarity-raw-verified";
         if(!reuseMotion) {
             std::array<unsigned,13> rejections{};
             for(const auto& node:motion.forward.nodes)if(node.state==Mfd::MotionNodeState::Rejected)
@@ -371,7 +388,7 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
                 ", rejected="+std::to_string(motion.forward.rejectedCount)+rejected);
         }
         Mfd::RawCoordinate recoveredTranslation;
-        if(!reuseMotion&&!groupPair&&!source.globalAlignmentAccepted&&accepted&&
+        if(!reuseMotion&&!groupPair&&!overviewSearch&&!source.globalAlignmentAccepted&&accepted&&
            RecoverLocalTranslation(motion.forward,recoveredTranslation)) {
             source.alignment.translationRaw=recoveredTranslation;
             motion.forward.globalWarp=source.alignment;
@@ -442,7 +459,7 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
         if(pyramidReference!=data.origin) {
             ProcessingTimer timer(data.stageSeconds,"local_pyramids");
             referencePyramid={};
-            if(!BuildPyramid(reference,data.directory,pyramidParameters,request.shouldCancel,referencePyramid,error))return false;
+            if(!BuildPyramid(reference,data,pyramidParameters,request.shouldCancel,referencePyramid,error))return false;
             pyramidReference=data.origin;
         }
         ObserveMotion(request,source,motion.forward,false);
@@ -482,8 +499,12 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
     }
     const auto gpu=gpuSession.Diagnostics();
     data.stageSeconds["gpu_dispatch_upload_readback"]+=gpu.evaluationSeconds;
+    // Nested wall times. The blocking read also waits for pending dispatches.
+    data.stageSeconds["local_score_request_wall"]+=scoreRequestSeconds;
+    data.stageSeconds["local_score_readback_wall"]+=gpu.scoreReadbackSeconds;
     if(gpu.dispatchCount) diagnostics.push_back("Local GPU batches="+std::to_string(gpu.dispatchCount)+
         ", scored candidates="+std::to_string(gpu.scoredCandidateCount)+
+        ", CPU rival scores stopped early="+std::to_string(prunedVerificationRivals)+
         ", uploaded CFA layers="+std::to_string(gpu.uploadedLayers)+
         ". CPU verification runs outside the render owner.");
     return true;

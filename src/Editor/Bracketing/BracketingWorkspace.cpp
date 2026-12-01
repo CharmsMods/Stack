@@ -1,6 +1,7 @@
 #include "Raw/Bracketing/Panorama/Compatibility.h"
 #include "Editor/EditorModule.h"
 #include "BracketingSession.h"
+#include "Renderer/GLHelpers.h"
 #include "App/WorkspacePresentation.h"
 #include "App/WorkspaceInputScope.h"
 #include "Utils/FileDialogs.h"
@@ -80,10 +81,14 @@ void EditorModule::RenderBracketingSidePanelUI() {
     ImGui::Separator();
     bool changed=false;
     if(ImGui::CollapsingHeader("Processing",ImGuiTreeNodeFlags_DefaultOpen)) {
-        static constexpr const char* reconstructionItems[]={"Standard (Bayer)","Super-resolution 1x","Super-resolution 2x","Panorama","Auto resolution"};
-        int reconstruction=static_cast<int>(ui.recipe.reconstruction);
+        using Raw::Bracketing::ReconstructionMode;
+        static constexpr const char* reconstructionItems[]={"Native Bayer with detail refinement","Super-resolution 1x","Super-resolution 2x","Panorama","Burst merge"};
+        const auto mode=ui.recipe.reconstruction;
+        int reconstruction=static_cast<int>(mode==ReconstructionMode::NativeDenoise?ReconstructionMode::Adaptive:mode);
         ImGui::SetNextItemWidth(-1);
-        if(ImGui::Combo("##Reconstruction",&reconstruction,reconstructionItems,IM_ARRAYSIZE(reconstructionItems))){ui.recipe.reconstruction=static_cast<Raw::Bracketing::ReconstructionMode>(reconstruction);
+        if(ImGui::Combo("##Reconstruction",&reconstruction,reconstructionItems,IM_ARRAYSIZE(reconstructionItems))){
+            ui.recipe.reconstruction=reconstruction==static_cast<int>(ReconstructionMode::Adaptive)?
+                ReconstructionMode::NativeDenoise:static_cast<ReconstructionMode>(reconstruction);
             if(ui.recipe.reconstruction==Raw::Bracketing::ReconstructionMode::Panorama)ui.recipe.aiAlignment=false;
             const auto reference=std::find_if(ui.sources.begin(),ui.sources.end(),[](const auto& source){return source.inspected&&source.metadata.supported;});
             if(reference!=ui.sources.end())for(auto& source:ui.sources)if(source.inspected) {
@@ -96,12 +101,29 @@ void EditorModule::RenderBracketingSidePanelUI() {
                 ui.sourceHistory[source.frameId]=source;
             }
             changed=true;}
+        if(ui.recipe.reconstruction==ReconstructionMode::NativeDenoise||ui.recipe.reconstruction==ReconstructionMode::Adaptive) {
+            bool search=ui.recipe.reconstruction==ReconstructionMode::Adaptive;
+            if(ImGui::Checkbox("Search for extra detail",&search)) {
+                ui.recipe.reconstruction=search?ReconstructionMode::Adaptive:ReconstructionMode::NativeDenoise;
+                changed=true;
+            }
+            if(ImGui::IsItemHovered())
+                ImGui::SetTooltip("Look for repeatable detail and choose a supported output resolution. Off merges at native Bayer resolution.");
+        }
         if(ui.recipe.reconstruction!=Raw::Bracketing::ReconstructionMode::Panorama) {
-            static constexpr const char* smoothingItems[]={"Off","Super-resolution only","All bracket results"};
+            static constexpr const char* smoothingItems[]={"Off","Super-resolution only","All bracket results","Adapt to measured noise"};
             int smoothing=static_cast<int>(ui.recipe.smoothing);
             if(ImGui::Combo("Burst-guided smoothing",&smoothing,smoothingItems,IM_ARRAYSIZE(smoothingItems))) {
                 ui.recipe.smoothing=static_cast<Raw::Bracketing::BurstSmoothing>(smoothing);changed=true;
             }
+            using Raw::Bracketing::ClippedHighlightMode;
+            bool estimateColor=ui.recipe.clippedHighlights==ClippedHighlightMode::EstimateColor;
+            if(ImGui::Checkbox("Estimate clipped highlight color",&estimateColor)) {
+                ui.recipe.clippedHighlights=estimateColor?ClippedHighlightMode::EstimateColor:ClippedHighlightMode::SmoothWhite;
+                changed=true;
+            }
+            if(ImGui::IsItemHovered())
+                ImGui::SetTooltip("Use nearby color for highlights clipped in every exposure. Off fades them toward white.");
         }
         if(ui.recipe.reconstruction==Raw::Bracketing::ReconstructionMode::Panorama) {
             const char* projections[]={"Auto projection","Perspective","Spherical"};int projection=int(ui.recipe.panorama.projection);
@@ -136,6 +158,7 @@ void EditorModule::RenderBracketingSidePanelUI() {
         }
         }
     }
+    changed|=Stack::Editor::DrawBurstReview(ui,running||readingCaptures);
     if(changed){ui.redo.clear();CommitBracketingEdit();}
     ui.hoverFrame.clear();
     if(ImGui::CollapsingHeader("Captures",ImGuiTreeNodeFlags_DefaultOpen))RenderBracketingGroups();

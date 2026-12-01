@@ -7,12 +7,16 @@
 
 namespace Raw::Bracketing {
 inline bool GroupRelativeWarp(const PreparedSource& anchor,const PreparedSource& source,Mfd::AffineModel& pair) {
+    // These maps initialize the anchor-to-member RAW search. Only its verified
+    // result can enter the composed motion field.
+    const auto& anchorWarp=anchor.overviewSearchWarp?*anchor.overviewSearchWarp:anchor.alignment;
+    const auto& sourceWarp=source.overviewSearchWarp?*source.overviewSearchWarp:source.alignment;
     Mfd::AffineModel inverse;
-    if(!Mfd::InvertAffineModel(anchor.alignment,inverse))return false;
+    if(!Mfd::InvertAffineModel(anchorWarp,inverse))return false;
     pair={};
-    const auto zero=source.alignment.Map(inverse.Map({0,0}));
-    const auto x=source.alignment.Map(inverse.Map({1,0}));
-    const auto y=source.alignment.Map(inverse.Map({0,1}));
+    const auto zero=sourceWarp.Map(inverse.Map({0,0}));
+    const auto x=sourceWarp.Map(inverse.Map({1,0}));
+    const auto y=sourceWarp.Map(inverse.Map({0,1}));
     pair.translationRaw=zero;pair.linear={x.x-zero.x,y.x-zero.x,x.y-zero.y,y.y-zero.y};
     return true;
 }

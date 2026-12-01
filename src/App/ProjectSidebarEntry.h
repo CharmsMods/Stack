@@ -10,14 +10,15 @@ inline float ProjectEntryHeight(float width,float scale,int imageWidth,int image
 }
 
 inline void DrawProjectEntry(ImDrawList* draw, ImVec2 min, ImVec2 max, float scale,
-    unsigned texture,int width,int height,const char* fallback,bool selected,bool dirty) {
+    ImTextureID texture,int width,int height,const char* fallback,bool selected,bool dirty,
+    ImVec2 uv0={0,1}, ImVec2 uv1={1,0}) {
     const ImVec2 lo(min.x+2.f*scale,min.y+2.f*scale), hi(max.x-2.f*scale,max.y-2.f*scale);
     const auto ink=ImGui::GetColorU32(ImGuiCol_Text);
     if (texture && width>0 && height>0) {
         const float fit=std::min((hi.x-lo.x)/width,(hi.y-lo.y)/height);
         const ImVec2 pos((lo.x+hi.x-width*fit)*.5f,(lo.y+hi.y-height*fit)*.5f);
-        draw->AddImageRounded((ImTextureID)(intptr_t)texture,pos,{pos.x+width*fit,pos.y+height*fit},
-            {0,1},{1,0},IM_COL32_WHITE,1.5f*scale);
+        draw->AddImageRounded(texture,pos,{pos.x+width*fit,pos.y+height*fit},
+            uv0,uv1,IM_COL32_WHITE,1.5f*scale);
     } else {
         draw->PushClipRect(lo,hi,true);
         const float fontSize=ImGui::GetFontSize()*.85f;

@@ -149,6 +149,10 @@ bool ValidateBurstParity(const std::filesystem::path& inputDirectory,
             "Stack did not receive a complete result with a live engine session.");
         Require(result.raw->normalizedMosaicInputContract == Raw::NormalizedMosaicInputContract::BracketingPreGain,
             "Stack returned an unexpected measurement domain.");
+        const auto review=result.analysis->review;
+        Require(review && review->frames.size()==request.sources.size() && !review->cells.empty() &&
+                review->candidate<review->cells.size(),"Stack did not receive the worker's aligned review crops.");
+        report["reviewRegions"]=review->cells.size();
         report["requestedWorkerCount"] = request.workerCount;
         report["memoryBudgetBytes"] = request.memoryBudgetBytes;
         report["progressEvents"] = progressEvents;

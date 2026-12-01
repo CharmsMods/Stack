@@ -1,4 +1,5 @@
 #pragma once
+#include "BurstEngine/ReviewPanel.h"
 #include "Project/BracketingState.h"
 #include "ProcessingPresentation.h"
 #include "Notifications/AsyncActivity.h"
@@ -56,6 +57,12 @@ struct BracketingSession : Project::BracketingState {
     float viewMin=-12,viewMax=8,zoom=1,panX=0,panY=0;
     ImVec2 curveOrigin{},curveSize{};
     float probeX=.5f,probeY=.5f;
+    Stack::BurstEngine::ReviewPanel reviewPanel;
+    std::shared_ptr<BracketingJob> reviewJob;
+    std::shared_ptr<const Raw::Bracketing::BurstReview> draftReview;
+    std::uint64_t reviewRevision=std::numeric_limits<std::uint64_t>::max();
+    std::string reviewContext,reviewMessage;
+    unsigned reviewTexture=0;
     unsigned texture=0;
     std::string textureIdentity;
     std::string selectedFrame,hoverFrame;
@@ -64,6 +71,7 @@ struct BracketingSession : Project::BracketingState {
     bool showClipping=false,selectedMask=false;
     ~BracketingSession();
 };
+bool DrawBurstReview(BracketingSession&,bool busy);
 ImVec4 BracketColor(const Raw::Bracketing::BracketingRecipe&,std::size_t group);
 void PrepareBracketingControls(BracketingSession&);
 bool DrawBracketingContributionTool(BracketingSession&);

@@ -2,12 +2,13 @@
 #include "GalleryBrowserImageTypes.h"
 
 namespace Stack::Editor::RawLabInternal {
-void GalleryFilesystemBrowser::State::SearchChanged() {
+void GalleryFilesystemView::State::SearchChanged() {
     if(searchIndex)searchRequest=searchIndex->Search(L"");
     searchKey=std::filesystem::u8path(search).wstring();
     CancelGridInput(true);
     searchResults.clear();selection.reset();searchLimited=false;searchPending=false;
     searchRefreshing=false;searchStatus.clear();
+    if(capturePicker && searchKey.empty() && searchIndex)searchIndex->Suspend();
     searchScheduled=!searchKey.empty();searchAt=ImGui::GetTime()+.12;resetGridScroll=true;
     if(current.empty()) {
         const auto folded=Key(std::filesystem::u8path(search));
@@ -15,10 +16,11 @@ void GalleryFilesystemBrowser::State::SearchChanged() {
         searchScheduled=false;
     }
 }
-void GalleryFilesystemBrowser::State::PumpSearch(const std::shared_ptr<State>&) {
+void GalleryFilesystemView::State::PumpSearch(const std::shared_ptr<State>&) {
     if(closed.load() || !searchIndex)return;
     if(searchScheduled && ImGui::GetTime()>=searchAt) {
-        searchScheduled=false;searchPending=true;searchRequest=searchIndex->Search(searchKey,BrowserImageExtensions());
+        if (capturePicker) searchIndex->SetScope(current);
+        searchScheduled=false;searchPending=true;searchRequest=searchIndex->Search(searchKey,BrowserImageExtensions(capturePicker));
     }
     Search::FolderIndex::Result result;
     if(!searchIndex->TryTakeResult(result) || result.request!=searchRequest || searchKey.empty())return;

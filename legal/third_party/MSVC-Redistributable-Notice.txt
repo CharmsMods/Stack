@@ -1,0 +1,10 @@
+Microsoft Visual C++ Redistributable libraries
+
+Copyright Microsoft Corporation. The RGB inference helper includes unmodified
+release C++ runtime libraries from Microsoft's Visual Studio redistributable
+directory. They are distributed under the Microsoft Visual Studio Distributable
+Code terms. The applicable redistribution lists and deployment documentation
+are published by Microsoft.
+
+https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files
+https://learn.microsoft.com/visualstudio/releases/2026/redistribution

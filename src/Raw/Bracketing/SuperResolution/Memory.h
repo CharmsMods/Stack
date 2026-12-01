@@ -12,6 +12,8 @@ struct MemoryRequirements {
     std::uint64_t sourceTileBytes=0;
     std::size_t preferredCacheTiles=4;
     std::uint64_t bytesPerOutputTilePixel=0;
+    unsigned outputTileMargin=0;
+    unsigned outputWidth=0,outputHeight=0;
 };
 struct MemoryPlan {
     bool fits=false;

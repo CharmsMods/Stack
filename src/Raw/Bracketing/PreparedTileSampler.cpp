@@ -12,7 +12,11 @@ namespace Raw::Bracketing {
 PreparedTileSampler::PreparedTileSampler(
     const std::filesystem::path& root,
     std::size_t capacity)
-    : m_Backing(root),
+    : PreparedTileSampler(std::make_shared<Mfd::DirectoryNormalizedTileCache>(root), capacity) {}
+
+PreparedTileSampler::PreparedTileSampler(std::shared_ptr<Mfd::NormalizedTileCache> backing,
+    std::size_t capacity)
+    : m_Backing(std::move(backing)),
       m_Capacity(std::max<std::size_t>(4, capacity)) {}
 
 std::string PreparedTileSampler::Key(
@@ -40,13 +44,13 @@ Mfd::TileCacheReadStatus PreparedTileSampler::GetTile(
     auto found = m_Entries.find(key);
     if (found != m_Entries.end()) {
         m_Order.splice(m_Order.end(), m_Order, found->second.order);
-        tile = &found->second.tile;
+        tile = found->second.tile.get();
         remember();
         return Mfd::TileCacheReadStatus::Hit;
     }
 
-    Mfd::PreparedRawTile loaded;
-    const auto status = m_Backing.Read(
+    std::shared_ptr<const Mfd::PreparedRawTile> loaded;
+    const auto status = m_Backing->ReadShared(
         cacheKey, tileX, tileY, loaded, error);
     if (status != Mfd::TileCacheReadStatus::Hit) return status;
 
@@ -59,7 +63,7 @@ Mfd::TileCacheReadStatus PreparedTileSampler::GetTile(
     entry.tile = std::move(loaded);
     entry.order = std::prev(m_Order.end());
     found = m_Entries.emplace(key, std::move(entry)).first;
-    tile = &found->second.tile;
+    tile = found->second.tile.get();
     remember();
     return status;
 }
@@ -81,13 +85,13 @@ bool PreparedTileSampler::Write(
     const std::string& cacheKey,
     const Mfd::PreparedRawTile& tile,
     std::string* error) {
-    if (!m_Backing.Write(cacheKey, tile, error)) return false;
+    if (!m_Backing->Write(cacheKey, tile, error)) return false;
     // The cache interface permits rewriting a tile. Do not serve an older
     // resident copy after the backing store has accepted its replacement.
     const auto key = Key(cacheKey, tile.tileX, tile.tileY);
     const auto found = m_Entries.find(key);
     if (found != m_Entries.end()) {
-        if (m_LastTile == &found->second.tile) m_LastTile = nullptr;
+        if (m_LastTile == found->second.tile.get()) m_LastTile = nullptr;
         m_Order.erase(found->second.order);
         m_Entries.erase(found);
     }

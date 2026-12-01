@@ -71,10 +71,11 @@ ImVec4 BranchColor(unsigned index) {
     return colors[index%6];
 }
 }
-GalleryFilesystemBrowser::~GalleryFilesystemBrowser(){state_->closed.store(true);state_->motion.Stop();if(state_->searchIndex)state_->searchIndex->Suspend();state_->ReleasePreviews();}
-std::optional<std::filesystem::path> GalleryFilesystemBrowser::Render(const std::filesystem::path& current) {
+GalleryFilesystemView::GalleryFilesystemView() : state_(std::make_shared<State>()) {}
+GalleryFilesystemView::~GalleryFilesystemView(){state_->closed.store(true);state_->motion.Stop();if(state_->searchIndex){state_->searchIndex->SetWake({});state_->searchIndex->Suspend();}state_->ReleasePreviews();}
+std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::filesystem::path& current) {
     auto& s=*state_;s.Start(state_);
-    s.hit={};s.dropFolder.clear();
+    s.hit={};s.dropFolder.clear();s.treeAnimating=false;
     if(!s.motion.Active())s.navigationTile={};
     if(s.current!=current)s.Navigate(current);
     if(s.directory && !s.directory->loaded && !s.directory->pending && s.directory->error.empty())s.Request(state_,s.directory);
@@ -109,8 +110,7 @@ std::optional<std::filesystem::path> GalleryFilesystemBrowser::Render(const std:
     LibraryUi::DrawIcon(LibraryUi::Icon::MoreHorizontal,{toolsMin.x+6*unit,toolsMin.y+6*unit},16*unit,ImGui::GetColorU32(ImGuiCol_Text));
     if(ImGui::IsItemHovered())ImGui::SetTooltip("Folder actions and history");
     if(ImGui::BeginPopup("FolderTools")) {
-        RenderFileHistory();
-        ImGui::Separator();
+        if (!s.capturePicker) { RenderFileHistory(); ImGui::Separator(); }
         if(ImGui::MenuItem("Show current folder",nullptr,false,!current.empty())) {
             s.filter[0]=0;s.FilterChanged();s.revealRequested=true;s.scrollToCurrent=true;
         }
@@ -164,6 +164,10 @@ std::optional<std::filesystem::path> GalleryFilesystemBrowser::Render(const std:
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(searchWidth);
+    if(s.focusSearch || ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_F)) {
+        ImGui::SetKeyboardFocusHere();
+        s.focusSearch=false;
+    }
     if(ImGui::InputTextWithHint("##SearchFolders",current.empty()?"Search drives":"Search images and folders",s.search,sizeof(s.search)))s.SearchChanged();
     if(ImGui::IsItemHovered())ImGui::SetTooltip(current.empty()?"Filter drives by name or letter":"Search names in this folder and all subfolders. Small spelling mistakes are tolerated. Ctrl-scroll resizes thumbnails.");
     ImGui::SameLine();
@@ -192,7 +196,7 @@ std::optional<std::filesystem::path> GalleryFilesystemBrowser::Render(const std:
             if(ImGui::Selectable("##Shortcut",s.currentKey==shortcut->key,0,{0,rowHeight}))selected=shortcut->path;
             if (FolderDropTarget(shortcut->path, ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)))
                 ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ImGui::GetColorU32(ImGuiCol_HeaderActive));
-            if (!s.rightDrag.Active() && ImGui::BeginPopupContextItem("ShortcutOptions")) {
+            if (!s.capturePicker && !s.rightDrag.Active() && ImGui::BeginPopupContextItem("ShortcutOptions")) {
                 RenderFolderCommands(shortcut->path);
                 ImGui::EndPopup();
             }
@@ -257,7 +261,7 @@ std::optional<std::filesystem::path> GalleryFilesystemBrowser::Render(const std:
                 if(ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {node.expanded=false;s.dirty=true;s.revealRequested=false;s.scrollToCurrent=false;}
             }
             const bool tooltip=ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal);
-            if(!s.rightDrag.Active() && ImGui::BeginPopupContextItem("FolderOptions")) {
+            if(!s.capturePicker && !s.rightDrag.Active() && ImGui::BeginPopupContextItem("FolderOptions")) {
                 if(ImGui::MenuItem("Open folder"))selected=node.path;
                 if(ImGui::MenuItem("Refresh folders",nullptr,false,!node.pending))s.Request(state_,row.node);
                 ImGui::Separator();
@@ -272,6 +276,7 @@ std::optional<std::filesystem::path> GalleryFilesystemBrowser::Render(const std:
             const auto textColor=ImGui::GetStyleColorVec4(ImGuiCol_Text);
             ImVec4 backing=textColor;backing.w*=active?.12f:.055f*node.hover;
             if(backing.w>0)draw->AddRectFilled({origin.x+1*unit,origin.y+1*unit},{origin.x+width-1*unit,origin.y+rowHeight-1*unit},ImGui::GetColorU32(backing),4*unit);
+            s.treeAnimating |= node.disclosureMotion.Active() || node.hoverMotion.Active();
             const auto tint=s.colors?Header::Blend(textColor,BranchColor(node.branch),.5f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
             if(active)draw->AddRectFilled({origin.x,origin.y+9*unit},{origin.x+2*unit,origin.y+23*unit},ImGui::GetColorU32(textColor),unit);
             if(row.depth>0) {

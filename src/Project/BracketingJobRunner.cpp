@@ -135,7 +135,7 @@ Raw::Bracketing::BracketingResult RunBracketingJob(const BracketingJobRequest& j
         result=Stack::BurstEngine::Process(request);
         if (!canceled() && !job.preparationOnly && result.status==BracketingResult::Status::Completed &&
             job.store->StorageKind()==ProjectStorageKind::WorkingFile &&
-            set->settings.contains("bracketing") && set->settings.at("bracketing")==Serialize(job.recipe)) {
+            set->settings.contains("bracketing") && MatchesStoredRecipe(set->settings.at("bracketing"),Serialize(job.recipe))) {
             try {
                 PublishBracketMaster(job.store,job.snapshot,*set,result);
             } catch(const std::exception& e) {

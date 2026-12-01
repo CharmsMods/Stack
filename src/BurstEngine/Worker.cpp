@@ -163,7 +163,7 @@ int WorkerMain(int argc,wchar_t** argv){
             Handle input(reinterpret_cast<HANDLE>(std::stoull(argv[2]))),output(reinterpret_cast<HANDLE>(std::stoull(argv[3]))),cancel(reinterpret_cast<HANDLE>(std::stoull(argv[4])));
             return RunWorker(input.Get(),output.Get(),cancel.Get(),std::filesystem::path(argv[5]));
         }
-        std::cerr<<"StackBurst: open without arguments to choose images; use --selection <manifest>, --files <RAW>..., --analyze <manifest>, --batch <manifest>, --version or --self-check."<<std::endl;return 2;
+        std::cerr<<"StackBurst: open without arguments to drop images; use --selection <manifest>, --files <RAW>..., --analyze <manifest>, --batch <manifest>, --version or --self-check."<<std::endl;return 2;
     }catch(const std::exception& e){std::cerr<<Json({{"product","StackBurst"},{"error",e.what()}}).dump()<<std::endl;return 1;}
 }
 }

@@ -124,11 +124,14 @@ endif()
 FetchContent_GetProperties(imgui)
 include(cmake/StackGlfwMonitorCache.cmake)
 include(cmake/StackImGuiWindowColor.cmake)
-add_library(imgui_core STATIC
+add_library(imgui_base STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_draw.cpp
     ${imgui_SOURCE_DIR}/imgui_tables.cpp
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+)
+target_include_directories(imgui_base PUBLIC "${imgui_SOURCE_DIR}")
+add_library(imgui_core STATIC
     ${STACK_GLFW_BACKEND_SOURCE}
     ${STACK_OPENGL_BACKEND_SOURCE}
 )
@@ -138,7 +141,7 @@ target_include_directories(imgui_core PUBLIC
 )
 target_include_directories(imgui_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(imgui_core PUBLIC STACK_CACHE_GLFW_MONITORS=$<BOOL:${STACK_CACHE_GLFW_MONITORS}>)
-target_link_libraries(imgui_core PUBLIC glfw)
+target_link_libraries(imgui_core PUBLIC imgui_base glfw)
 
 # ==============================================================================
 # Our Application Structure
@@ -570,8 +573,10 @@ endif()
 include(cmake/StackGraphRouting.cmake)
 add_dependencies(${PROJECT_NAME} StackRuntimePayload)
 include(cmake/StackBurst.cmake)
+include(cmake/StackBurstModelTools.cmake)
 include(cmake/StackBurstShell.cmake)
 add_dependencies(${PROJECT_NAME} StackBurst)
+include(cmake/StackOnlineDenoise.cmake)
 
 option(STACK_BUILD_MODEL_SERVICE "Build the optional external Windows ML model service" OFF)
 

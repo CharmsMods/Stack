@@ -23,7 +23,7 @@ Region ChooseRegion(unsigned width,unsigned height,unsigned x,unsigned y,unsigne
 bool ReadOriginals(const ProcessingRequest& request,const PreparedDataset& data,const Region& r,
     std::map<std::string,std::shared_ptr<const CapturePreview>>& originals,std::string& error) {
     const auto count=std::size_t(r.OutputWidth())*r.OutputHeight();
-    PreparedTileSampler sampler(data.directory,4);
+    PreparedTileSampler sampler(data.OpenTileCache(),4);
     for(const auto& source:data.sources) {
         if(request.shouldCancel&&request.shouldCancel()){error="Canceled";return false;}
         Mfd::PreparedRawTile tile;

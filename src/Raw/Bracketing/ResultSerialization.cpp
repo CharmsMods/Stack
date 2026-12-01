@@ -249,7 +249,9 @@ void ReadResult(std::istream& stream,std::uint64_t bytes,std::size_t groups,Raw:
             // an accepted group mean proves its fallback capture was usable.
             sample.fallbackClipped=header.value("previewFallbackClipping",false)?
                 (flags[i]&16)!=0:sample.clipped||sample.support>0;
-            sample.clippedReference=static_cast<Raw::Bracketing::ClippedReference>((flags[i]>>5)&3);
+            if((flags[i]>>5)>unsigned(Raw::Bracketing::ClippedReference::BracketCompletion))
+                throw std::runtime_error("Invalid stored bracket highlight evidence.");
+            sample.clippedReference=static_cast<Raw::Bracketing::ClippedReference>(flags[i]>>5);
         }
     }
     if(header.contains("inspection")) {

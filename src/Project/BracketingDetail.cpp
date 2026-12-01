@@ -20,8 +20,8 @@ bool ResolveDetail(const BracketingState& state, std::uint64_t inputRevision,
     if (changed && state.HasInteractivePreview() && state.result->analysis &&
         !state.result->panorama && !raw.reconstructedCameraRgb &&
         raw.metadata.pixelLayout == Raw::RawPixelLayout::MosaicBayer &&
-        recipe.reconstruction == Raw::Bracketing::ReconstructionMode::Standard &&
-        state.recipe.reconstruction == Raw::Bracketing::ReconstructionMode::Standard &&
+        Raw::Bracketing::IsNativeBayerMode(recipe.reconstruction) &&
+        Raw::Bracketing::IsNativeBayerMode(state.recipe.reconstruction) &&
         !BracketingInputsChanged(recipe, state.recipe)) {
         mode = BracketingDetailMode::Proposed;
         recipe = state.recipe;

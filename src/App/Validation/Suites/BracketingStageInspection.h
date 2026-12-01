@@ -28,7 +28,7 @@ inline void WriteBracketStageInspection(const Raw::Bracketing::ProcessingRequest
             const auto shares=Evaluate(request.recipe.automatic?result.analysis->suggestion:request.recipe.knots,ev);
             if((x&1u)==0) {
                 GatherColorCell(groups,(y&~1u)*origin.extent.width+x,origin.extent.width,samples);
-                color=BlendColor(samples,shares,request.recipe);
+                color=BlendColor(samples,shares,request.recipe,4,&data.hdrExposures);
             }
             const auto& value=color[(y%2)*2+x%2];const double gain=origin.comparisonGain[p];
             temporal[py*data.width+px]=static_cast<float>(value.value/gain);

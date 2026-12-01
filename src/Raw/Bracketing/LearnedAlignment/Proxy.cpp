@@ -11,11 +11,12 @@ bool WriteProxy(const ProcessingRequest& request,const PreparedDataset& data,con
     std::vector<std::array<unsigned,3>> weights(count);
     Mfd::CfaLayout layout;
     if(!Mfd::CfaLayout::TryCreate(source.frame.activeCfaPattern,layout)){error="AI alignment requires a supported Bayer layout.";return false;}
-    Mfd::DirectoryNormalizedTileCache cache(data.directory);
+    auto cache=data.OpenTileCache();
     for(unsigned ty=0;ty<source.frame.tileRows;++ty)for(unsigned tx=0;tx<source.frame.tileColumns;++tx) {
         if(request.shouldCancel&&request.shouldCancel()){error="Canceled";return false;}
-        Mfd::PreparedRawTile tile;
-        if(Mfd::ReadPreparedTile(source.frame,cache,tx,ty,tile,&error)!=Mfd::TileCacheReadStatus::Hit)return false;
+        std::shared_ptr<const Mfd::PreparedRawTile> lease;
+        if(Mfd::ReadPreparedTile(source.frame,*cache,tx,ty,lease,&error)!=Mfd::TileCacheReadStatus::Hit)return false;
+        const auto& tile=*lease;
         for(unsigned y=0;y<tile.extent.height;++y)for(unsigned x=0;x<tile.extent.width;++x) {
             const auto rx=tile.originX+x,ry=tile.originY+y;
             const auto px=rx/geometry.stride,py=ry/geometry.stride;

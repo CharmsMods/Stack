@@ -9,7 +9,6 @@ struct Donor {
     double scale=1;
     double exposure=0;
     double colorError=0;
-    unsigned clippedSites=0;
 };
 
 // A clipped reference is a lower bound. Trust its surviving channels for
@@ -20,11 +19,12 @@ bool EstimateDonor(const ColorObservations& samples,std::size_t g,const std::arr
     const double exposure=samples[0][g].exposure;
     if(!(exposure>0&&exposure<samples[0][reference].exposure))return false;
     double cross=0,squared=0;
-    unsigned clippedSites=0;
     for(unsigned s=0;s<4;++s) {
         const auto& v=samples[s][g];
-        clippedSites+=v.fallbackClipped;
-        if(!v.finite||(anchors&&v.fallbackClipped)||!(v.fallback>0)||!std::isfinite(v.fallback)||v.exposure!=exposure)return false;
+        // A completely unsupported reference has no channel that could
+        // corroborate the position or colour of a rejected alternate.
+        if(!v.finite||v.fallbackClipped||(!anchors&&v.localRejected)||
+           !(v.fallback>0)||!std::isfinite(v.fallback)||v.exposure!=exposure)return false;
         if(pixels[s].valid) {cross+=v.fallback*pixels[s].value;squared+=v.fallback*v.fallback;}
     }
     const double scale=anchors&&squared>0?cross/squared:1.;
@@ -45,19 +45,13 @@ bool EstimateDonor(const ColorObservations& samples,std::size_t g,const std::arr
             colorError=std::max(colorError,2.*std::max(0.,floor-estimate)/std::max(1e-12,.03*floor));
         }
     }
-    donor={g,scale,exposure,colorError,clippedSites};return true;
+    donor={g,scale,exposure,colorError};return true;
 }
 
 bool DonorColorLess(const ColorObservations& samples,const Donor& a,const Donor& b) {
     for(unsigned s=0;s<4;++s) {
         const double av=a.scale*samples[s][a.group].fallback,bv=b.scale*samples[s][b.group].fallback;
         if(av!=bv)return av<bv;
-    }
-    // Equal bounds can still have different surviving channels. Keep the
-    // clipping mask deterministic too, including when neutral fill is needed.
-    for(unsigned s=0;s<4;++s) {
-        const bool ac=samples[s][a.group].fallbackClipped,bc=samples[s][b.group].fallbackClipped;
-        if(ac!=bc)return ac<bc;
     }
     return false;
 }
@@ -127,6 +121,21 @@ bool RecoverClippedBayerFallback(const ColorObservations& samples,const Bracketi
            (!v.finite||!v.fallbackClipped||!(v.fallback>0)||!std::isfinite(v.fallback)))return false;
     }
     if(anchors==4)return false;
+    // A bracket-wide saturation decision already incorporates the strongest
+    // sensor bounds. A rejected nearest sample must not repaint that colour.
+    if(std::any_of(samples.begin(),samples.end(),[&](const auto& site) {
+        return site[ref].clippedReference==ClippedReference::BracketCompletion;
+    })) {
+        for(unsigned s=0;s<4;++s) {
+            const auto& o=samples[s][ref];auto& p=pixels[s];
+            if(p.valid||o.clippedReference!=ClippedReference::BracketCompletion)continue;
+            const bool rejected=p.localRejected;
+            p={};p.value=std::max(o.fallback,o.value);p.clipped=p.fallback=true;
+            p.localRejected=rejected;p.actual[ref]=1;
+            p.fallbackReason=MeasurementFallbackReason::HighlightFallback;
+        }
+        return true;
+    }
 
     std::array<Donor,64> donors;
     std::size_t n=0;
@@ -142,25 +151,14 @@ bool RecoverClippedBayerFallback(const ColorObservations& samples,const Bracketi
         // This is display fallback only and retains zero measurement support.
         const auto donor=std::max_element(donors.begin(),donors.begin()+n,
             [&](const Donor& a,const Donor& b){
-                if(a.clippedSites!=b.clippedSites)return a.clippedSites>b.clippedSites;
-                if(a.exposure!=b.exposure)return a.clippedSites==4?a.exposure>b.exposure:a.exposure<b.exposure;
+                if(a.exposure!=b.exposure)return a.exposure<b.exposure;
                 return DonorColorLess(samples,b,a);
             });
-        // If the shorter capture also clips, use its own saturation bounds.
-        // Carry forward the as-shot neutral only for missing channels.
-        double neutralScale=0;
-        const bool hasNeutral=std::all_of(samples.begin(),samples.end(),[&](const auto& site){
-            return site[ref].clippedReference==ClippedReference::EstimatedColor && site[ref].value>0;
-        });
-        if(donor->clippedSites && hasNeutral)for(unsigned s=0;s<4;++s)
-            neutralScale=std::max(neutralScale,samples[s][donor->group].fallback/samples[s][ref].value);
         for(unsigned s=0;s<4;++s) {
             auto& p=pixels[s];
             const bool rejected=p.localRejected;
             p={};p.localRejected=rejected;p.fallback=true;
             p.value=std::max(samples[s][ref].fallback,samples[s][donor->group].fallback);
-            p.clipped=samples[s][donor->group].fallbackClipped;
-            if(p.clipped && hasNeutral)p.value=std::max(p.value,neutralScale*samples[s][ref].value);
             p.actual[donor->group]=1;
             p.fallbackReason=MeasurementFallbackReason::HighlightFallback;
         }
@@ -177,7 +175,9 @@ bool RecoverClippedBayerFallback(const ColorObservations& samples,const Bracketi
         double donorWeight=0;
         if(reference.clippedReference==ClippedReference::EstimatedColor) {
             value=std::max(floor,reference.value);
-            estimated=anchors>0;
+            // Only a BracketCompletion proves that the colour could not be
+            // measured anywhere. A source-local estimate stays unsupported.
+            estimated=true;
         } else {
             if(reference.clippedReference==ClippedReference::NeutralCompletion)
                 value=std::max(floor,reference.value);
@@ -188,7 +188,8 @@ bool RecoverClippedBayerFallback(const ColorObservations& samples,const Bracketi
             }
         }
         const bool rejected=p.localRejected;p={};
-        p.value=std::max(floor,value);p.fallback=true;p.localRejected=rejected;p.clipped=!estimated;
+        p.value=std::max(floor,value);p.fallback=true;p.localRejected=rejected;
+        p.clipped=anchors>0&&!estimated;
         p.actual[ref]=1.-donorWeight;
         for(std::size_t g=0;g<recipe.groups.size();++g)p.actual[g]+=donorWeight*donor.weights[g];
         p.fallbackReason=MeasurementFallbackReason::HighlightFallback;
