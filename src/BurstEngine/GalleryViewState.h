@@ -69,6 +69,7 @@ struct GalleryView::State {
     void GridMarquee(ImVec2 origin, ImVec2 tile, ImVec2 stride, int columns, int count);
     void SelectCard(int index, bool on);
     void ClearSelection();
+    void IndexSelection(const GalleryPresentation& view);
     std::vector<std::filesystem::path> Paths(bool sourcesOnly=false) const;
     GalleryKeys RelativeKeys(const std::vector<std::filesystem::path>& paths) const;
     void Dispatch(GalleryAction, std::vector<std::filesystem::path> paths, int target=-1);

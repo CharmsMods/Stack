@@ -26,23 +26,7 @@ void GalleryView::State::Adopt(std::shared_ptr<const GalleryPresentation> next) 
         const auto found = next->positions.find(display->items[index].path);
         return found == next->positions.end() ? -1 : found->second;
     };
-    std::set<int> retained;
-    partialCounts.clear();
-    for (auto it = selectedSources.begin(); it != selectedSources.end();) {
-        const auto found = next->positions.find(*it);
-        if (found == next->positions.end()) it = selectedSources.erase(it);
-        else {
-            const int index = found->second;
-            retained.insert(index);
-            if (next->items[index].PhotoCount() > 1) ++partialCounts[index];
-            ++it;
-        }
-    }
-    for (auto it = partialCounts.begin(); it != partialCounts.end();) {
-        if (it->second == next->items[it->first].PhotoCount()) it = partialCounts.erase(it);
-        else ++it;
-    }
-    selected = std::move(retained);
+    IndexSelection(*next);
     const int oldFocus = focus;
     focus = remap(focus);
     anchor = remap(anchor);

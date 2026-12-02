@@ -55,6 +55,8 @@ public:
     bool FolderBusy() const;
     bool IncludeSubfolders() const;
     bool FocusSource(const std::filesystem::path& path);
+    // An explicit picker selection applies atomically to a ready folder projection.
+    bool SelectSources(const std::vector<std::filesystem::path>& paths);
     std::size_t VisibleCount() const;
     std::vector<std::filesystem::path> VisiblePaths() const;
     void SetMode(GalleryMode mode);

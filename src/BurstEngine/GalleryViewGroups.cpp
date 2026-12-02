@@ -4,6 +4,25 @@
 
 namespace Stack::BurstEngine {
 
+void GalleryView::State::IndexSelection(const GalleryPresentation& view) {
+    selected.clear();
+    partialCounts.clear();
+    for (auto it = selectedSources.begin(); it != selectedSources.end();) {
+        const auto found = view.positions.find(*it);
+        if (found == view.positions.end()) it = selectedSources.erase(it);
+        else {
+            const int index = found->second;
+            selected.insert(index);
+            if (view.items[index].PhotoCount() > 1) ++partialCounts[index];
+            ++it;
+        }
+    }
+    for (auto it = partialCounts.begin(); it != partialCounts.end();) {
+        if (it->second == view.items[it->first].PhotoCount()) it = partialCounts.erase(it);
+        else ++it;
+    }
+}
+
 void GalleryView::State::ClearSelection() {
     selected.clear();
     selectedSources.clear();
@@ -114,6 +133,26 @@ void GalleryView::State::CardMenu(int index) {
     if (!ImGui::IsItemHovered() || !ImGui::IsMouseClicked(ImGuiMouseButton_Right)) return;
     if (!selected.count(index)) Select(index, false, false);
     focus = menuIndex = index;
+}
+
+bool GalleryView::SelectSources(const std::vector<std::filesystem::path>& paths) {
+    auto& s = *state_;
+    if (paths.empty() || !s.catalog || s.folderBusy) return false;
+    std::unordered_set<std::filesystem::path> sources;
+    sources.reserve(paths.size());
+    for (const auto& path : paths) {
+        const auto found = s.display->positions.find(path);
+        if (found == s.display->positions.end() || s.display->items[found->second].finished) return false;
+        sources.insert(path);
+    }
+    const int first = s.display->positions.at(paths.front());
+    s.ResetInput();
+    s.pendingSourceFocus.clear();
+    s.selectedSources = std::move(sources);
+    s.IndexSelection(*s.display);
+    s.anchor = s.focus = first;
+    s.interacted = s.reveal = true;
+    return true;
 }
 
 std::optional<GalleryActionEvent> GalleryView::TakeAction() {
