@@ -12,6 +12,7 @@ struct ProjectTask {
     std::shared_ptr<const RawRecipe::RawRgbDenoiseRecipe> denoiseRecipe;
     std::shared_ptr<BatchOutputFolders> folders;
     BatchOptions options;
+    SelectionIntent intent = SelectionIntent::DiscoverBursts;
 };
 
 struct ProjectUpdate {

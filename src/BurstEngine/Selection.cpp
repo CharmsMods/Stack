@@ -8,6 +8,7 @@
 #include "Raw/RawLoader.h"
 #include "Raw/RawTechnicalEvidence.h"
 #include <algorithm>
+#include <cstdlib>
 #include <map>
 #include <system_error>
 
@@ -55,10 +56,83 @@ std::string BurstIdentity(const std::vector<Raw::Bracketing::Source>& sources) {
         identities.push_back({source.sha256, source.bytes});
     return Raw::Bracketing::SourceSetIdentity(identities);
 }
+
+SelectedBurst MakeBurst(const std::vector<const Capture*>& members) {
+    const auto& reference = *members.front();
+    SelectedBurst burst;
+    burst.width = static_cast<unsigned>(reference.metadata.visibleWidth);
+    burst.height = static_cast<unsigned>(reference.metadata.visibleHeight);
+    burst.transposeForDisplay = reference.metadata.orientation >= 5 && reference.metadata.orientation <= 8;
+    burst.name = reference.source.path.stem().u8string() + " Burst";
+    burst.parentDirectory = reference.source.path.parent_path();
+    std::vector<Raw::Bracketing::CaptureExposure> exposures;
+    for (const auto* member : members) {
+        burst.sources.push_back(member->source);
+        exposures.push_back({member->source.frameId, member->metadata.exposureTimeSeconds,
+            member->metadata.apertureFNumber, member->metadata.isoSpeed});
+    }
+    burst.recipe = Raw::Bracketing::SuggestGroups(exposures);
+    burst.identity = BurstIdentity(burst.sources);
+    return burst;
+}
+
+// A day-separated outlier from a tight majority, or a day gap corroborated
+// by a large focal-length change. Missing tags and exposure are never votes.
+void FindCaptureWarnings(const std::vector<const Capture*>& members, SelectionResult& result) {
+    std::vector<const Capture*> timed;
+    for (const auto* member : members)
+        if (member->metadata.captureTimestamp > 0) timed.push_back(member);
+    if (timed.size() < 2) return;
+    std::stable_sort(timed.begin(), timed.end(), [](const auto* a, const auto* b) {
+        return a->metadata.captureTimestamp < b->metadata.captureTimestamp;
+    });
+    std::size_t start = 0, bestStart = 0, bestCount = 0;
+    for (std::size_t end = 0; end < timed.size(); ++end) {
+        while (timed[end]->metadata.captureTimestamp - timed[start]->metadata.captureTimestamp > 120) ++start;
+        if (end + 1 - start > bestCount) {
+            bestStart = start;
+            bestCount = end + 1 - start;
+        }
+    }
+    const auto& anchor = *timed[bestStart + bestCount / 2];
+    const bool tightMajority = bestCount >= 2 && bestCount > members.size() / 2;
+    for (const auto* member : timed) {
+        if (std::abs(member->metadata.captureTimestamp - anchor.metadata.captureTimestamp) < 24 * 60 * 60) continue;
+        const auto shortLens = std::min(member->metadata.focalLengthMm, anchor.metadata.focalLengthMm);
+        const auto longLens = std::max(member->metadata.focalLengthMm, anchor.metadata.focalLengthMm);
+        const bool changedLens = shortLens > 0 && longLens >= 2 * shortLens;
+        if (tightMajority || changedLens)
+            result.warnings.push_back({member->source.path, SelectionIssue::CaptureMismatch, tightMajority
+                ? "Recorded at least a day from a majority of frames captured within two minutes."
+                : "The recorded times differ by at least a day and the focal lengths by at least twofold.",
+                anchor.source.path});
+    }
+}
+
+void PrepareExplicitBurst(const std::vector<Capture>& captures, SelectionResult& result) {
+    std::vector<const Capture*> members;
+    for (const auto& capture : captures) {
+        std::string reason;
+        if (!Project::AreHdrCapturesStructurallyCompatible(captures.front().metadata, capture.metadata, &reason))
+            result.skipped.push_back({capture.source.path, SelectionIssue::Incompatible, std::move(reason), captures.front().source.path});
+        members.push_back(&capture);
+    }
+    if (!result.skipped.empty()) {
+        result.error = "The complete selection cannot be merged. Review the indicated captures.";
+        return;
+    }
+    if (members.size() < 2) {
+        result.error = "A burst needs at least two independent RAW captures.";
+        return;
+    }
+    FindCaptureWarnings(members, result);
+    result.bursts.push_back(MakeBurst(members));
+}
 } // namespace
 
 SelectionResult AnalyzeSelection(const SelectionRequest& request) {
     SelectionResult result;
+    const bool explicitSet = request.intent == SelectionIntent::MergeAsOne;
     const auto canceled = [&] { return request.shouldCancel && request.shouldCancel(); };
     const auto report = [&](std::size_t completed, const std::string& message) {
         if (request.reportProgress) request.reportProgress(completed, request.paths.size(), message);
@@ -129,11 +203,22 @@ SelectionResult AnalyzeSelection(const SelectionRequest& request) {
                 continue;
             }
             const auto& folder = selected.folderKey;
-            const auto contentKey = std::make_pair(folder, identity.sha256);
+            const auto contentKey = std::make_pair(explicitSet ? std::string{} : folder, identity.sha256);
             const auto duplicate = seenContent.find(contentKey);
             if (duplicate != seenContent.end()) {
                 skip(path, SelectionIssue::Duplicate,
-                    "This is an identical copy of another selected capture in this folder.", duplicate->second);
+                    explicitSet ? "This is an identical copy of another selected capture." :
+                        "This is an identical copy of another selected capture in this folder.", duplicate->second);
+                continue;
+            }
+            Capture capture;
+            capture.source = {identity.sha256, identity.sha256, identity.byteSize, path, path.filename().u8string()};
+            if (explicitSet) {
+                // The merge worker decodes and checks these exact identities again.
+                // Manual selection needs no pixel descriptors or scene clustering.
+                capture.metadata = compatibility;
+                captures.push_back(std::move(capture));
+                seenContent.emplace(contentKey, path);
                 continue;
             }
             Raw::RawImageData raw;
@@ -154,8 +239,6 @@ SelectionResult AnalyzeSelection(const SelectionRequest& request) {
                 skip(path, SelectionIssue::Unreadable, "Could not prepare this capture for automatic grouping.");
                 continue;
             }
-            Capture capture;
-            capture.source = {identity.sha256, identity.sha256, identity.byteSize, path, path.filename().u8string()};
             capture.metadata = Project::BuildRawCaptureCompatibilitySummary(raw.metadata);
             if (!capture.metadata.supported) {
                 skip(path, SelectionIssue::Unsupported, capture.metadata.rejectionReason);
@@ -169,6 +252,12 @@ SelectionResult AnalyzeSelection(const SelectionRequest& request) {
             seenContent.emplace(contentKey, path);
         }
         if (canceled()) { result.canceled = true; return result; }
+        if (explicitSet) {
+            report(request.paths.size(), "Checking selected captures");
+            PrepareExplicitBurst(captures, result);
+            if (canceled()) { result.canceled = true; result.bursts.clear(); }
+            return result;
+        }
         report(request.paths.size(), "Grouping selected captures");
         std::vector<RawWorkspace::RawGallerySimilarityInput> inputs;
         std::map<std::string, const Capture*> byKey;
@@ -201,22 +290,9 @@ SelectionResult AnalyzeSelection(const SelectionRequest& request) {
                         "This automatically grouped set cannot be combined: " + incompatibility, incompatible->source.path);
                 continue;
             }
-            SelectedBurst burst;
-            burst.width = static_cast<unsigned>(std::max(0, reference.metadata.visibleWidth));
-            burst.height = static_cast<unsigned>(std::max(0, reference.metadata.visibleHeight));
-            burst.transposeForDisplay = reference.metadata.orientation >= 5 && reference.metadata.orientation <= 8;
-            burst.name = reference.source.path.stem().u8string() + " Burst";
-            burst.parentDirectory = reference.source.path.parent_path();
-            std::vector<Raw::Bracketing::CaptureExposure> exposures;
-            for (const auto& key : stack.sourceKeys) {
-                const auto& capture = *byKey.at(key);
-                burst.sources.push_back(capture.source);
-                exposures.push_back({capture.source.frameId, capture.metadata.exposureTimeSeconds,
-                    capture.metadata.apertureFNumber, capture.metadata.isoSpeed});
-            }
-            burst.recipe = Raw::Bracketing::SuggestGroups(exposures);
-            burst.identity = BurstIdentity(burst.sources);
-            result.bursts.push_back(std::move(burst));
+            std::vector<const Capture*> members;
+            for (const auto& key : stack.sourceKeys) members.push_back(byKey.at(key));
+            result.bursts.push_back(MakeBurst(members));
         }
         if (canceled()) { result.canceled = true; result.bursts.clear(); }
         else report(request.paths.size(), "Selected captures are ready");

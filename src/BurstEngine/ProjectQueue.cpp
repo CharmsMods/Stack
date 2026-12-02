@@ -66,6 +66,11 @@ std::uint64_t ChooseWorkerPool(Job& job,std::uint64_t available) {
 
 SelectionResult Analyze(const Job& job,const std::function<void(std::size_t,std::size_t,const std::string&)>& progress) {
     SelectionRequest request;request.shouldCancel=[&]{return IsCanceled(job);};request.reportProgress=progress;
+    request.intent=job.task.intent;
+    if(request.intent==SelectionIntent::MergeAsOne){
+        request.paths=job.task.paths;
+        return AnalyzeSelection(request);
+    }
     std::vector<SelectionDiagnostic> issues;
     for(const auto& path:job.task.paths){
         if(IsCanceled(job))break;
@@ -280,7 +285,8 @@ private:
             auto result=std::make_unique<SelectionResult>();
             try{
                 if(!IsCanceled(job)){
-                    Status(job,WindowPhase::Analyzing,"Identifying capture sets");
+                    Status(job,WindowPhase::Analyzing,job.task.intent==SelectionIntent::MergeAsOne?
+                        "Checking selected captures":"Identifying capture sets");
                     *result=Analyze(job,[&](auto done,auto total,const std::string& detail){
                         Status(job,WindowPhase::Analyzing,detail,total?double(done)/total:0,true);
                     });
