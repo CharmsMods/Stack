@@ -163,7 +163,10 @@ void GalleryFilesystemView::RenderTiles(std::optional<std::filesystem::path>& na
     auto& s=*state_;
     if(s.directory && !s.directory->error.empty()) {
         ImGui::TextWrapped("%s",s.directory->error.c_str());
-        if(ImGui::Button("Retry folder") && !s.directory->pending)s.Request(state_,s.directory);
+        if(ImGui::Button("Retry folder") && !s.directory->pending) {
+            s.Request(state_,s.directory);
+            s.refreshRequested=s.foldersOnly;
+        }
         return;
     }
     if(s.directory && (!s.directory->loaded || s.directory->pending)) {
