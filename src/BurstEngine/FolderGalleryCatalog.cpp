@@ -169,7 +169,13 @@ private:
             try{
                 if(!startup)startup=GalleryLocationPreferences::Read();
                 result.restoredFilmstrip=startup->filmstrip;
-                if(restore)result.root=startup->folder;
+                if(restore && !startup->folder.empty()){
+                    result.root=startup->folder;
+                    result.locationOnly=true;
+                    Publish(result);
+                    result.locationOnly=false;
+                    if(canceled())continue;
+                }
                 if(result.root.empty())throw std::invalid_argument("Choose a folder or file.");
                 std::error_code error;
                 auto absolute=fs::absolute(result.root,error);

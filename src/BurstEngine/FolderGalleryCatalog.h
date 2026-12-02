@@ -24,6 +24,7 @@ struct FolderGalleryResult {
     std::uint64_t generation=0;
     std::vector<FolderGalleryEntry> entries;
     std::optional<bool> restoredFilmstrip;
+    bool locationOnly=false; // Startup address and view are ready, listing still pending.
     bool allDescendantsListed=false;
     bool complete=false, regularFile=false;
     std::string error;
