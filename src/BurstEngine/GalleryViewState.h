@@ -29,6 +29,7 @@ struct GalleryView::State {
     std::optional<std::uint64_t> revision;
     std::set<int> selected; // Cards with at least one selected source.
     std::unordered_set<std::filesystem::path> selectedSources;
+    std::unordered_map<int, std::size_t> partialCounts; // Collapsed cards with an exact subset.
     std::shared_ptr<const std::unordered_set<std::string>> expanded;
     std::optional<GalleryActionEvent> action;
     GalleryActionRow row;
@@ -37,7 +38,7 @@ struct GalleryView::State {
         ImVec2 origin, size;
     };
     struct Drag {
-        int pressed = -1, target = -1, insertion = -1;
+        int pressed = -1, target = -1, insertion = -1, previousFocus = -1;
         bool active = false, settling = false, accepted = false;
         int gatherFrame = -1, previousTarget = -1;
         std::size_t unionCount = 0;
@@ -62,7 +63,7 @@ struct GalleryView::State {
     void BeginInput();
     void FinishDrag(ImVec2 start, float width);
     void ObserveCard(int index, ImVec2 minimum, ImVec2 maximum, ImVec2 photoMin,
-                     ImVec2 photoMax, const ThumbnailView&, bool clicked);
+                     ImVec2 photoMax, const ThumbnailView&, bool clicked, int previousFocus);
     void ProbeInsertionGap(ImVec2 origin, ImVec2 tile, ImVec2 stride, int columns, int count);
     void DrawMarquee(ImVec2 origin) const;
     void GridMarquee(ImVec2 origin, ImVec2 tile, ImVec2 stride, int columns, int count);

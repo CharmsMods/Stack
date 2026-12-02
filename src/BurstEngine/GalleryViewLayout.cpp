@@ -48,6 +48,7 @@ void GalleryView::State::DrawCard(ThumbnailCache& cache, int index, ImVec2 tile,
     ImGui::InvisibleButton("##photo", tile);
     const ImRect bounds(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
     const bool hovered = ImGui::IsItemHovered();
+    const int previousFocus = focus;
     const bool clicked = hovered && !folderBusy && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
     if (clicked) {
         ImGui::SetWindowFocus();
@@ -76,14 +77,17 @@ void GalleryView::State::DrawCard(ThumbnailCache& cache, int index, ImVec2 tile,
         draw->AddText({center.x - size.x * .5f, center.y - size.y * .5f},
             ImGui::GetColorU32(ImGuiCol_TextDisabled), role);
     }
-    if (catalog) ObserveCard(index, bounds.Min, bounds.Max, image.Min, image.Max, thumb, clicked);
+    if (catalog) ObserveCard(index, bounds.Min, bounds.Max, image.Min, image.Max, thumb, clicked, previousFocus);
     if (drag.active && selected.count(index))
         ImGui::GetWindowDrawList()->AddRectFilled(image.Min, image.Max, IM_COL32(0,0,0,85));
     RawGallerySelectionVisuals::DrawTileSelection(ImGui::GetWindowDrawList(), bounds.Min, bounds.Max,
         selected.count(index) != 0, focus == index, hovered, 0, !labels, false, 0.f, &image.Min, &image.Max);
     if (item.group) {
         char caption[64];
-        std::snprintf(caption, sizeof(caption), item.expandedMember ? "In group of %zu" : "Group of %zu",
+        const auto partial = partialCounts.find(index);
+        if (partial != partialCounts.end())
+            std::snprintf(caption, sizeof(caption), "%zu of %zu selected", partial->second, item.group->members.size());
+        else std::snprintf(caption, sizeof(caption), item.expandedMember ? "In group of %zu" : "Group of %zu",
             item.group->members.size());
         const ImVec2 pos(bounds.Min.x + 4.f*unit, bounds.Min.y + 4.f*unit);
         const auto size = ImGui::CalcTextSize(caption);
@@ -174,8 +178,11 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache) {
     if (ImGui::BeginChild("Photo preview", {0, previewHeight}, ImGuiChildFlags_None,
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs)) {
         const ImVec2 size = ImGui::GetContentRegionAvail();
-        if (focus >= 0 && size.x > 0 && size.y > 0) {
-            const auto& item = items[focus];
+        // A drag asks only for existing tile leases. Keep the preceding hero
+        // while the press can still become a drag, including an unselected card.
+        const int hero = drag.pressed >= 0 ? drag.previousFocus : focus;
+        if (hero >= 0 && size.x > 0 && size.y > 0) {
+            const auto& item = items[hero];
             const float captionHeight = ImGui::GetTextLineHeightWithSpacing();
             const auto start = ImGui::GetCursorScreenPos();
             ImGui::InvisibleButton("##preview", {size.x, std::max(1.f, size.y - captionHeight)});

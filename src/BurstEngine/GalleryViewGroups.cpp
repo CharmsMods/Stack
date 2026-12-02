@@ -7,10 +7,12 @@ namespace Stack::BurstEngine {
 void GalleryView::State::ClearSelection() {
     selected.clear();
     selectedSources.clear();
+    partialCounts.clear();
 }
 
 void GalleryView::State::SelectCard(int index, bool on) {
     const auto& item = display->items[index];
+    partialCounts.erase(index);
     if (on) selected.insert(index);
     else selected.erase(index);
     const auto apply = [&](const auto& path) {

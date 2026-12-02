@@ -27,10 +27,20 @@ void GalleryView::State::Adopt(std::shared_ptr<const GalleryPresentation> next) 
         return found == next->positions.end() ? -1 : found->second;
     };
     std::set<int> retained;
+    partialCounts.clear();
     for (auto it = selectedSources.begin(); it != selectedSources.end();) {
         const auto found = next->positions.find(*it);
         if (found == next->positions.end()) it = selectedSources.erase(it);
-        else { retained.insert(found->second); ++it; }
+        else {
+            const int index = found->second;
+            retained.insert(index);
+            if (next->items[index].PhotoCount() > 1) ++partialCounts[index];
+            ++it;
+        }
+    }
+    for (auto it = partialCounts.begin(); it != partialCounts.end();) {
+        if (it->second == next->items[it->first].PhotoCount()) it = partialCounts.erase(it);
+        else ++it;
     }
     selected = std::move(retained);
     const int oldFocus = focus;
@@ -120,7 +130,7 @@ void GalleryView::State::Keys(int columns, int page) {
         !ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) || io.WantTextInput ||
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) ||
         items.empty() || folderBusy || PointerBusy() || drag.settling) return;
-    if (catalog && ImGui::IsKeyPressed(ImGuiKey_Menu, false)) {
+    if (catalog && (ImGui::IsKeyPressed(ImGuiKey_Menu, false) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_F10, false)))) {
         menuIndex = focus;
         if (focus >= 0 && !selected.count(focus)) Select(focus, false, false);
         return;

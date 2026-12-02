@@ -65,12 +65,13 @@ void GalleryView::State::BeginInput() {
 }
 
 void GalleryView::State::ObserveCard(int index, ImVec2 lo, ImVec2 hi, ImVec2 photoMin,
-                                    ImVec2 photoMax, const ThumbnailView& thumb, bool clicked) {
+                                    ImVec2 photoMax, const ThumbnailView& thumb, bool clicked, int previousFocus) {
     const ImRect photo(photoMin, photoMax);
     auto& io = ImGui::GetIO();
     if (clicked && selected.count(index)) {
         drag = {};
         drag.pressed = index;
+        drag.previousFocus = previousFocus;
         const auto size = photo.GetSize();
         drag.grabFraction = {std::clamp((io.MousePos.x-photoMin.x)/std::max(1.f,size.x),0.f,1.f),
                              std::clamp((io.MousePos.y-photoMin.y)/std::max(1.f,size.y),0.f,1.f)};
@@ -277,9 +278,14 @@ void GalleryView::State::GridMarquee(ImVec2 origin, ImVec2 tile, ImVec2 stride, 
                     // Collapsing a partially selected expanded group preserves its
                     // exact photo subset. Restore that subset when the rectangle leaves.
                     const auto& item=display->items[i];
-                    if (!inside && original && item.group && !item.expandedMember)
-                        for (const auto& path : item.group->members)
-                            if (!marquee.baselineSources.count(path)) selectedSources.erase(path);
+                    if (!inside && original && item.group && !item.expandedMember) {
+                        std::size_t retained = 0;
+                        for (const auto& path : item.group->members) {
+                            if (marquee.baselineSources.count(path)) ++retained;
+                            else selectedSources.erase(path);
+                        }
+                        if (retained < item.PhotoCount()) partialCounts[i] = retained;
+                    }
                 }
             }
         };
