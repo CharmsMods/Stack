@@ -23,6 +23,7 @@ struct ProjectUpdate {
     std::unique_ptr<BatchResult> batch;
     unsigned coverWidth = 0, coverHeight = 0;
     std::vector<std::filesystem::path> partialOutputs;
+    std::filesystem::path lookManifest;
     bool reviewOnly = false;
 };
 

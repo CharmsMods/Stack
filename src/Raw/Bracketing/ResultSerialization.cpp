@@ -77,7 +77,7 @@ bool WriteResultFile(const std::filesystem::path& path,const Raw::Bracketing::Br
     if(color&&(!color->Valid()||result.panorama))
         throw std::runtime_error("The bracket source color guide is invalid or has no output coordinate mapping.");
     json header={
-        {"version",color?6:raw.reconstructionDepth?5:result.panorama?2:1},{"storageInstance",auxiliaryOnly ? result.identity : StorageId()},{"externalPixels",auxiliaryOnly},{"identity",result.identity},{"contentIdentity",raw.contentIdentity},
+        {"version",result.lookHaloFraction?7:color?6:raw.reconstructionDepth?5:result.panorama?2:1},{"storageInstance",auxiliaryOnly ? result.identity : StorageId()},{"externalPixels",auxiliaryOnly},{"identity",result.identity},{"contentIdentity",raw.contentIdentity},
         {"contentHash",raw.contentIdentityHash},{"mosaicHash",raw.normalizedMosaicContentHash},
         {"decoderVersion",raw.decoderIdentityVersion},{"cameraRgb",raw.reconstructedCameraRgb},
         {"metadata",Raw::Serialization::SerializeMetadata(raw.metadata)},
@@ -134,6 +134,11 @@ bool WriteResultFile(const std::filesystem::path& path,const Raw::Bracketing::Br
     WriteBlock(stream,maps.variance);WriteBlock(stream,maps.fusionUncertaintyVariance);
     WriteBlock(stream,maps.effectiveSupport);WriteBlock(stream,maps.validity);
     WriteBlock(stream,maps.clipping);WriteBlock(stream,maps.localRejection);WriteBlock(stream,maps.fallbackReason);
+    if(result.lookHaloFraction) {
+        if(result.lookHaloFraction->size()!=std::uint64_t(raw.metadata.rawWidth)*raw.metadata.rawHeight)
+            throw std::runtime_error("Incomplete bracket halo measurement.");
+        WriteBlock(stream,result.lookHaloFraction);
+    }
     WriteBlock(stream,preview.resultRgb);WriteBlock(stream,preview.sourceRgb);
     WriteBlock(stream,preview.contributions);WriteBlock(stream,preview.requested);
     WriteBlock(stream,preview.guideEv);WriteBlock(stream,preview.diagnostics);
@@ -184,7 +189,7 @@ void ReadResult(std::istream& stream,std::uint64_t bytes,std::size_t groups,Raw:
     std::string text(static_cast<std::size_t>(headerBytes),'\0');reader.Bytes(text.data(),headerBytes);
     const auto header=json::parse(text);
     const int version=header.at("version");
-    if(version<1||version>6)throw std::runtime_error("The bracket result version is unsupported.");
+    if(version<1||version>7)throw std::runtime_error("The bracket result version is unsupported.");
     const bool panorama=version>=2&&header.contains("panorama");
     auto raw=std::make_shared<Raw::RawImageData>();
     raw->metadata=Raw::Serialization::DeserializeMetadata(header.at("metadata"));
@@ -212,6 +217,8 @@ void ReadResult(std::istream& stream,std::uint64_t bytes,std::size_t groups,Raw:
     maps->effectiveSupport=reader.Map<float>(pixels);maps->validity=reader.Map<std::uint8_t>(pixels);
     maps->clipping=reader.Map<std::uint8_t>(pixels);maps->localRejection=reader.Map<std::uint8_t>(pixels);
     maps->fallbackReason=reader.Map<std::uint8_t>(pixels);
+    result.lookHaloFraction=version>=7?reader.Map<std::uint8_t>(pixels):nullptr;
+    if(version>=7&&!result.lookHaloFraction)throw std::runtime_error("Missing bracket halo measurement.");
     maps->originalFrameIds=header.at("frames").get<std::vector<std::string>>();maps->evidenceIdentitySha256=header.at("evidence");
     raw->multiFrameMeasurementSidecars=maps;
     if(version>=3&&!maps->variance&&!maps->fusionUncertaintyVariance&&!maps->effectiveSupport&&
@@ -303,7 +310,7 @@ void ReadResult(std::istream& stream,std::uint64_t bytes,std::size_t groups,Raw:
         for(float a:preview.coverage)if(a<0||a>1)throw std::runtime_error("Invalid panorama preview coverage.");
         result.panorama=std::move(layout);
     }
-    if(version>=6) {
+    if(version==6||(version>=7&&header.contains("sceneColorGuide"))) {
         const auto& saved=header.at("sceneColorGuide");auto color=std::make_shared<Raw::SceneColorGuide>();
         color->width=saved.at("width");color->height=saved.at("height");
         color->sensorWidth=saved.at("sensorWidth");color->sensorHeight=saved.at("sensorHeight");

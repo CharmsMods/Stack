@@ -4,9 +4,11 @@
 #define NOMINMAX
 #endif
 #include <d3d11.h>
+#include <dxgi1_4.h>
 #include <wrl/client.h>
 
 struct ImDrawData;
+struct ImDrawList;
 
 namespace Stack::BurstEngine {
 
@@ -16,12 +18,24 @@ public:
     void Initialize(HWND window);
     void Resize(unsigned width, unsigned height);
     void Present(ImDrawData* drawData, const float* clearColor);
+    void DisplayChanged(bool force = false);
+    void BeginFrame();
+    void BeginHdrImage(ImDrawList*);
+    void EndHdrImage(ImDrawList*);
+    bool HasHdr() const { return hdr_; }
 
     ID3D11Device* Device() const { return device_.Get(); }
     ID3D11DeviceContext* Context() const { return context_.Get(); }
 
 private:
     void CreateTarget();
+    bool PrepareHdrShaders();
+    HWND window_{};
+    HMONITOR monitor_{};
+    bool flip_ = false, hdr_ = false;
+    float uiWhite_ = 1;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> uiShader_, photoShader_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> displayParams_;
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;

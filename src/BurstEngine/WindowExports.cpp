@@ -11,6 +11,35 @@ struct ShellApartment {
     ~ShellApartment() { if (SUCCEEDED(status)) CoUninitialize(); }
 };
 }
+std::filesystem::path PickBurstFile(HWND window,BurstFileDialog kind) {
+    ShellApartment apartment;
+    const bool save=kind==BurstFileDialog::SavePreset;
+    const bool folder=kind==BurstFileDialog::ExportFolder;
+    const bool project=kind==BurstFileDialog::OpenProject;
+    Microsoft::WRL::ComPtr<IFileDialog> dialog;
+    if(FAILED(CoCreateInstance(save?CLSID_FileSaveDialog:CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&dialog)))) throw std::runtime_error("Windows could not open the file picker.");
+    FILEOPENDIALOGOPTIONS options{};
+    if(SUCCEEDED(dialog->GetOptions(&options))) dialog->SetOptions(options | FOS_FORCEFILESYSTEM |
+        FOS_NOCHANGEDIR | (folder?FOS_PICKFOLDERS:save?FOS_OVERWRITEPROMPT:FOS_FILEMUSTEXIST));
+    if(!folder) {
+        const COMDLG_FILTERSPEC filter{project?L"Burst projects":L"Burst look presets",
+            project?L"*.burstproject":L"*.burstlook"};
+        dialog->SetFileTypes(1,&filter);
+        if(save) dialog->SetDefaultExtension(L"burstlook");
+    }
+    dialog->SetTitle(folder?L"Choose an export folder":project?L"Open Burst project":
+                       save?L"Save look preset":L"Load look preset");
+    const HRESULT hr=dialog->Show(window);
+    if(hr==HRESULT_FROM_WIN32(ERROR_CANCELLED)) return {};
+    Microsoft::WRL::ComPtr<IShellItem> item;
+    PWSTR text=nullptr;
+    if(FAILED(hr) || FAILED(dialog->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&text)))
+        throw std::runtime_error("Windows could not read the selected path.");
+    std::filesystem::path path(text);
+    CoTaskMemFree(text);
+    return path;
+}
 
 std::string RevealExport(const std::filesystem::path& path) {
     ShellApartment apartment;

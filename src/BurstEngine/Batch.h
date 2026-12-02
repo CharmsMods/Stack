@@ -21,6 +21,7 @@ struct BatchProgress {
     double fraction=0;
     std::string detail;
     std::filesystem::path savedPath;
+    std::filesystem::path lookManifest;
 };
 struct BatchFailure {
     std::string set, message;
@@ -45,6 +46,8 @@ struct BatchResult {
     bool canceled=false;
     std::size_t completedSets=0;
     std::vector<std::filesystem::path> outputs;
+    std::vector<Output::Format> writtenFormats;
+    std::vector<std::filesystem::path> lookProjects;
     std::vector<BatchFailure> failures;
     std::vector<BatchMeasurement> measurements;
 };
@@ -67,6 +70,9 @@ struct BatchExecutionResources {
     std::uint64_t memoryBudgetBytes = 0;
     std::uint32_t workerLimit = 0;
     std::filesystem::path outputFolder;
+    // Set by the standalone queue after a merge committed and a subsequent
+    // output hit memory pressure. Reuse the same project for the retry.
+    std::filesystem::path resumeLookManifest;
     std::shared_ptr<BatchOutputFolders> folders;
 };
 std::uint64_t EstimateBatchReservation(const SelectedBurst&, const BatchOptions&, std::uint32_t workerLimit);

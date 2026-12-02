@@ -98,6 +98,7 @@ struct Observation {
     // For an unsupported clipped site only, value can hold a display estimate.
     // fallback remains the actual sensor lower bound.
     ClippedReference clippedReference=ClippedReference::None;
+    std::uint8_t lookHaloFraction=0;
     // Fresh group measurement only. Positive when every enabled member has
     // a registered, clipped same-CFA center. Holds their strongest observed
     // scene-linear lower bound before highlight completion and tile storage.
@@ -120,7 +121,8 @@ bool Prepare(const ProcessingRequest&,PreparedDataset&,std::vector<std::string>&
 // by reconstruction and independent GPU geometry inspection.
 bool PrepareSources(const ProcessingRequest&,PreparedDataset&,std::vector<std::string>&,std::string&);
 bool Align(const ProcessingRequest&,PreparedDataset&,std::vector<std::string>&,std::string&);
-bool AlignLocal(const ProcessingRequest&,PreparedDataset&,std::vector<std::string>&,std::string&);
+class AlignmentPyramidReuse;
+bool AlignLocal(const ProcessingRequest&,PreparedDataset&,AlignmentPyramidReuse&,std::vector<std::string>&,std::string&);
 bool Calibrate(const ProcessingRequest&,PreparedDataset&,std::vector<std::string>&,std::string&,bool allowFallback=true,bool deferUnconnected=false);
 bool RefineBurstNoise(const ProcessingRequest&,PreparedDataset&,std::vector<std::string>&,std::string&);
 bool ReadGroups(const ProcessingRequest&,const PreparedDataset&,unsigned,unsigned,

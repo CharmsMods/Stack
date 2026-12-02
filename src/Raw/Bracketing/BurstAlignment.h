@@ -14,6 +14,6 @@ bool AdmitLocalAlignmentMemory(const ProcessingRequest&,const PreparedDataset&,
 // The actual motion field is checked again when refinement starts.
 bool PreflightBurstRefinement(const ProcessingRequest&,const PreparedDataset&,
     std::vector<std::string>&,std::string&,std::uint64_t* requiredBytes=nullptr);
-bool RefineBurstAlignment(const ProcessingRequest&,PreparedDataset&,
+bool RefineBurstAlignment(const ProcessingRequest&,PreparedDataset&,AlignmentPyramidReuse&,
     std::vector<std::string>&,std::string&);
 }

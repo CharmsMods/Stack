@@ -4,8 +4,9 @@
 #include <stdexcept>
 
 namespace Raw::Bracketing {
-std::vector<float> BuildOutputMosaic(const BracketingResult& result,
-    const std::function<bool()>& cancel,const std::function<void(double)>& progress) {
+namespace {
+std::vector<float> ReadOutputPlane(const BracketingResult& result,
+    const std::function<bool()>& cancel,const std::function<void(double)>& progress,bool gainsOnly) {
     if(!result.raw || !result.raw->normalizedMosaicBuffer ||
        result.raw->normalizedMosaicInputContract != NormalizedMosaicInputContract::BracketingPreGain ||
        !result.analysis || !result.analysis->prepared)
@@ -16,7 +17,8 @@ std::vector<float> BuildOutputMosaic(const BracketingResult& result,
        result.raw->normalizedMosaicBuffer->size()!=std::size_t(data.width)*data.height)
         throw std::runtime_error("RAW output dimensions do not match the prepared reference.");
     const auto& source=data.sources[data.origin];
-    auto mosaic=*result.raw->normalizedMosaicBuffer;
+    auto mosaic=gainsOnly ? std::vector<float>(result.raw->normalizedMosaicBuffer->size()) :
+                            *result.raw->normalizedMosaicBuffer;
     auto cache=data.OpenTileCache();
     const auto total=std::uint64_t(source.frame.tileRows)*source.frame.tileColumns;
     std::uint64_t completed=0;
@@ -34,11 +36,20 @@ std::vector<float> BuildOutputMosaic(const BracketingResult& result,
             auto& value=mosaic[std::size_t(tile.originY+y)*data.width+tile.originX+x];
             if(!std::isfinite(tile.comparisonGain[q])||tile.comparisonGain[q]<=0)
                 throw std::runtime_error("Prepared reference calibration contains an invalid gain.");
-            value*=tile.comparisonGain[q];
+            value=gainsOnly ? tile.comparisonGain[q] : value*tile.comparisonGain[q];
             if(!std::isfinite(value))throw std::runtime_error("Burst result contains a non-finite RAW measurement.");
         }
         if(progress)progress(double(++completed)/total);
     }
     return mosaic;
+}
+}
+std::vector<float> BuildOutputMosaic(const BracketingResult& result,
+    const std::function<bool()>& cancel,const std::function<void(double)>& progress) {
+    return ReadOutputPlane(result,cancel,progress,false);
+}
+std::vector<float> ReadOutputComparisonGains(const BracketingResult& result,
+    const std::function<bool()>& cancel) {
+    return ReadOutputPlane(result,cancel,{},true);
 }
 }

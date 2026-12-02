@@ -86,7 +86,7 @@ double DirectionRisk(const Color& donor,const Color& outside,const Color& donorO
 bool MeasureBayer(const Plan& plan,const std::array<unsigned,4>& channels,
     const std::vector<std::vector<Observation>>& expanded,unsigned width,unsigned height,
     unsigned offsetX,unsigned offsetY,unsigned coreWidth,unsigned coreHeight,
-    std::vector<std::vector<Observation>>& output,const std::function<bool()>& canceled) {
+    std::vector<std::vector<Observation>>& output,const std::function<bool()>& canceled,bool retainGlow) {
     const std::array<std::size_t,4> offsets={0,1,width,width+1};
     const auto read=[&](unsigned group,int x,int y) {
         Color result;
@@ -109,9 +109,13 @@ bool MeasureBayer(const Plan& plan,const std::array<unsigned,4>& channels,
         if(canceled&&canceled())return false;
         for(unsigned x=0;x+1<coreWidth;x+=2) {
             Measure(plan,int((offsetX+x)/2),int((offsetY+y)/2),int(width/2),int(height/2),1,radius/2,read,
-                [&](unsigned group,double risk){
+                [&](unsigned group,double risk,double longer,double shorter){
                     auto* o=output[group].data()+std::size_t(y)*coreWidth+x;
-                    for(auto i:{0u,1u,coreWidth,coreWidth+1})AddRisk(o[i],risk);
+                    const auto fraction=retainGlow?GlowFraction(risk,longer,shorter):std::uint8_t(0);
+                    for(auto i:{0u,1u,coreWidth,coreWidth+1}) {
+                        AddRisk(o[i],risk);
+                        o[i].lookHaloFraction=fraction;
+                    }
                 });
         }
     }

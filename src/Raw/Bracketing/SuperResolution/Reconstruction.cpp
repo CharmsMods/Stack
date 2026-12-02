@@ -212,7 +212,7 @@ bool ReconstructSuperResolution(const ProcessingRequest& request,BracketingResul
         [&](const PreparedSource& source){return &source!=&data.sources[data.origin]&&HasCaptureDepthSupport(source);});
     requirements.residentBytes=std::uint64_t(data.width)*data.height*20+analysisBytes+
         data.spatialGuide.cells.capacity()*sizeof(data.spatialGuide.cells.front());
-    requirements.outputBytes=pixels*28;
+    requirements.outputBytes=pixels*(28+(request.retainLookEvidence&&!data.hdrEdges.empty()));
     requirements.workingBytes=fallbackBytes+128ull*1024*1024+24+(depthSupport?24:0)+
         result.analysis->guideEv.capacity()*sizeof(float)+p.guideEv.size()*sizeof(unsigned);
     requirements.sourceTileBytes=std::uint64_t(sourceTile)*sourceTile*9;
@@ -244,6 +244,7 @@ bool ReconstructSuperResolution(const ProcessingRequest& request,BracketingResul
     raw->contentIdentity=result.identity;raw->contentIdentityHash=native.contentIdentityHash;
     metadata.sourceByteSize=pixels*3*sizeof(float);
     raw->linearFloatBuffer.resize(std::size_t(pixels)*3);
+    auto halo=request.retainLookEvidence&&!data.hdrEdges.empty()?std::make_shared<std::vector<std::uint8_t>>(pixels):nullptr;
     auto variance=std::make_shared<std::vector<float>>(pixels);
     auto uncertainty=std::make_shared<std::vector<float>>(pixels);
     auto support=std::make_shared<std::vector<float>>(pixels);
@@ -335,16 +336,20 @@ bool ReconstructSuperResolution(const ProcessingRequest& request,BracketingResul
             std::array<double,64> edgeRisk;
             bool withRisk=false;
             if(edgeMargin)HdrEdges::Measure(data.hdrEdges,workX,workY,int(workWidth),int(workHeight),
-                nearStep,int(edgeMargin),readEdgeColor,[&](unsigned g,double risk){
+                nearStep,int(edgeMargin),readEdgeColor,[&](unsigned g,double risk,double longer,double shorter){
                     if(adaptive) {
                         if(!withRisk)edgeRisk.fill(0);
                         edgeRisk[g]=risk;
                     }
                     withRisk=true;
-                    for(unsigned c=0;c<3;++c)HdrEdges::AddRisk(observations[c][g],risk);
+                    for(unsigned c=0;c<3;++c) {
+                        HdrEdges::AddRisk(observations[c][g],risk);
+                        if(halo)observations[c][g].lookHaloFraction=HdrEdges::GlowFraction(risk,longer,shorter);
+                    }
                 });
             auto color=BlendColor(observations,shares,request.recipe,3,&data.hdrExposures);
             if(adaptive)Sr::ResolveAdaptiveGroups(groupMoments,p,tile.samplingConfidence[p],color,withRisk?&edgeRisk:nullptr);
+            if(halo)(*halo)[index]=RemainingLookHalo(observations,color,3);
             for(unsigned c=0;c<3;++c) {
                 auto blended=color[c];
                 if(!blended.valid) {
@@ -418,6 +423,7 @@ bool ReconstructSuperResolution(const ProcessingRequest& request,BracketingResul
     analysis.stageSeconds["super_resolution"]=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
     analysis.diagnostics.push_back("Super-resolution "+std::to_string(scale)+"x / GPU verified against scalar probes / measured Bayer phase bins "+std::to_string(diversity)+" of 16.");
     if(!diverse)analysis.diagnostics.push_back("Limited sampling diversity. Additional resolved detail is limited.");
+    result.lookHaloFraction=std::move(halo);
     result.raw=raw;result.preview=std::move(preview);result.reconstructionInspection=inspection;
     result.message=(adaptive?autoDecision:"Super-resolution "+std::to_string(int(scale))+"x ready.")+
         " "+std::to_string(width)+" x "+std::to_string(height)+".";

@@ -1,4 +1,5 @@
 #include "BurstAlignment.h"
+#include "AlignmentPyramidReuse.h"
 #include "BurstGuide.h"
 #include "CaptureMotion.h"
 #include "CaptureReliability.h"
@@ -195,7 +196,7 @@ bool PreflightBurstRefinement(const ProcessingRequest& request,const PreparedDat
     return true;
 }
 
-bool RefineBurstAlignment(const ProcessingRequest& request,PreparedDataset& data,
+bool RefineBurstAlignment(const ProcessingRequest& request,PreparedDataset& data,AlignmentPyramidReuse& pyramids,
     std::vector<std::string>& diagnostics,std::string& error) {
     if(!NeedsBurstRefinement(request,data))return true;
     ProcessingTimer timer(data.stageSeconds,"burst_alignment_refinement");
@@ -207,6 +208,7 @@ bool RefineBurstAlignment(const ProcessingRequest& request,PreparedDataset& data
     if(!spacing)return true;
     const auto plan=PlanRefinementMemory(request,data,spacing);
     if(!AdmitRefinement(request,plan,error))return false;
+    pyramids.Constrain(request.memoryBudgetBytes-plan.requiredBytes);
     const auto width=plan.width,height=plan.height;
     const std::uint64_t count=std::uint64_t(width)*height;
     if(request.reportProgress)request.reportProgress(.50,"Checking repeatable burst structure");
@@ -253,8 +255,13 @@ bool RefineBurstAlignment(const ProcessingRequest& request,PreparedDataset& data
         diagnostics.push_back("Burst subsets supplied no repeatable structure for additional alignment.");return true;
     }
     auto parameters=CaptureAlignmentParameters(data);parameters.registration.finestPatchPlanePixels=16;
-    Mfd::CfaPlanePyramid reference;
-    if(!BuildCapturePyramid(data.sources[data.origin],data,parameters,request.shouldCancel,reference,error))return false;
+    auto pyramidParameters=parameters;
+#ifdef STACK_BURST_PRODUCT
+    // The point fit and its confidence pass both sample only the finest level.
+    pyramidParameters.registration.pyramidLevels=1;
+#endif
+    AlignmentPyramidReuse::Pyramid reference;
+    if(!pyramids.Load(data.origin,pyramidParameters,request.shouldCancel,reference,error))return false;
     std::vector<std::unique_ptr<PreparedSource>> pending(data.sources.size());
     // All candidates see the same frozen initial fields and subset guide.
     for(std::size_t index=0;index<data.sources.size();++index) {
@@ -264,10 +271,10 @@ bool RefineBurstAlignment(const ProcessingRequest& request,PreparedDataset& data
         if(source.exposureGroupMotion)continue;
         if(request.shouldCancel&&request.shouldCancel()){error="Canceled";return false;}
         if(request.reportProgress)request.reportProgress(.50+.02*double(index)/data.sources.size(),"Refining supported burst alignment");
-        Mfd::CfaPlanePyramid alternate;
-        if(!BuildCapturePyramid(source,data,parameters,request.shouldCancel,alternate,error))return false;
+        AlignmentPyramidReuse::Pyramid alternate;
+        if(!pyramids.Load(index,pyramidParameters,request.shouldCancel,alternate,error))return false;
         Mfd::BidirectionalLocalMotionRequest motion;
-        motion.reference=&reference;motion.alternate=&alternate;
+        motion.reference=reference.get();motion.alternate=alternate.get();
         // Both residuals below must use the field's own baseline. A locally
         // verified overview rotation need not be an accepted global warp.
         motion.referenceToAlternate=source.localMotion->globalWarp;
@@ -298,7 +305,7 @@ bool RefineBurstAlignment(const ProcessingRequest& request,PreparedDataset& data
             // against the corrected warp before any candidate is published.
             std::string refreshError;
             if(!RefreshCaptureReliability(request,data.sources[data.origin],*candidate,parameters,
-                reference,alternate,{},refreshError)) {
+                *reference,*alternate,{},refreshError)) {
                 if(request.shouldCancel&&request.shouldCancel()){error="Canceled";return false;}
                 error=source.id+": could not validate refined alignment: "+refreshError;
                 return false;

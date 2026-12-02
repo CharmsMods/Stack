@@ -117,9 +117,10 @@ void WindowView::DrawSettings(WindowSession& session, ID3D11Device* device) {
     ImGui::EndPopup();
 }
 
-WindowAction WindowView::DrawWorkspace(WindowSession& session,const std::string& notice, ID3D11Device* device) {
+WindowAction WindowView::DrawWorkspace(WindowSession& session,const std::string& notice, WindowRenderer& renderer) {
     auto action=WindowAction::None;
     if (page_==BurstPage::Folder) {
+        editor_.Hide();
         const auto result=folder_.Draw(session,thumbnails_,models_,notice);
         if (result==FolderAction::Browse) browser_.Open(folder_.Root());
         else if (result==FolderAction::Search) browser_.OpenSearch(folder_.SearchRoot());
@@ -132,6 +133,8 @@ WindowAction WindowView::DrawWorkspace(WindowSession& session,const std::string&
     const auto scale=ImGui::GetStyle().FontScaleDpi;
     const auto selectedId=session.SelectedId();
     const bool empty=!showingExports && !selectedId;
+    const bool savedSet=!showingExports && !state.lookManifest.empty() && !IsWorking(state.phase);
+    if(!savedSet || showProjectFiles_) editor_.Hide();
     if (empty) {
         ImGui::TextUnformatted("Burst projects");
         ImGui::Spacing();
@@ -156,8 +159,17 @@ WindowAction WindowView::DrawWorkspace(WindowSession& session,const std::string&
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(state.name.c_str());
-        if (state.denoiseModelSha256.empty()) DrawSettings(session,device);
+        if(savedSet) {
+            if(ImGui::GetContentRegionAvail().x>ImGui::GetFontSize()*8.f) ImGui::SameLine();
+            if(ImGui::SmallButton(showProjectFiles_?"Edit set":"Project files")) showProjectFiles_=!showProjectFiles_;
+        }
+        if (state.denoiseModelSha256.empty()) DrawSettings(session,renderer.Device());
         Details(state,scale);
+    }
+
+    if(savedSet && !showProjectFiles_) {
+        editor_.Draw(session,renderer);
+        return action;
     }
 
     auto& gallery=showingExports ? exportGallery_ : galleries_[selectedId];
@@ -273,6 +285,9 @@ void WindowView::OpenPaths(WindowSession& session,std::vector<std::filesystem::p
 {
     if (paths.empty()) return;
     if (paths.size()==1) {
+        if(_wcsicmp(paths.front().extension().c_str(),L".burstproject")==0) {
+            editor_.Open(paths.front()); return;
+        }
         page_=BurstPage::Folder;
         folder_.Open(std::move(paths.front()));
     } else {
@@ -281,7 +296,10 @@ void WindowView::OpenPaths(WindowSession& session,std::vector<std::filesystem::p
     }
 }
 
-WindowAction WindowView::Draw(WindowSession& session,const std::string& notice,bool maximized,ID3D11Device* device) {
+void WindowView::ReceiveEditorWork(WindowSession& session) {
+    if(editor_.Receive(session)) {page_=BurstPage::Project; showProjectFiles_=false;}
+}
+WindowAction WindowView::Draw(WindowSession& session,const std::string& notice,bool maximized,WindowRenderer& renderer) {
     models_.BeginFrame();
     if (auto file=folder_.Update()) {
         auto previous=session.SelectedId();
@@ -289,7 +307,7 @@ WindowAction WindowView::Draw(WindowSession& session,const std::string& notice,b
         if (page_==BurstPage::Folder) page_=BurstPage::Project;
         else if (previous) session.SelectProject(previous);
     }
-    thumbnails_.BeginFrame(device);
+    thumbnails_.BeginFrame(renderer.Device());
     animating_=false;
     auto* viewport=ImGui::GetMainViewport();
     const auto scale=ImGui::GetStyle().FontScaleDpi;
@@ -309,11 +327,13 @@ WindowAction WindowView::Draw(WindowSession& session,const std::string& notice,b
             page_=BurstPage::Folder;
             if (folder_.Root().empty()) browser_.Open();
         } else if (nav==RailAction::ShowExports) page_=BurstPage::Exports;
-        else if (nav==RailAction::ShowProject) page_=BurstPage::Project;
+        else if (nav==RailAction::ShowProject) {page_=BurstPage::Project; showProjectFiles_=false;}
+        else if (nav==RailAction::OpenSavedSet) editor_.PickProject();
         ImGui::SameLine(0,0);
         ImGui::PushStyleColor(ImGuiCol_ChildBg,ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
         if (ImGui::BeginChild("BurstWorkspace",{0,0},ImGuiChildFlags_AlwaysUseWindowPadding)) {
-            const auto result=DrawWorkspace(session,notice,device);
+            if(!editor_.OpenError().empty()) ImGui::TextWrapped("%s",editor_.OpenError().c_str());
+            const auto result=DrawWorkspace(session,notice,renderer);
             if (result!=WindowAction::None) action=result;
         }
         ImGui::EndChild();

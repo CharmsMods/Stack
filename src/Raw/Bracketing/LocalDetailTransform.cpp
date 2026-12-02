@@ -14,17 +14,25 @@ std::vector<double> LocalDetailTransform::Forward(const std::vector<double>& inp
     std::vector<double> temporary(n*n),output(n*n);
     for(unsigned y=0;y<n;++y)for(unsigned k=0;k<n;++k)for(unsigned x=0;x<n;++x)
         temporary[y*n+k]+=m_Basis[k*n+x]*input[y*n+x];
-    for(unsigned k=0;k<n;++k)for(unsigned x=0;x<n;++x)for(unsigned y=0;y<n;++y)
-        output[k*n+x]+=m_Basis[k*n+y]*temporary[y*n+x];
+    // Accumulate adjacent outputs together. Each coefficient still receives
+    // the same products in ascending sample order.
+    for(unsigned k=0;k<n;++k)for(unsigned y=0;y<n;++y) {
+        const double basis=m_Basis[k*n+y];
+        for(unsigned x=0;x<n;++x)output[k*n+x]+=basis*temporary[y*n+x];
+    }
     return output;
 }
 std::vector<double> LocalDetailTransform::Inverse(const std::vector<double>& input) const {
     const auto n=m_Size;if(input.size()!=n*n)throw std::invalid_argument("Invalid local detail coefficients");
     std::vector<double> temporary(n*n),output(n*n);
-    for(unsigned y=0;y<n;++y)for(unsigned x=0;x<n;++x)for(unsigned k=0;k<n;++k)
-        temporary[y*n+x]+=m_Basis[k*n+y]*input[k*n+x];
-    for(unsigned y=0;y<n;++y)for(unsigned x=0;x<n;++x)for(unsigned k=0;k<n;++k)
-        output[y*n+x]+=m_Basis[k*n+x]*temporary[y*n+k];
+    for(unsigned y=0;y<n;++y)for(unsigned k=0;k<n;++k) {
+        const double basis=m_Basis[k*n+y];
+        for(unsigned x=0;x<n;++x)temporary[y*n+x]+=basis*input[k*n+x];
+    }
+    for(unsigned y=0;y<n;++y)for(unsigned k=0;k<n;++k) {
+        const double value=temporary[y*n+k];
+        for(unsigned x=0;x<n;++x)output[y*n+x]+=m_Basis[k*n+x]*value;
+    }
     return output;
 }
 unsigned LocalDetailBand(unsigned x,unsigned y,unsigned size) {

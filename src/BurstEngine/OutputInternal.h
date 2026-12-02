@@ -26,8 +26,13 @@ struct Image {
     float exposure=1;
     const Raw::DepthMask* blackMask=nullptr;
     std::shared_ptr<const Raw::DepthMask::Bytes> blackPixels;
+    const LookRenderer* lookRenderer=nullptr;
     std::array<float,3> Pixel(unsigned x,unsigned y) const;
 };
+float ReviewBlackGain(const Raw::DepthMask&,const Raw::DepthMask::Bytes&,float u,float v);
+std::vector<float> PreviewHaloEvidence(const Raw::Bracketing::Preview&,const Request&);
+void PrepareLookNeighborhoods(LookScene&,const Request&);
+void WriteHdrFinished(const std::filesystem::path&,const LookScene&,const LookSettings&,const Request&);
 void WriteDng(const std::filesystem::path&,const Image&,const Request&);
 void WriteFinished(const std::filesystem::path&,const Image&,const Request&);
 }

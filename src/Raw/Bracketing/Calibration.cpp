@@ -7,6 +7,7 @@
 #include "LearnedAlignment.h"
 #include "CaptureSharpness.h"
 #include "BurstAlignment.h"
+#include "AlignmentPyramidReuse.h"
 #include "LocalDetail.h"
 #include "HdrColorFusion.h"
 #include "GroupMemory.h"
@@ -243,11 +244,12 @@ bool Prepare(const ProcessingRequest& submitted,PreparedDataset& data,
     };
     const bool refineHdr=request.recipe.alignmentMode==AlignmentMode::AutomaticLocal&&hasHdrExposureSpread();
     auto localRequest=request;
+    AlignmentPyramidReuse pyramids(data,request.memoryBudgetBytes-std::min(alignmentBytes,request.memoryBudgetBytes));
     if(request.recipe.aiAlignment&&!LearnedAlignment::Generate(localRequest,data,diagnostics,error))return false;
     if(refineHdr&&request.reportProgress) localRequest.reportProgress=[&](double progress,const std::string& stage) {
         request.reportProgress(.10+.36*std::clamp((progress-.10)/.42,0.,1.),stage);
     };
-    if(!AlignLocal(localRequest,data,diagnostics,error)) return false;
+    if(!AlignLocal(localRequest,data,pyramids,diagnostics,error)) return false;
     const bool unresolvedExposure=std::any_of(data.sources.begin(),data.sources.end(),
         [&](const auto& source){return source.enabled&&!source.exposureCalibrated;});
     // Local registered evidence can reveal a bracket that the initial global
@@ -285,7 +287,7 @@ bool Prepare(const ProcessingRequest& submitted,PreparedDataset& data,
                     request.reportProgress(.46+.06*std::clamp((progress-.10)/.42,0.,1.),"Refreshing HDR alignment confidence");
                 };
                 ++localRequest.presentationPass;
-                if(!AlignLocal(localRequest,data,diagnostics,error)) return false;
+                if(!AlignLocal(localRequest,data,pyramids,diagnostics,error)) return false;
             } else {
                 // Keep the exact calibration paired with the retained map.
                 // Sub-threshold solver drift must not leave its stamp stale.
@@ -298,7 +300,8 @@ bool Prepare(const ProcessingRequest& submitted,PreparedDataset& data,
     }
     data.hdrExposures=MeasureHdrExposureSet(data,request.recipe.groups.size());
     data.hdrEdges=HdrEdges::MakePlan(data);
-    if(!RefineBurstAlignment(request,data,diagnostics,error))return false;
+    if(!RefineBurstAlignment(request,data,pyramids,diagnostics,error))return false;
+    pyramids.Finish(diagnostics);
     std::string depthError;
     bool depthFinished = false;
     try { depthFinished = Depth::Estimate(request,data,diagnostics,depthError); }

@@ -3,6 +3,7 @@
 // DNG 1.7.1 specification, sections 3, 4 and 5. No source opcode is copied:
 // the prepared pointwise calibration has already been applied to the samples.
 #include "OutputInternal.h"
+#include "LookEditedDng.h"
 #include "Raw/ReconstructionDepth.h"
 #include "Persistence/BracketDngMaster.h"
 #include "Raw/RawColorTransform.h"
@@ -125,6 +126,15 @@ void WriteDngSamples(const std::filesystem::path& path,const Raw::RawMetadata& m
     raw.Longs(34665,{0});
     raw.BytesTag(50706,1,{1,std::uint8_t(masks.empty()?4:6),0,0});raw.BytesTag(50707,1,{1,4,0,0});
     raw.Text(50708,m.dngUniqueCameraModel.empty()?m.cameraMake+" "+m.cameraModel:m.dngUniqueCameraModel);
+    if(rgb && m.dngUniqueCameraModel==EditedLookCameraModel) {
+        // The creative tone curve is already in this virtual camera's linear RGB.
+        // DNG ProfileToneCurve carries FLOAT coordinate pairs for the identity curve.
+        Entry curve{50940,11,4,{}};
+        for(float v:{0.f,0.f,1.f,1.f}) {
+            std::uint32_t bits=0;std::memcpy(&bits,&v,sizeof(v));U32(curve.bytes,bits);
+        }
+        raw.entries.push_back(std::move(curve));
+    }
     if(!rgb){raw.BytesTag(50710,1,{0,1,2});raw.Shorts(50711,{1});}
     raw.Shorts(50713,{1,1});
     if(rgb){raw.Rational(50714,{0,0,0});raw.Longs(50717,{white,white,white});}

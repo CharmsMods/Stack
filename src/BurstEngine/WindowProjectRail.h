@@ -5,7 +5,7 @@ namespace Stack::BurstEngine {
 class WindowSession;
 class ThumbnailCache;
 enum class BurstPage { Folder, Project, Exports };
-enum class RailAction { None, ShowFolder, ShowExports, ShowProject };
+enum class RailAction { None, ShowFolder, ShowExports, ShowProject, OpenSavedSet };
 class ProjectRail {
 public:
     RailAction Draw(WindowSession&, ThumbnailCache&, BurstPage page);

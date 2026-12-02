@@ -56,6 +56,8 @@ RailAction ProjectRail::Draw(WindowSession& session, ThumbnailCache& thumbnails,
             action = RailAction::ShowFolder;
         if (RailButton("All exports", Navigation::Glyph::Queue, page==BurstPage::Exports, scale, palette, animating_))
             action = RailAction::ShowExports;
+        if (RailButton("Open saved Burst project…", Navigation::Glyph::Stack, false, scale, palette, animating_))
+            action = RailAction::OpenSavedSet;
         ImGui::Separator();
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 3.f * scale);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0, 3.f * scale});
@@ -83,7 +85,8 @@ RailAction ProjectRail::Draw(WindowSession& session, ThumbnailCache& thumbnails,
                 }
                 const auto lo=ImGui::GetItemRectMin(), hi=ImGui::GetItemRectMax();
                 const auto& covers = project.outputs.empty() ? project.sources : project.outputs;
-                const auto photo = covers.empty() ? ThumbnailView{} : thumbnails.Request(covers.front(), ThumbnailTier::Tile);
+                const auto photo = !project.lookManifest.empty() ? thumbnails.Request(project.lookManifest)
+                    : covers.empty() ? ThumbnailView{} : thumbnails.Request(covers.front());
                 auto* draw=ImGui::GetWindowDrawList();
                 Navigation::DrawProjectEntry(draw,lo,hi,scale,photo.texture,photo.width,photo.height,
                     project.name.c_str(),page==BurstPage::Project && project.id==session.SelectedId(),false,{0,0},{1,1});

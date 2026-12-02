@@ -144,7 +144,7 @@ bool ReadTemporalGroups(const ProcessingRequest& request,const PreparedDataset& 
         if(!HdrEdges::MeasureBayer(data.hdrEdges,channels,full,
             unsigned(expanded.extent.width),unsigned(expanded.extent.height),unsigned(origin.originX-left),
             unsigned(origin.originY-top),unsigned(origin.extent.width),unsigned(origin.extent.height),groups,
-            request.shouldCancel)){error="Canceled";return false;}
+            request.shouldCancel,request.retainLookEvidence)){error="Canceled";return false;}
     }
     return true;
 }

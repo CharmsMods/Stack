@@ -1,0 +1,64 @@
+#pragma once
+#include "LookPreview.h"
+#include "WindowRenderer.h"
+#include <imgui.h>
+
+namespace Stack::BurstEngine {
+class WindowSession;
+enum class EditorCurve { Tone, Finish, HighlightColor };
+enum class CurveChange { None, Anchors, Shape };
+class LookEditor {
+public:
+    void SetWake(std::function<void()> wake) { worker_.SetWake(std::move(wake)); }
+    void Open(const std::filesystem::path& path);
+    void PickProject();
+    bool Receive(WindowSession&);
+    void Hide();
+    void Draw(WindowSession&,WindowRenderer&);
+    bool Busy() const { return worker_.Busy(); }
+    bool Saving() const { return worker_.Saving(); }
+    bool SaveFailed() const { return !saveErrors_.empty() || !presetErrors_.empty(); }
+    void CancelOperation() { worker_.CancelOperation(); }
+    const std::string& OpenError() const { return openError_; }
+private:
+    void Select(const std::filesystem::path&,std::uint64_t);
+    void Render(bool interactive=false);
+    void Commit(bool pixelsChanged=true);
+    bool DrawControls();
+    CurveChange DrawGraph(const std::optional<LookPoint>& sample);
+    bool SelectTone(float sceneX);
+    std::optional<LookPoint> DrawImage(WindowRenderer&,ImVec2 available);
+    void DrawExport(WindowSession&);
+    void DrawPreset();
+    void Upload(WindowRenderer&);
+    LookSettings& Settings() { return document_->looks[static_cast<unsigned>(document_->active)]; }
+    const LookSettings& Settings() const { return document_->looks[static_cast<unsigned>(document_->active)]; }
+    LookCurve& Curve();
+    LookPreview worker_;
+    // Small project recipes only. At most one image and its evidence stay resident.
+    std::map<std::filesystem::path,std::shared_ptr<LookProject>> docs_;
+    std::map<std::filesystem::path,std::uint64_t> projectEdits_;
+    std::map<std::filesystem::path,std::string> notices_,saveErrors_,presetErrors_;
+    std::filesystem::path manifest_, opening_,exportFolder_;
+    std::string openError_,previewError_;
+    std::shared_ptr<LookProject> document_;
+    std::shared_ptr<LookFrame> frame_;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> image_;
+    std::uint64_t projectId_{}, revision_{}, accepted_{}, loadToken_{}, externalToken_{}, externalEdit_{}, editRevision_{};
+    bool dirtyTexture_=false, hardware_=false, both_=false, finished_=true, neutralDng_=false, editedDng_=false;
+    bool refineOnRelease_=false;
+    int exportTarget_=2, sdrFormat_=0, point_=-1, range_=0;
+    bool adaptivePreset_=false;
+    EditorCurve curve_=EditorCurve::Tone;
+    LookTarget target_=LookTarget::Sdr;
+    struct GraphCache {
+        std::uint64_t edit=~std::uint64_t{};
+        float darkX=-1,brightX=-1;
+        EditorCurve curve{};
+        LookTarget target{};
+        LookKind look{};
+        std::array<float,97> heights{};
+    } graph_;
+    ImVec2 curveGrabOffset_{};
+};
+}

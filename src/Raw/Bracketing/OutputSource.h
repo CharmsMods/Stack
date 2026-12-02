@@ -9,4 +9,8 @@ namespace Raw::Bracketing {
 std::vector<float> BuildOutputMosaic(const BracketingResult&,
     const std::function<bool()>& shouldCancel,
     const std::function<void(double)>& reportProgress = {});
+// Exact per-site gains used by BuildOutputMosaic. Saving these alongside the
+// pre-gain master permits later calibrated output without a prepared dataset.
+std::vector<float> ReadOutputComparisonGains(const BracketingResult&,
+    const std::function<bool()>& shouldCancel);
 }

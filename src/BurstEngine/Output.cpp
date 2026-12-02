@@ -1,4 +1,5 @@
 #include "OutputInternal.h"
+#include "LookEditedDng.h"
 #include "Raw/Bracketing/OutputSource.h"
 #include "Raw/Demosaic/FloatDemosaic.h"
 #include "Raw/RawColorTransform.h"
@@ -61,10 +62,26 @@ std::filesystem::path WriteImage(const Internal::Image& image,const std::filesys
 }
 }
 const char* Extension(Format format) {
-    switch(format){case Format::Dng:return ".dng";case Format::Tiff16:return ".tif";case Format::Jpeg:return ".jpg";case Format::Png:return ".png";}
+    switch(format){case Format::Dng:case Format::EditedDng:return ".dng";case Format::Tiff16:return ".tif";case Format::Jpeg:case Format::AdaptiveJpeg:return ".jpg";case Format::Png:case Format::HdrPng:return ".png";}
     return "";
 }
+float Internal::ReviewBlackGain(const Raw::DepthMask& mask,const Raw::DepthMask::Bytes& pixels,float u,float v) {
+    u=std::clamp(u*mask.width-.5f,0.f,float(mask.width-1));
+    v=std::clamp(v*mask.height-.5f,0.f,float(mask.height-1));
+    const int ix=int(u),iy=int(v);
+    float opacity=0;
+    for(int j=0;j<2;++j)for(int i=0;i<2;++i) {
+        const float weight=(i?u-ix:1-(u-ix))*(j?v-iy:1-(v-iy));
+        opacity+=weight*mask.At(pixels,std::min(ix+i,mask.width-1),std::min(iy+j,mask.height-1))/255.f;
+    }
+    return 1-opacity*(1-std::exp2(Raw::Bracketing::ReviewBlackExposure));
+}
 std::array<float,3> Internal::Image::Pixel(unsigned x,unsigned y) const {
+    if(lookRenderer) {
+        auto rgb=lookRenderer->Pixel(x,y).rgb;
+        for(auto& c:rgb)c=Hdr::Srgb(c);
+        return rgb;
+    }
     // Map display coordinates back to sensor coordinates; rendered files are
     // physically upright and carry Orientation=1. DNG retains sensor order.
     unsigned sx=x,sy=y;
@@ -80,14 +97,8 @@ std::array<float,3> Internal::Image::Pixel(unsigned x,unsigned y) const {
     }
     const auto* camera=(reconstructed?reconstructed->data():cameraRgb.data())+(static_cast<std::size_t>(sy)*width+sx)*3;
     float localGain=exposure;
-    if(blackMask&&blackPixels){
-        const float u=std::clamp((sx+.5f)*blackMask->width/width-.5f,0.f,float(blackMask->width-1));
-        const float v=std::clamp((sy+.5f)*blackMask->height/height-.5f,0.f,float(blackMask->height-1));
-        const int ix=int(u),iy=int(v);float opacity=0;
-        for(int j=0;j<2;++j)for(int i=0;i<2;++i)opacity+=(i?u-ix:1-(u-ix))*(j?v-iy:1-(v-iy))*
-            blackMask->At(*blackPixels,std::min(ix+i,blackMask->width-1),std::min(iy+j,blackMask->height-1))/255.f;
-        localGain*=1-opacity*(1-std::exp2(Raw::Bracketing::ReviewBlackExposure));
-    }
+    if(blackMask&&blackPixels)
+        localGain*=ReviewBlackGain(*blackMask,*blackPixels,(sx+.5f)/width,(sy+.5f)/height);
     std::array<float,3> rgb{};
     for(unsigned c=0;c<3;++c) {
         float value=0;for(unsigned k=0;k<3;++k)value+=cameraToWorking[c*3+k]*camera[k];
@@ -105,6 +116,10 @@ Result Write(const Raw::Bracketing::BracketingResult& result,const Request& requ
         if(result.status!=Raw::Bracketing::BracketingResult::Status::Completed||!result.raw||result.panorama)
             throw std::runtime_error("File output requires a completed burst.");
         const auto desired=Destination(request);
+        if(request.format==Format::AdaptiveJpeg||request.format==Format::HdrPng||request.format==Format::EditedDng) {
+            const auto scene=PrepareLookScene(result,0,request,request.calibratedMosaic);
+            return WriteLook(scene,SceneDefaultLook(LookKind::Natural,scene),request);
+        }
         const auto& metadata=result.raw->metadata;
         const bool reconstructed=result.raw->reconstructedCameraRgb;
         if(metadata.rawWidth<2||metadata.rawHeight<2||(!reconstructed&&metadata.cfaPattern==Raw::CfaPattern::Unknown))
@@ -122,6 +137,10 @@ Result Write(const Raw::Bracketing::BracketingResult& result,const Request& requ
         if(reconstructed) {
             if(result.raw->linearFloatBuffer.size()!=pixels*3)throw std::runtime_error("Incomplete reconstructed camera RGB.");
             image.reconstructed=&result.raw->linearFloatBuffer;
+        } else if(request.calibratedMosaic) {
+            if(!result.raw->normalizedMosaicBuffer||result.raw->normalizedMosaicBuffer->size()!=pixels)
+                throw std::runtime_error("The calibrated Burst master is incomplete.");
+            image.mosaic=*result.raw->normalizedMosaicBuffer;
         } else image.mosaic=Raw::Bracketing::BuildOutputMosaic(result,request.shouldCancel,[&](double progress){Internal::Progress(request,progress*.15,"Preparing output calibration");});
         if(request.format!=Format::Dng) {
             if(image.depth)for(const auto& mask:image.depth->masks)if(mask.id==Raw::Bracketing::ReviewBlackMaskId){image.blackMask=&mask;image.blackPixels=mask.Read();break;}
@@ -150,6 +169,35 @@ Result Write(const Raw::Bracketing::BracketingResult& result,const Request& requ
         out.width=request.format==Format::Dng?image.width:image.outputWidth;
         out.height=request.format==Format::Dng?image.height:image.outputHeight;
         out.status=Result::Status::Completed;out.message="Output saved.";
+    } catch(const std::exception& error) {
+        out.status=request.shouldCancel&&request.shouldCancel()?Result::Status::Canceled:Result::Status::Failed;
+        out.message=error.what();
+    }
+    return out;
+}
+Result WriteLook(const LookScene& scene,const LookSettings& settings,const Request& request) {
+    Result out;
+    try {
+        Internal::CheckCanceled(request);
+        if(request.format==Format::Dng)throw std::runtime_error("Standard DNG export needs the calibrated raw master.");
+        const auto count=std::size_t(scene.width)*scene.height;
+        if(!count||scene.rgb.size()!=count||scene.evidence.size()!=count||scene.nearLuma.size()!=count||scene.broadLuma.size()!=count)
+            throw std::runtime_error("The prepared look scene is incomplete.");
+        if(request.format==Format::EditedDng)return WriteEditedLookDng(scene,settings,request);
+        const auto desired=Destination(request);
+        TemporaryFile temp{ReserveTemporary(desired.parent_path())};
+        if(request.format==Format::AdaptiveJpeg||request.format==Format::HdrPng)
+            Internal::WriteHdrFinished(temp.path,scene,settings,request);
+        else {
+            const LookRenderer renderer(scene,settings,LookTarget::Sdr);
+            Internal::Image image{scene.metadata};
+            image.outputWidth=scene.width;image.outputHeight=scene.height;image.lookRenderer=&renderer;
+            Internal::WriteFinished(temp.path,image,request);
+        }
+        Internal::Progress(request,.99,"Finishing output");
+        out.path=Publish(temp.path,desired,request);
+        temp.path.clear();
+        out.width=scene.width;out.height=scene.height;out.status=Result::Status::Completed;out.message="Look exported.";
     } catch(const std::exception& error) {
         out.status=request.shouldCancel&&request.shouldCancel()?Result::Status::Canceled:Result::Status::Failed;
         out.message=error.what();

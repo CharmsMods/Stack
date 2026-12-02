@@ -5,6 +5,7 @@
 #include "WindowSession.h"
 #include "WindowStyle.h"
 #include "WindowView.h"
+#include "Hdr/DisplayInfo.h"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
 #include "imgui_internal.h"
@@ -72,6 +73,7 @@ private:
     void Open();
     void HideToTray();
     void Exit();
+    void FinishExit();
     void OnFilesDropped(HDROP drop);
     bool AddTrayIcon();
     void UpdateTrayIcon();
@@ -97,6 +99,9 @@ private:
     bool minimized_ = false;
     bool redraw_ = true;
     bool appearanceChanged_ = true;
+    bool displayChanged_=false, monitorMoved_=false;
+    std::shared_ptr<std::atomic<bool>> colorChanged_=std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<void> displayWatch_;
     bool exitPending_ = false;
     bool quitting_ = false;
     unsigned inputFrames_ = 0;
@@ -112,6 +117,7 @@ private:
 
 WindowHost::~WindowHost()
 {
+    displayWatch_.reset();
     view_.reset();
     if (trayAdded_) {
         auto tray = TrayData();
@@ -168,6 +174,8 @@ void WindowHost::Initialize()
     }
 
     renderer_.Initialize(window_);
+    bool advancedEvents=false;
+    displayWatch_=Hdr::WatchDisplay(window_,colorChanged_,advancedEvents);
     resizeWidth_ = resizeHeight_ = 0;
     IMGUI_CHECKVERSION();
     imgui_ = ImGui::CreateContext();
@@ -203,8 +211,11 @@ int WindowHost::Run(std::vector<std::filesystem::path> paths)
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+        view_->ReceiveEditorWork(session_);
+        if(exitPending_) FinishExit();
         if (quitting_)
             break;
+        if(colorChanged_->exchange(false)) displayChanged_=redraw_=true;
         if (CanDraw() && (redraw_ || inputFrames_ != 0))
             Draw();
 
@@ -239,11 +250,16 @@ void WindowHost::Draw()
         DwmSetWindowAttribute(window_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
         appearanceChanged_ = false;
     }
+    if(displayChanged_ || monitorMoved_) {
+        renderer_.DisplayChanged(displayChanged_);
+        displayChanged_=monitorMoved_=false;
+    }
 
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
-    const auto action = view_->Draw(session_, notice_, maximized_, renderer_.Device());
+    renderer_.BeginFrame();
+    const auto action = view_->Draw(session_, notice_, maximized_, renderer_);
     ImGui::Render();
 
     const auto& background = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
@@ -309,17 +325,29 @@ void WindowHost::Exit()
         return;
     if (WaitForSingleObject(session_.UpdateEvent(), 0) == WAIT_OBJECT_0)
         OnJobUpdate();
-    if (!session_.Busy()) {
-        quitting_ = true;
-        return;
+    if (session_.Busy() || view_->EditorBusy()) {
+        if (MessageBoxW(window_, L"Cancel active operations and queued bursts and exit Stack Burst? Completed files will be kept.",
+            Title, MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND) != IDOK)
+            return;
+        session_.CancelAll();
+        view_->CancelEditorOperation();
     }
-    if (MessageBoxW(window_, L"Cancel running and queued bursts and exit Stack Burst? Completed files will be kept.",
-        Title, MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND) != IDOK)
-        return;
     exitPending_ = true;
-    session_.CancelAll();
     redraw_ = true;
     UpdateTrayIcon();
+}
+void WindowHost::FinishExit()
+{
+    if(session_.Busy() || view_->EditorBusy() || view_->EditorSaving()) return;
+    if(view_->EditorSaveFailed() && MessageBoxW(window_,
+        L"A look or preset could not be saved. Exit anyway? Choose Cancel to keep Burst open.",
+        Title, MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND)!=IDOK) {
+        exitPending_=false;
+        Open();
+        UpdateTrayIcon();
+        return;
+    }
+    quitting_=true;
 }
 
 void WindowHost::OnFilesDropped(HDROP drop)
@@ -432,10 +460,7 @@ void WindowHost::OnJobUpdate()
     if (!session_.Busy())
         notice_.clear();
     redraw_ = true;
-    if (exitPending_ && !session_.Busy())
-        quitting_ = true;
-    else
-        UpdateTrayIcon();
+    UpdateTrayIcon();
 }
 
 LRESULT CALLBACK WindowHost::Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
@@ -503,6 +528,12 @@ LRESULT WindowHost::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
     case PreviewMessage:
         redraw_ = true;
         return 0;
+    case WM_MOVE:
+        monitorMoved_=redraw_=true;
+        break;
+    case WM_DISPLAYCHANGE:
+        displayChanged_=redraw_=true;
+        break;
     case WM_DROPFILES:
         OnFilesDropped(reinterpret_cast<HDROP>(wParam));
         return 0;
@@ -544,6 +575,8 @@ LRESULT WindowHost::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         return 0;
     }
     case WM_SETTINGCHANGE:
+        displayChanged_=true;
+        [[fallthrough]];
     case WM_THEMECHANGED:
     case WM_SYSCOLORCHANGE:
         appearanceChanged_ = redraw_ = true;

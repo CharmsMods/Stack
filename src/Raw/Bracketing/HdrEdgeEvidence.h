@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <cstdint>
+#include <type_traits>
 #include <vector>
 
 namespace Raw::Bracketing {
@@ -32,6 +34,11 @@ using Plan=std::vector<Pairing>;
 Plan MakePlan(const PreparedDataset&);
 void AddRisk(Observation&,double);
 double Excess(const Color& brighter,const Color& shorter);
+inline std::uint8_t GlowFraction(double risk,double longer,double shorter) {
+    if(longer<=0 || shorter>=longer)return 0;
+    const double excess=std::min(std::sqrt(risk),longer-shorter);
+    return static_cast<std::uint8_t>(std::lround(255*std::clamp(excess/longer,0.,1.)));
+}
 double DirectionRisk(const Color& donor,const Color& outside,const Color& donorOutside,
     const Color& donorInside,double minimumExposure,double excess);
 
@@ -65,7 +72,11 @@ void Measure(const Plan& plan,int x,int y,int width,int height,int nearStep,int 
                     if(!outside.measured)continue;
                     risk=std::max(risk,DirectionRisk(donor,outside,rising?a:b,rising?b:a,pair.minimumExposure,excess));
                 }
-                if(risk>0)apply(pair.longer,risk);
+                if(risk>0) {
+                    if constexpr(std::is_invocable_v<Apply,unsigned,double,double,double>)
+                        apply(pair.longer,risk,center.Light(),donor.Light());
+                    else apply(pair.longer,risk);
+                }
             }
             // Use the nearest exposure with measured support. Progressing to a
             // noisier exposure until a discrepancy appears biases the decision.
@@ -76,6 +87,6 @@ void Measure(const Plan& plan,int x,int y,int width,int height,int nearStep,int 
 bool MeasureBayer(const Plan&,const std::array<unsigned,4>& channels,
     const std::vector<std::vector<Observation>>& expanded,unsigned width,unsigned height,
     unsigned offsetX,unsigned offsetY,unsigned coreWidth,unsigned coreHeight,
-    std::vector<std::vector<Observation>>& output,const std::function<bool()>& canceled);
+    std::vector<std::vector<Observation>>& output,const std::function<bool()>& canceled,bool retainGlow=false);
 }
 }

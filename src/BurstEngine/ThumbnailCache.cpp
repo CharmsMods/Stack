@@ -3,6 +3,7 @@
 #endif
 #include "ThumbnailCache.h"
 #include "ThumbnailDng.h"
+#include "LookProject.h"
 #include "Editor/Internal/RawLab/GalleryBrowserImageTypes.h"
 #include "Raw/RawCameraThumbnail.h"
 
@@ -42,6 +43,15 @@ struct Decoded {
 bool Decode(const Path& path, int edge, bool rawFallback, Decoded& out,
             const std::function<bool()>& canceled) {
     if (canceled()) return false;
+    if (rawFallback && _wcsicmp(path.extension().c_str(),L".burstproject")==0) {
+        const auto folder=path.parent_path();
+        if(RawWorkspace::DecodeRasterThumbnail(folder/L"cover.jpg",edge,out.rgba,out.width,out.height)) return true;
+        // Older projects have no small merged cover. Prefer an embedded capture
+        // thumbnail and leave full sensor decoding to the exports gallery.
+        const auto project=OpenLookProject(path);
+        if(project.sources.empty() || canceled()) return false;
+        return Decode(project.sources[project.sources.size()/2],edge,false,out,canceled);
+    }
     if (rawFallback && _wcsicmp(path.extension().c_str(),L".dng")==0) {
         const auto result=ReadExportedDngThumbnail(path,edge,out.rgba,out.width,out.height,canceled);
         if(result!=ThumbnailDngResult::NotApplicable)return result==ThumbnailDngResult::Ready;

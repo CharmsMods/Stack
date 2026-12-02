@@ -5,6 +5,10 @@ file(GLOB_RECURSE STACK_BURST_PROCESSING_SOURCES CONFIGURE_DEPENDS
 
 set(STACK_BURST_SOURCE_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Hdr/SdrAppearance.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Hdr/DisplayInfo.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Hdr/HdrJpeg.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Hdr/HdrPng.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/ThirdParty/stb_image_impl.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/burst/StackBurstMain.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/Protocol.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/WireData.cpp"
@@ -122,7 +126,10 @@ if (WIN32)
     list(APPEND STACK_BURST_SOURCE_FILES "${CMAKE_BINARY_DIR}/generated/StackBurst.rc")
 endif()
 
-file(GLOB STACK_BURST_OUTPUT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/Output*.cpp")
+file(GLOB STACK_BURST_OUTPUT_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/Output*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/Look*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/WindowHdr*.cpp")
 add_executable(StackBurst WIN32 ${STACK_BURST_SOURCE_FILES} ${STACK_BURST_OUTPUT_SOURCES})
 target_compile_definitions(StackBurst PRIVATE STACK_BURST_PRODUCT=1)
 set_target_properties(StackBurst PROPERTIES
@@ -142,7 +149,7 @@ target_include_directories(StackBurst SYSTEM PRIVATE
     ${stack_opencv_SOURCE_DIR}/modules/flann/include
     ${stack_opencv_SOURCE_DIR}/modules/calib3d/include
     ${stack_opencv_SOURCE_DIR}/modules/stitching/include)
-target_link_libraries(StackBurst PRIVATE glfw opencv_stitching opencv_calib3d
+target_link_libraries(StackBurst PRIVATE StackHdrCodec glfw opencv_stitching opencv_calib3d
     opencv_features2d opencv_imgproc opencv_core)
 if (STACK_ENABLE_LIBRAW)
     target_compile_definitions(StackBurst PRIVATE STACK_ENABLE_LIBRAW=1)
@@ -152,6 +159,9 @@ if (STACK_ENABLE_LIBRAW)
     endif()
 endif()
 if (MSVC)
+    # SDK C++/WinRT headers used by DisplayInfo support C++17 via their coroutine shim.
+    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/Hdr/DisplayInfo.cpp" APPEND PROPERTY
+        COMPILE_DEFINITIONS _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
     target_compile_options(StackBurst PRIVATE "/MP${STACK_MSVC_COMPILE_JOBS}" "/utf-8")
     target_link_options(StackBurst PRIVATE "/STACK:2097152" "/ENTRY:wmainCRTStartup")
 endif()
@@ -161,7 +171,7 @@ if (WIN32)
         "${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp")
     target_include_directories(StackBurst PRIVATE "${imgui_SOURCE_DIR}/backends")
     target_link_libraries(StackBurst PRIVATE imgui_base d3d11 d3dcompiler dwmapi
-        opengl32 shell32 ole32 shlwapi dxgi bcrypt windowscodecs mscms winhttp zlib)
+        opengl32 shell32 ole32 shlwapi dxgi bcrypt windowscodecs mscms winhttp zlib windowsapp runtimeobject comctl32)
     if (MSVC)
         # Keep standalone-only renderer libraries off the headless startup path.
         target_link_options(StackBurst PRIVATE "/DELAYLOAD:d3d11.dll" "/DELAYLOAD:D3DCOMPILER_47.dll")

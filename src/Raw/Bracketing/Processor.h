@@ -141,6 +141,8 @@ struct BracketingResult {
         ~ReconstructionInspection();
     };
     std::shared_ptr<const ReconstructionInspection> reconstructionInspection;
+    // Optional sensor-order fraction of residual measured glow after fusion, UNORM8.
+    std::shared_ptr<const std::vector<std::uint8_t>> lookHaloFraction;
     std::uint64_t fallbackSamples=0,unrecoverableSamples=0,invalidSamples=0;
 };
 struct ProcessingRequest {
@@ -162,6 +164,7 @@ struct ProcessingRequest {
     // Rebuild source/group inspection data while retaining a saved final measurement.
     bool preparationOnly=false;
     bool reviewOnly=false; // Stop when aligned review crops are ready.
+    bool retainLookEvidence=false; // Standalone set projects; has no effect on fusion.
     std::uint32_t workerCount=1;
     bool preferGpuRegistration=true;
     // Legacy wire flags remain readable, but false is rejected by production

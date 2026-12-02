@@ -107,6 +107,7 @@ public:
             ProjectUpdate end;end.id=job.task.id;end.reviewOnly=job.task.options.reviewOnly;
             if(job.task.plan||job.task.denoiseRecipe){
                 end.batch=std::make_unique<BatchResult>();end.batch->canceled=true;end.batch->outputs=job.saved;
+                if(!job.resources.resumeLookManifest.empty())end.batch->lookProjects.push_back(job.resources.resumeLookManifest);
             }else {end.selection=std::make_unique<SelectionResult>();end.selection->canceled=true;}
             Post(std::move(end));it=pending_.erase(it);
         }
@@ -128,24 +129,25 @@ private:
         std::lock_guard lock(mailMutex_);
         // Each job has one producer. Coalesce progress while preserving every
         // terminal result and its order, including when the window is hidden.
-        auto it=std::find_if(mail_.begin(),mail_.end(),[&](const auto& old){
-            return old.id==update.id&&!old.selection&&!old.batch&&old.partialOutputs.empty()&&old.retryDetail.empty();
-        });
-        if(it!=mail_.end())*it=std::move(update);else mail_.push_back(std::move(update));
+        auto it=std::find_if(mail_.rbegin(),mail_.rend(),[&](const auto& old){return old.id==update.id;});
+        if(it!=mail_.rend() && !it->selection && !it->batch && it->partialOutputs.empty() &&
+           it->lookManifest.empty() && it->retryDetail.empty())*it=std::move(update);
+        else mail_.push_back(std::move(update));
         SetEvent(event_);
     }
     void Status(Job& job,WindowPhase phase,std::string detail,double fraction=0,bool throttle=false,
-        const std::filesystem::path& savedPath={}){
+        const std::filesystem::path& savedPath={},const std::filesystem::path& manifest={}){
         // Processor callbacks can arrive on several native workers.
         std::lock_guard lock(progressMutex_);
         const auto now=Clock::now();
-        if(throttle&&savedPath.empty()&&now-job.lastProgress<std::chrono::milliseconds(60))return;
+        if(throttle&&savedPath.empty()&&manifest.empty()&&now-job.lastProgress<std::chrono::milliseconds(60))return;
         job.lastProgress=now;
         if(throttle)fraction=std::max(fraction,job.lastFraction);
         job.lastFraction=fraction;
         ProjectUpdate update;update.id=job.task.id;update.phase=phase;update.detail=std::move(detail);update.fraction=fraction;
         if(job.singleImage){update.coverWidth=job.singleImage->width;update.coverHeight=job.singleImage->height;}
         if(!savedPath.empty()) update.partialOutputs.push_back(savedPath);
+        update.lookManifest=manifest;
         Post(std::move(update));
     }
     void WaitStatus(Job& job,WindowPhase phase,const std::string& detail){
@@ -252,11 +254,16 @@ private:
         }
         if(!FitsMaximumBudget(job.minimumBudget))return false;
         job.graphicsRetry|=graphicsFailure;
-        for(const auto& path:result.outputs){
+        if(!result.lookProjects.empty()){
+            job.resources.resumeLookManifest=result.lookProjects.front();
+            job.resources.outputFolder=job.resources.resumeLookManifest.parent_path().parent_path();
+        }
+        for(std::size_t i=0;i<result.outputs.size();++i){
+            const auto& path=result.outputs[i];
             job.saved.push_back(path);
             auto& formats=job.task.options.formats;
             formats.erase(std::remove_if(formats.begin(),formats.end(),[&](const auto format){
-                return path.extension()==TextPath(Output::Extension(format));
+                return i<result.writtenFormats.size()?format==result.writtenFormats[i]:path.extension()==TextPath(Output::Extension(format));
             }),formats.end());
         }
         if(!job.saved.empty())job.resources.outputFolder=job.saved.front().parent_path();
@@ -297,7 +304,7 @@ private:
                     }
                     Status(job,WindowPhase::Processing,job.singleImage?"Starting denoise":job.task.options.reviewOnly?"Preparing review":"Starting merge");
                     const auto canceled=[&]{return IsCanceled(job);};
-                    const auto progress=[&](const BatchProgress& p){Status(job,WindowPhase::Processing,p.detail,p.fraction,true,p.savedPath);};
+                    const auto progress=[&](const BatchProgress& p){Status(job,WindowPhase::Processing,p.detail,p.fraction,true,p.savedPath,p.lookManifest);};
                     *result=job.singleImage
                         ? RunSingleImageBatch(*job.singleImage,*job.task.denoiseRecipe,job.task.options,canceled,progress,job.resources)
                         : RunBatch(*job.task.plan,job.task.options,canceled,progress,job.resources);
@@ -308,6 +315,8 @@ private:
                 else result->failures.push_back({job.task.denoiseRecipe?"Denoise":"Merge",e.what()});
             }
             if(job.singleImage){end.coverWidth=job.singleImage->width;end.coverHeight=job.singleImage->height;}
+            if(result->lookProjects.empty()&&!job.resources.resumeLookManifest.empty())
+                result->lookProjects.push_back(job.resources.resumeLookManifest);
             result->outputs.insert(result->outputs.begin(),job.saved.begin(),job.saved.end());end.batch=std::move(result);
         }
         Post(std::move(end));return false;

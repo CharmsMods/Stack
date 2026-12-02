@@ -1,5 +1,6 @@
 #include "ProcessingInternal.h"
 #include "BurstAlignment.h"
+#include "AlignmentPyramidReuse.h"
 #include "PresentationEvidence.h"
 #include "BorderSupport.h"
 #include "CaptureReliability.h"
@@ -218,7 +219,7 @@ bool BuildCapturePyramid(const PreparedSource& source,const PreparedDataset& dat
     return BuildPyramid(source,data,parameters,canceled,pyramid,error);
 }
 
-bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
+bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,AlignmentPyramidReuse& pyramids,
     std::vector<std::string>& diagnostics,std::string& error) {
     if(request.recipe.alignmentMode!=AlignmentMode::AutomaticLocal) return true;
     if(data.sources.empty()||data.origin>=data.sources.size()) {error="Local alignment has no fixed reference.";return false;}
@@ -249,14 +250,14 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
     reference.alignmentDiagnostic.backend="fixed-reference";
 
     ReportPresentation(request,ProcessingStage::LocalAlignment,0,0,reference.id,"Reference pyramid");
-    Mfd::CfaPlanePyramid referencePyramid;
+    AlignmentPyramidReuse::Pyramid referencePyramid;
     GpuMotionSession gpuSession(request);
     double scoreRequestSeconds=0;
     std::uint64_t prunedVerificationRivals=0;
     if(request.reportProgress) request.reportProgress(.10,"Building reference alignment pyramid");
     {
         ProcessingTimer timer(data.stageSeconds,"local_pyramids");
-        if(!BuildPyramid(reference,data,pyramidParameters,request.shouldCancel,referencePyramid,error)) return false;
+        if(!pyramids.Load(data.origin,pyramidParameters,request.shouldCancel,referencePyramid,error)) return false;
     }
     const auto alternateCount=std::count_if(data.sources.begin(),data.sources.end(),
         [&](const PreparedSource& source){return source.enabled&&source.id!=reference.id;});
@@ -285,6 +286,8 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
     }
     std::size_t pyramidReference=data.origin;
     std::size_t gpuPyramidReference=data.origin;
+    AlignmentPyramidReuse::Pyramid previousAlternate;
+    std::size_t previousIndex=data.origin;
     for(const auto index:cohorts.order) {
         if(index==data.origin||!data.sources[index].enabled) continue;
         auto& source=data.sources[index];
@@ -294,11 +297,6 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
         ReportPresentation(request,ProcessingStage::LocalAlignment,alternateOrdinal-1,alternateCount,source.id);
         if(request.shouldCancel&&request.shouldCancel()) {error="Canceled";return false;}
         if(request.reportProgress) request.reportProgress(captureStart,"Building alternate alignment pyramid");
-        Mfd::CfaPlanePyramid alternatePyramid;
-        {
-            ProcessingTimer timer(data.stageSeconds,"local_pyramids");
-            if(!BuildPyramid(source,data,pyramidParameters,request.shouldCancel,alternatePyramid,error)) return false;
-        }
         Mfd::BidirectionalLocalMotionRequest motionRequest;
         const auto anchorIndex=cohorts.anchorForSource[index];
         const bool reuseGroup=source.localMotion!=nullptr;
@@ -311,13 +309,24 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
         const auto pairReference=groupPair?anchorIndex:data.origin;
         if(pyramidReference!=pairReference) {
             ProcessingTimer timer(data.stageSeconds,"local_pyramids");
-            referencePyramid={};
-            if(!BuildPyramid(data.sources[pairReference],data,pyramidParameters,request.shouldCancel,referencePyramid,error))return false;
+            if(previousAlternate&&previousIndex==pairReference) {
+                // The cohort was ordered anchor first. Transfer its alternate
+                // into the reference slot before allocating the next pair.
+                referencePyramid=std::move(previousAlternate);
+                pyramids.CountHandoff();
+            } else if(!pyramids.Load(pairReference,pyramidParameters,request.shouldCancel,referencePyramid,error,true))return false;
             pyramidReference=pairReference;
         }
+        previousAlternate.reset();
+        AlignmentPyramidReuse::Pyramid alternatePyramid;
+        {
+            ProcessingTimer timer(data.stageSeconds,"local_pyramids");
+            if(!pyramids.Load(index,pyramidParameters,request.shouldCancel,alternatePyramid,error,
+                source.exposureGroupMotion&&cohorts.anchorForSource[index]==index)) return false;
+        }
         if(!reuseGroup&&!groupPair&&!MeasureNativeOverviewExposure(request,reference,source,
-            referencePyramid,alternatePyramid,diagnostics)){error="Canceled";return false;}
-        motionRequest.reference=&referencePyramid;motionRequest.alternate=&alternatePyramid;
+            *referencePyramid,*alternatePyramid,diagnostics)){error="Canceled";return false;}
+        motionRequest.reference=referencePyramid.get();motionRequest.alternate=alternatePyramid.get();
         motionRequest.referenceToAlternate=groupPair?pairWarp:source.alignment;
         motionRequest.exposureScale=source.scale/(groupPair?data.sources[anchorIndex].scale:1.);
         const auto floor=RegistrationFloor(parameters);
@@ -354,7 +363,7 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
                 return false;
             }
             ProcessingTimer timer(data.stageSeconds,"local_search_gpu_and_cpu_verification");
-            if(!gpuSession.BeginPair(referencePyramid,alternatePyramid,localError,
+            if(!gpuSession.BeginPair(*referencePyramid,*alternatePyramid,localError,
                 gpuPyramidReference!=pyramidReference)) {
                 error=source.id+": GPU local search could not initialize: "+localError;
                 return false;
@@ -448,7 +457,7 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
             (!groupPair||data.sources[anchorIndex].globalAlignmentAccepted);
         if(!reuseMotion&&index!=anchorIndex&&!groupPair)source.exposureGroupMotion=false;
         const auto globalFallbackNodes=reuseMotion||globalFallback?0:AddConservativeGlobalFallbackNodes(
-            motion.forward,pairGlobalAccepted,parameters,referencePyramid,alternatePyramid,
+            motion.forward,pairGlobalAccepted,parameters,*referencePyramid,*alternatePyramid,
             motionRequest.exposureScale,std::sqrt(std::max(0.,source.scaleVariance))/source.scale);
         if(!reuseMotion) ExtendMotionBoundary(motion.forward);
         if(groupPair) {
@@ -458,8 +467,7 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
         }
         if(pyramidReference!=data.origin) {
             ProcessingTimer timer(data.stageSeconds,"local_pyramids");
-            referencePyramid={};
-            if(!BuildPyramid(reference,data,pyramidParameters,request.shouldCancel,referencePyramid,error))return false;
+            if(!pyramids.Load(data.origin,pyramidParameters,request.shouldCancel,referencePyramid,error))return false;
             pyramidReference=data.origin;
         }
         ObserveMotion(request,source,motion.forward,false);
@@ -467,7 +475,7 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
             std::to_string(globalFallbackNodes)+
             " ambiguous motion nodes retained the global warp with reduced confidence.");
         Mfd::LocalMotionOptions refinementOptions;refinementOptions.registration=parameters.registration;
-        if(!reuseMotion) RefineLocallyRegisteredExposure(request,reference,source,referencePyramid,alternatePyramid,
+        if(!reuseMotion) RefineLocallyRegisteredExposure(request,reference,source,*referencePyramid,*alternatePyramid,
             motion.forward,refinementOptions,diagnostics);
         if(request.reportProgress) request.reportProgress(captureStart+captureSpan*.80,
             "Evaluating alignment confidence");
@@ -480,7 +488,7 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
         source.localMotion=std::make_shared<Mfd::LocalMotionGrid>(std::move(motion.forward));
         source.refinedMotion.reset();++source.motionRevision;
         if(!RefreshCaptureReliability(request,reference,source,parameters,
-            referencePyramid,alternatePyramid,reliabilityProgress,localError)) {
+            *referencePyramid,*alternatePyramid,reliabilityProgress,localError)) {
             if(request.shouldCancel&&request.shouldCancel()) {error="Canceled";return false;}
             error=source.id+": alignment confidence could not be evaluated: "+localError;
             return false;
@@ -496,6 +504,12 @@ bool AlignLocal(const ProcessingRequest& request,PreparedDataset& data,
             std::to_string(source.alignmentDiagnostic.uncertainCoverage*100)+"% rejected="+
             std::to_string(source.alignmentDiagnostic.rejectedCoverage*100)+"% backend="+
             source.alignmentDiagnostic.backend);
+#ifdef STACK_BURST_PRODUCT
+        if(index==anchorIndex&&source.exposureGroupMotion) {
+            previousAlternate=std::move(alternatePyramid);
+            previousIndex=index;
+        }
+#endif
     }
     const auto gpu=gpuSession.Diagnostics();
     data.stageSeconds["gpu_dispatch_upload_readback"]+=gpu.evaluationSeconds;

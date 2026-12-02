@@ -12,6 +12,9 @@ void ApplyHdrExposureEvidence(const std::vector<Observation>* samples,unsigned s
     std::array<double,64>& weights);
 bool RecoverClippedBayerFallback(const ColorObservations&,const BracketingRecipe&,std::array<Pixel,4>&);
 
+// Estimate how much of the accepted fused light still carries the measured halo.
+std::uint8_t RemainingLookHalo(const ColorObservations&, const std::array<Pixel,4>&, unsigned sites);
+
 // Bayer cells use four sites; reconstructed RGB uses three. Source validity and
 // scene values stay per channel, while exposure transitions share color support.
 std::array<Pixel,4> BlendColor(const ColorObservations&,const std::vector<double>& requested,

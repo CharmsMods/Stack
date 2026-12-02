@@ -1,5 +1,6 @@
 #include "WindowSession.h"
 #include "ProjectQueue.h"
+#include "LookProjectSession.h"
 #include "SingleImageBatch.h"
 #include "OnlineDenoise/OnlineDenoiseModels.h"
 
@@ -23,6 +24,7 @@ BatchOptions PersistentOptions(BatchOptions options) {
 WindowSession::WindowSession() : updateEvent_(CreateEventW(nullptr,FALSE,FALSE,nullptr)) {
     if(!updateEvent_)throw std::runtime_error(WindowsError("Create Burst update event"));
     queue_=std::make_unique<ProjectQueue>(updateEvent_.Get());
+    history_=std::make_unique<LookProjectHistory>(updateEvent_.Get());
 }
 WindowSession::~WindowSession() { CancelAll(); queue_.reset(); }
 
@@ -41,6 +43,7 @@ const WindowState& WindowSession::State() const {
 void WindowSession::SelectProject(std::uint64_t id) {
     if(records_.count(id)){
         selected_=id;
+        history_->Select(State().lookManifest);
         if(!Busy())workPhase_=State().phase;
     }
 }
@@ -112,6 +115,11 @@ void WindowSession::RetrySingleImageDenoise() {
     SubmitSingleImage(selected_);RefreshWorkPhase();
 }
 void WindowSession::AddSelection(std::vector<std::filesystem::path> paths,BatchOptions options,bool autoStart) {
+    paths.erase(std::remove_if(paths.begin(),paths.end(),[&](const auto& path){
+        if(CompareStringOrdinal(path.extension().c_str(),-1,L".burstproject",-1,TRUE)!=CSTR_EQUAL)return false;
+        OpenLookProject(path);
+        return true;
+    }),paths.end());
     if(paths.empty())return;
     auto& project=AddProject();selected_=project.id;
     project.name=PathText(paths.front().filename());project.sources=paths;project.options=PersistentOptions(std::move(options));
@@ -137,7 +145,22 @@ void WindowSession::StartProject(std::uint64_t id,BatchOptions options) {
     queue_->Submit(std::move(task));
 }
 void WindowSession::Start(BatchOptions options) {
-    if(CanStart()){StartProject(selected_,std::move(options));RefreshWorkPhase();}
+    if(!CanStart())return;
+    if(!State().lookManifest.empty()){
+        // A requested new merge is a new project. Keep its predecessor's
+        // exported files, selected look and history attached to its own row.
+        const auto& old=State();
+        WindowState next;
+        next.name=old.name;next.sources=old.sources;next.coverWidth=old.coverWidth;next.coverHeight=old.coverHeight;
+        next.hasReview=old.hasReview;next.reviews=old.reviews;
+        next.phase=WindowPhase::Ready;next.summary=std::to_string(next.sources.size())+" captures";
+        const auto& prior=records_.at(selected_);
+        auto& project=AddProject();next.id=project.id;project=std::move(next);
+        auto& record=records_.at(project.id);
+        record.plan=prior.plan;record.folders=prior.folders;
+        selected_=project.id;++assetsRevision_;
+    }
+    StartProject(selected_,std::move(options));RefreshWorkPhase();
 }
 void WindowSession::QueueAllReady(BatchOptions options) {
     options=PersistentOptions(std::move(options));
@@ -194,7 +217,9 @@ void WindowSession::RecordOutputs(WindowState& project,const std::vector<std::fi
     for(const auto& path:paths){
         project.outputFolder=path.parent_path();
         if(std::find(project.outputs.begin(),project.outputs.end(),path)==project.outputs.end()){
-            project.outputs.push_back(path);outputs_.push_back(path);++project.assetsRevision;++assetsRevision_;
+            project.outputs.push_back(path);
+            if(std::find(outputs_.begin(),outputs_.end(),path)==outputs_.end())outputs_.push_back(path);
+            ++project.assetsRevision;++assetsRevision_;
         }
     }
 }
@@ -202,6 +227,7 @@ void WindowSession::AdoptBatch(std::uint64_t id,BatchResult batch,bool reviewOnl
     auto& record=records_.at(id);
     record.cancel.reset();
     auto& project=projects_[record.index];
+    if(!batch.lookProjects.empty())project.lookManifest=batch.lookProjects.front();
     // A new run may have no review payload. Keep earlier editable marks.
     for(auto& m:batch.measurements){
         if(m.review||project.reviews.empty()){project.reviews.clear();project.reviews.push_back(std::move(m));}
@@ -217,6 +243,7 @@ void WindowSession::AdoptBatch(std::uint64_t id,BatchResult batch,bool reviewOnl
     else {project.phase=WindowPhase::Finished;project.status=record.denoiseRecipe?"Denoise complete":"Merge complete";project.fraction=1;}
     if(!record.denoiseRecipe)
         project.summary=std::to_string(project.sources.size())+" captures / "+std::to_string(project.outputs.size())+" saved";
+    if(!project.lookManifest.empty())history_->Remember(project,id==selected_);
 }
 void WindowSession::RefreshWorkPhase() {
     readyCount_=activeCount_=queuedCount_=0;
@@ -233,6 +260,7 @@ void WindowSession::RefreshWorkPhase() {
     if(workPhase_==WindowPhase::Empty)workPhase_=State().phase;
 }
 void WindowSession::ReceiveUpdates() {
+    ReceiveLookHistory();
     auto changes=queue_->Drain();
     bool phasesChanged=false;
     for(auto& change:changes){
@@ -248,6 +276,10 @@ void WindowSession::ReceiveUpdates() {
         else {
             auto& project=projects_[records_.at(change.id).index];
             RecordOutputs(project,change.partialOutputs);
+            if(!change.lookManifest.empty()){
+                project.lookManifest=std::move(change.lookManifest);
+                history_->Remember(project,selected_==change.id);
+            }
             phasesChanged|=project.phase!=change.phase;
             project.phase=change.phase;project.fraction=std::clamp(change.fraction,0.,1.);
             project.status=std::move(change.detail);

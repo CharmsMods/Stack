@@ -220,7 +220,8 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
         const auto guideLuminance=BuildLuminanceTransform(guideMetadata);
         const auto pixels=static_cast<std::size_t>(data.width)*data.height;
         const auto groups=request.recipe.groups.size();
-        analysis->estimatedPeakResidentBytes=proposalBytes+EstimateBracketingPeakResidentBytes(data.width,data.height,
+        const std::size_t haloBytes=request.retainLookEvidence&&!data.hdrEdges.empty()?pixels:0;
+        analysis->estimatedPeakResidentBytes=proposalBytes+haloBytes+EstimateBracketingPeakResidentBytes(data.width,data.height,
             data.sources.size(),groups,request.workerCount,
             request.recipe.alignmentMode==AlignmentMode::AutomaticLocal);
         const std::uint64_t tileBytes=static_cast<std::uint64_t>(origin.frame.tileRawPixels)*origin.frame.tileRawPixels*(groups*(sizeof(Observation)+2*sizeof(double))+80);
@@ -228,7 +229,7 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
         if(tileCache) {
             const auto oneWorker=GroupWorkerBytes(groups,origin.frame.tileRawPixels,data.sources.size(),workingBudget,
                 request.recipe.reconstruction!=ReconstructionMode::NativeDenoise);
-            const auto groupMinimum=GroupOutputReserveBytes(pixels)+colorWorkingBytes+oneWorker;
+            const auto groupMinimum=GroupOutputReserveBytes(pixels)+colorWorkingBytes+oneWorker+haloBytes;
             // The GPU reserves at most one quarter of the job, capped at 512 MiB.
             // Keep that allowance and at least one full-quality host worker.
             tileCache->ReserveAlongside(workingBudget,std::max<std::uint64_t>(groupMinimum,
@@ -238,7 +239,7 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
             analysis->estimatedPeakResidentBytes+=tileCache->Limit();
         }
         if(pixels>std::numeric_limits<std::size_t>::max()/32 ||
-           static_cast<long double>(pixels)*36+tileBytes+colorWorkingBytes+32ull*1024*1024>request.memoryBudgetBytes)
+           static_cast<long double>(pixels)*36+haloBytes+tileBytes+colorWorkingBytes+32ull*1024*1024>request.memoryBudgetBytes)
             return fail("The output and tile buffers exceed the available bracketing memory budget.");
         const unsigned cellWidth=data.width/2,cellHeight=data.height/2;
         auto groupRequest=request;
@@ -381,6 +382,7 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
         auto clipping=std::make_shared<std::vector<std::uint8_t>>(pixels);
         auto localRejection=std::make_shared<std::vector<std::uint8_t>>(pixels);
         auto fallbackReason=std::make_shared<std::vector<std::uint8_t>>(pixels);
+        auto halo=request.retainLookEvidence&&!data.hdrEdges.empty()?std::make_shared<std::vector<std::uint8_t>>(pixels):nullptr;
         Preview preview;preview.metadata=origin.metadata;preview.metadata.cfaPattern=origin.frame.activeCfaPattern;
         const auto previewColorChannels=PrepareColorChannels(preview.metadata);
         const double maxCells=std::min(640.0*640,16.0*1024*1024/(4*groups*sizeof(Preview::Sample)+16*groups));
@@ -413,6 +415,7 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
                 if(keep) preview.guideEv[previewIndex]=static_cast<float>(ev);
                 GatherColorCell(observations,y*tile.extent.width+x,tile.extent.width,colorInput);
                 const auto color=BlendColor(colorInput,shares,request.recipe,4,&data.hdrExposures);
+                const auto cellHalo=halo?RemainingLookHalo(colorInput,color,4):0;
                 for(unsigned c=0;c<4;++c) {
                     const auto p=(y+c/2)*tile.extent.width+x+c%2;
                     for(std::size_t g=0;g<groups;++g) {
@@ -428,6 +431,7 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
                         preview.requested[previewIndex*groups+g]=float(shares[g]);
                     }
                     const auto index=(tile.originY+y+c/2)*data.width+tile.originX+x+c%2;
+                    if(halo)(*halo)[index]=cellHalo;
                     const double gain=tile.comparisonGain[p];
                     (*mosaic)[index]=static_cast<float>(b.value/gain);(*variance)[index]=static_cast<float>(b.measurementVariance/(gain*gain));
                     (*uncertainty)[index]=static_cast<float>(b.uncertaintyVariance/(gain*gain));
@@ -492,6 +496,7 @@ BracketingResult Process(const ProcessingRequest& submittedRequest) {
         sidecars->evidenceIdentitySha256=raw->metadata.sourceContentSha256;raw->multiFrameMeasurementSidecars=std::move(sidecars);
         // No local aliases should pin the native output after reconstruction
         // replaces result.raw, especially while depth rendering allocates RGB.
+        result.lookHaloFraction=std::move(halo);
         result.raw=std::move(raw);result.analysis=analysis;result.preview=ReblendPreview(std::move(preview),request.recipe,*analysis,request.executeOpenGlTask,&error,true,request.shouldCancel);
         if(!result.preview.width)return fail(error);
         result.status=BracketingResult::Status::Completed;

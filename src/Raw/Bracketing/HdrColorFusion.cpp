@@ -162,3 +162,18 @@ std::array<Pixel,4> BlendColor(const ColorObservations& samples,const std::vecto
     return result;
 }
 }
+
+namespace Raw::Bracketing {
+std::uint8_t RemainingLookHalo(const ColorObservations& samples,const std::array<Pixel,4>& blend,unsigned sites) {
+    double light=0, excess=0;
+    for(unsigned c=0;c<sites;++c) {
+        light+=std::max(0.,blend[c].value);
+        if(!blend[c].valid)continue;
+        for(std::size_t g=0;g<samples[c].size();++g) {
+            const auto& sample=samples[c][g];
+            if(sample.lookHaloFraction)excess+=blend[c].actual[g]*std::max(0.,sample.value)*sample.lookHaloFraction;
+        }
+    }
+    return light>0 ? static_cast<std::uint8_t>(std::clamp(std::lround(excess/light),0L,255L)) : 0;
+}
+}

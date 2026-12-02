@@ -9,6 +9,8 @@
 
 namespace Stack::RawRecipe { struct RawRgbDenoiseRecipe; }
 namespace Stack::BurstEngine {
+struct LookProject;
+class LookProjectHistory;
 
 enum class WindowPhase { Empty, Queued, WaitingForMemory, Analyzing, Ready, Processing, Finished, Failed, Canceled };
 
@@ -31,6 +33,7 @@ struct WindowState {
     bool hasReview = false;
     std::vector<BatchMeasurement> reviews;
     std::filesystem::path outputFolder;
+    std::filesystem::path lookManifest;
     double fraction = 0.0;
 };
 
@@ -49,6 +52,10 @@ public:
     void QueueSingleImageDenoise(std::vector<std::filesystem::path> paths, std::string modelSha256, BatchOptions options);
     void RetrySingleImageDenoise();
     void SelectProject(std::uint64_t id);
+    void OpenLookProject(const LookProject&); // adopt a worker-loaded document
+    void OpenLookProject(const std::filesystem::path&); // queue a document open
+    void RecordLookOutputs(std::uint64_t,const std::vector<std::filesystem::path>&);
+    void RefreshLookSources(std::uint64_t,const std::vector<std::filesystem::path>&);
     void SetOptions(BatchOptions options);
     void Start(BatchOptions options);
     void QueueAllReady(BatchOptions options);
@@ -86,11 +93,14 @@ private:
     void SubmitSingleImage(std::uint64_t id);
     void AdoptSelection(std::uint64_t id, SelectionResult);
     void AdoptBatch(std::uint64_t id, BatchResult, bool reviewOnly);
+    std::uint64_t AdoptLookDocument(const LookProject&);
+    void ReceiveLookHistory();
     void RecordOutputs(WindowState&,const std::vector<std::filesystem::path>&);
     void RefreshWorkPhase();
 
     Handle updateEvent_;
     std::unique_ptr<ProjectQueue> queue_;
+    std::unique_ptr<LookProjectHistory> history_;
     std::vector<WindowState> projects_;
     std::map<std::uint64_t,Record> records_;
     std::vector<std::filesystem::path> outputs_;

@@ -62,6 +62,10 @@ For default-node preparation and scheduling, build `StackColorWarpCachePolicyTes
 
 ## Current Burst engine changes and verification
 
+Standalone Stack Burst saves a `project.burstproject` inside each completed set’s project folder. Open the manifest in Burst to restore the two looks, or pass it directly to `StackBurst.exe`. The adjacent master, preview and capture evidence belong to the project. **Collect originals** includes copies of the referenced RAWs for transfer.
+
+`StackBurst.exe --export-project export.json` renders from an existing set. The JSON accepts `project`, `outputFolder`, `outputFormats`, `bothLooks` and an optional `preset`. Relative paths resolve beside the JSON. Output choices are `dng`, `edited-dng`, `jpeg`, `tiff`, `png`, `hdr-png` and `adaptive-jpeg`. A standard DNG is written once per set. Each finished look gets its own output. The default project export is one adaptive JPEG of the active look. The existing `--worker` process entry point serves the main application.
+
 The current source changes are not a published release. They change HDR
 admission and exposure fitting to use decoded layout and registered image evidence
 rather than camera/exposure labels. Unresolved captures get a local-alignment retry,

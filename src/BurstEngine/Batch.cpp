@@ -1,5 +1,6 @@
 #include "Batch.h"
 #include "BatchInternal.h"
+#include "LookProjectInternal.h"
 #include "GpuContext.h"
 #include "Protocol.h"
 #include "Raw/MultiFrameDenoise/MemoryPolicy.h"
@@ -69,6 +70,7 @@ BatchFailure Failure(std::string set,std::string message,std::uint64_t budget) {
         text.find(" allocation failed.")!=std::string::npos||
         text.find(" pyramid base could not be allocated.")!=std::string::npos||
         text=="The available output memory budget is too small for this image."||
+        text=="The available memory budget is too small to develop this Burst master."||
         text=="Less than 512 MiB is safely available for MFD after the operating reserve."||
         text.find("bad allocation")!=std::string::npos||text.find("std::bad_alloc")!=std::string::npos;
     failure.graphicsMemory|=text.find("DirectML out of memory")!=std::string::npos||
@@ -175,6 +177,18 @@ BatchResult RunBatch(const SelectionResult& plan,const BatchOptions& options,
             const auto& set=plan.bursts[index];
             const auto publish=[&](double progress,const std::string& detail){if(reportProgress)reportProgress({index+1,plan.bursts.size(),batch.outputs.size(),
                 (double(index)+std::clamp(progress,0.0,1.0))/double(plan.bursts.size()),detail});};
+            const auto exportResult=[&](const LookProject& project,const Raw::Bracketing::BracketingResult& result,
+                const std::filesystem::path& destination,std::uint64_t budget,bool calibrated){
+                double fraction=.85;
+                Output::Request output;output.shouldCancel=canceled;output.memoryBudgetBytes=budget;output.calibratedMosaic=calibrated;
+                output.reportProgress=[&](double f,const std::string& detail){fraction=.85+.15*f;publish(fraction,detail);};
+                LookProjectInternal::ExportMerged(project,result,destination,options.formats,false,output,
+                    [&](const std::filesystem::path& file,Output::Format format){
+                        batch.outputs.push_back(file);batch.writtenFormats.push_back(format);
+                        if(reportProgress)reportProgress({index+1,plan.bursts.size(),batch.outputs.size(),
+                            (index+fraction)/plan.bursts.size(),"Saved "+PathText(file.filename()),file});
+                    });
+            };
             std::uint64_t attemptedBudget=resources.memoryBudgetBytes;
             try{
                 const auto memory=Raw::Mfd::QueryPhysicalMemorySnapshot();
@@ -192,11 +206,20 @@ BatchResult RunBatch(const SelectionResult& plan,const BatchOptions& options,
                 }
                 attemptedBudget=budget.budgetBytes;
                 if(!budget.valid)throw std::runtime_error(budget.message);
+                if(!resources.resumeLookManifest.empty()){
+                    const auto project=OpenLookProject(resources.resumeLookManifest);
+                    batch.lookProjects.push_back(project.manifest);
+                    publish(.85,"Reopening the completed merge for export");
+                    const auto result=LoadLookMaster(project,canceled);
+                    exportResult(project,result,resources.outputFolder,budget.budgetBytes,true);
+                    ++batch.completedSets;continue;
+                }
                 Raw::Bracketing::ProcessingRequest request;request.sources=set.sources;request.recipe=set.recipe;
                 request.recipe.aiAlignment=options.aiAlignment;
                 request.recipe.smoothing=options.smoothing;
                 request.recipe.clippedHighlights=options.clippedHighlights;
                 request.preparationOnly=options.reviewOnly;request.reviewOnly=options.reviewOnly;
+                request.retainLookEvidence=!options.reviewOnly;
                 if(const auto r=options.reviews.find(set.identity);r!=options.reviews.end())request.recipe.reviewMarks=r->second;
                 if(options.autoResolution)request.recipe.reconstruction=Raw::Bracketing::ReconstructionMode::Adaptive;
                 request.memoryBudgetBytes=budget.budgetBytes;request.automaticMemoryBudget=!resources.memoryBudgetBytes;
@@ -247,32 +270,19 @@ BatchResult RunBatch(const SelectionResult& plan,const BatchOptions& options,
                     lease.owner=folders;
                 }
                 const auto outputStart=std::chrono::steady_clock::now();
-                bool complete=true;std::set<Output::Format> written;
-                for(std::size_t f=0;f<options.formats.size();++f){
-                    if(canceled()){batch.canceled=true;complete=false;break;}
-                    const auto format=options.formats[f];if(!written.insert(format).second)continue;
-                    Output::Request output;output.format=format;output.memoryBudgetBytes=budget.budgetBytes;
-                    output.destination=destination/(set.sources.front().path.stem().wstring()+L"_burst"+TextPath(Output::Extension(format)).wstring());
-                    output.shouldCancel=canceled;
-                    output.reportProgress=[&](double fraction,const std::string& detail){publish(.85+.15*(double(f)+fraction)/double(options.formats.size()),detail);};
-                    auto saved=Output::Write(result,output);
-                    if(saved.status==Output::Result::Status::Canceled){batch.canceled=true;complete=false;break;}
-                    if(saved.status==Output::Result::Status::Completed){
-                        batch.outputs.push_back(std::move(saved.path));
-                        if (reportProgress) {
-                            const double fraction=.85+.15*(f+1)/options.formats.size();
-                            const auto& path=batch.outputs.back();
-                            reportProgress({index+1,plan.bursts.size(),batch.outputs.size(),
-                                (index+fraction)/plan.bursts.size(),"Saved "+path.filename().u8string(),path});
-                        }
-                    }
-                    else {complete=false;batch.failures.push_back(Failure(set.name,saved.message,attemptedBudget));}
-                }
+                publish(.85,"Saving merged master and capture evidence");
+                const auto project=CreateLookProject(destination,set,request,result);
+                batch.lookProjects.push_back(project.manifest);
+                if(reportProgress)reportProgress({index+1,plan.bursts.size(),batch.outputs.size(),
+                    (index+.85)/plan.bursts.size(),"Merged project saved",{},project.manifest});
+                exportResult(project,result,destination,budget.budgetBytes,false);
                 batch.measurements.back().outputSeconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-outputStart).count();
-                if(complete)++batch.completedSets;
-                publish(1,batch.canceled?"Canceled":complete?"Set finished":"Output failed");
-                if(batch.canceled)break;
-            }catch(const std::exception& error){batch.failures.push_back(Failure(set.name,error,attemptedBudget));}
+                ++batch.completedSets;
+                publish(1,"Set finished");
+            }catch(const std::exception& error){
+                if(canceled()){batch.canceled=true;break;}
+                batch.failures.push_back(Failure(set.name,error,attemptedBudget));
+            }
         }
     }catch(const std::exception& error){batch.failures.push_back(Failure("Batch",error,resources.memoryBudgetBytes));}
     return batch;

@@ -1,7 +1,9 @@
 #include "WindowRenderer.h"
 
 #include "imgui_impl_dx11.h"
+#include "Hdr/Color.h"
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace Stack::BurstEngine {
@@ -15,7 +17,7 @@ void WindowRenderer::Initialize(HWND window)
     desc.OutputWindow = window;
     desc.SampleDesc.Count = 1;
     desc.Windowed = TRUE;
-    desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
 
     constexpr D3D_FEATURE_LEVEL levels[]{D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
     const auto create = [&](D3D_DRIVER_TYPE driver) {
@@ -23,13 +25,19 @@ void WindowRenderer::Initialize(HWND window)
             D3D11_SDK_VERSION, &desc, swapChain_.ReleaseAndGetAddressOf(), device_.ReleaseAndGetAddressOf(),
             nullptr, context_.ReleaseAndGetAddressOf());
     };
-    if (FAILED(create(D3D_DRIVER_TYPE_HARDWARE)) && FAILED(create(D3D_DRIVER_TYPE_WARP)))
-        throw std::runtime_error("Could not start the Direct3D renderer for Stack Burst.");
+    flip_ = SUCCEEDED(create(D3D_DRIVER_TYPE_HARDWARE)) || SUCCEEDED(create(D3D_DRIVER_TYPE_WARP));
+    if (!flip_) {
+        desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+        if (FAILED(create(D3D_DRIVER_TYPE_HARDWARE)) && FAILED(create(D3D_DRIVER_TYPE_WARP)))
+            throw std::runtime_error("Could not start the Direct3D renderer for Stack Burst.");
+    }
 
     Microsoft::WRL::ComPtr<IDXGIFactory> factory;
     if (SUCCEEDED(swapChain_->GetParent(IID_PPV_ARGS(&factory))))
         factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
     CreateTarget();
+    window_ = window;
+    DisplayChanged(true);
 }
 
 void WindowRenderer::CreateTarget()
@@ -52,7 +60,11 @@ void WindowRenderer::Resize(unsigned width, unsigned height)
 void WindowRenderer::Present(ImDrawData* drawData, const float* clearColor)
 {
     context_->OMSetRenderTargets(1, target_.GetAddressOf(), nullptr);
-    context_->ClearRenderTargetView(target_.Get(), clearColor);
+    if (hdr_) {
+        const float linear[]{Hdr::Linear(clearColor[0])*uiWhite_, Hdr::Linear(clearColor[1])*uiWhite_,
+                             Hdr::Linear(clearColor[2])*uiWhite_, clearColor[3]};
+        context_->ClearRenderTargetView(target_.Get(), linear);
+    } else context_->ClearRenderTargetView(target_.Get(), clearColor);
     ImGui_ImplDX11_RenderDrawData(drawData);
     if (FAILED(swapChain_->Present(1, 0)))
         throw std::runtime_error("The Stack Burst renderer lost its drawing surface.");
