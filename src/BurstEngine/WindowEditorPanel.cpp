@@ -35,7 +35,7 @@ void WindowView::LayoutPanel(WindowSession& session,const ImGuiViewport* viewpor
     } else if (look && !hadLook_) editorTab_=EditorTab::Adjustments;
     hadLook_=look;
     panel.panelOpen=available && open;
-    const bool resizeAllowed=gallery ? galleryControls_ : look && editorTab_!=EditorTab::Merge;
+    const bool resizeAllowed=gallery ? galleryControls_ && !session.Busy() : look && editorTab_==EditorTab::Adjustments;
     if (panel.galleryResizeActive && (!resizeAllowed || !panel.panelOpen || !ImGui::IsMouseDown(0))) {
         Navigation::FinishGalleryNavigatorResize(panel);
         open=panel.panelOpen;
@@ -156,7 +156,7 @@ void WindowView::DrawPanel(WindowSession& session,ID3D11Device* device) {
     ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(4);
-    const bool resizeAllowed=gallery ? galleryControls_ : hadLook_ && editorTab_!=EditorTab::Merge;
+    const bool resizeAllowed=gallery ? galleryControls_ && !session.Busy() : hadLook_ && editorTab_==EditorTab::Adjustments;
     if (resizeAllowed && (panel.panelAmount==1.f || panel.galleryResizeActive)) {
         Navigation::RenderEditorNavigatorResize(panel);
         (gallery ? galleryPanelOpen_ : projectPanelOpen_)=panel.panelOpen;

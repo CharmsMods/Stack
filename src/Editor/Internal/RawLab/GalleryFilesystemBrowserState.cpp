@@ -200,7 +200,7 @@ void GalleryFilesystemView::State::Reveal(const std::shared_ptr<State>& self) {
     if(closest)walk(walk,std::vector<std::shared_ptr<Node>>{closest});
     revealRequested=waiting;
 }
-void GalleryFilesystemView::State::Pump(const std::shared_ptr<State>& self) {
+void GalleryFilesystemView::State::Pump(const std::shared_ptr<State>& self,bool showTree) {
     if(ready.exchange(false)) {
         std::vector<Result> completed;
         {std::lock_guard<std::mutex> lock(mutex);completed.swap(results);}
@@ -235,6 +235,7 @@ void GalleryFilesystemView::State::Pump(const std::shared_ptr<State>& self) {
         }
         dirty=true;
     }
+    if(!showTree)return; // Keep tree invalidation until its pane is next visible.
     // Completion may continue an explicit reveal, but must never start one.
     if(revealRequested && dirty)Reveal(self);
     if(!dirty)return;dirty=false;rows.clear();

@@ -102,7 +102,14 @@ struct GalleryFilesystemView::State {
     std::optional<std::filesystem::path> openImage;
     float tileSize=156.f;
     Sort sort=Sort::Name;
-    bool descending=false, listView=false;
+    bool descending=false, listView=false, compactLocations=false;
+    float compactOpacity=1.f;
+    Animation::FrameTween compactTransition;
+    void ShowCompactLocations(bool show) {
+        if(compactLocations==show)return;
+        compactLocations=show;compactOpacity=.35f;compactTransition.Reset(compactOpacity);
+        motion.Stop();
+    }
     struct ScrollMotion {
         float value=0, target=0;
         Animation::FrameTween tween;
@@ -138,7 +145,7 @@ struct GalleryFilesystemView::State {
     void Request(const std::shared_ptr<State>& self,const std::shared_ptr<Node>& node);
     void Start(const std::shared_ptr<State>& self);
     void Reveal(const std::shared_ptr<State>& self);
-    void Pump(const std::shared_ptr<State>& self);
+    void Pump(const std::shared_ptr<State>& self,bool showTree);
     void Navigate(const std::filesystem::path& path);
     void FilterChanged();
     void Collapse();

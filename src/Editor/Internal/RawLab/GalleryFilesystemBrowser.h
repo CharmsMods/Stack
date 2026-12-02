@@ -51,6 +51,7 @@ protected:
 private:
     std::optional<std::filesystem::path> Render(const std::filesystem::path& current);
     std::optional<std::filesystem::path> RenderFolderMatches();
+    void RenderLocationTree(bool compact, float height, float unit, bool reduced, std::optional<std::filesystem::path>& selected);
     void RenderTiles(std::optional<std::filesystem::path>& navigate);
     void FinishGridInput();
     bool FolderDropTarget(const std::filesystem::path&, bool hovered);

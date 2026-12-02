@@ -22,6 +22,10 @@ public:
     void BeginFrame();
     void BeginHdrImage(ImDrawList*);
     void EndHdrImage(ImDrawList*);
+    // Flip-model presentation statistics for on-demand frame timing checks.
+    HRESULT PresentationStatistics(DXGI_FRAME_STATISTICS& stats) const {
+        return swapChain_ ? swapChain_->GetFrameStatistics(&stats) : E_UNEXPECTED;
+    }
     bool Occluded() const { return occluded_; }
     bool HasHdr() const { return hdr_; }
     SIZE MonitorWorkSize() const { return monitorWorkSize_; }
