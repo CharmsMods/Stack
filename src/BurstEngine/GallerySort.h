@@ -2,6 +2,7 @@
 
 #include "GalleryView.h"
 #include <unordered_map>
+#include <unordered_set>
 
 namespace Stack::RawWorkspace { enum class RawGalleryFilmstripSortMode; }
 
@@ -15,6 +16,7 @@ struct GalleryPresentation {
     std::vector<unsigned> itemIds;
     std::unordered_map<std::filesystem::path, int> positions;
     GalleryKeys sourceKeys;
+    std::size_t photoCount = 0;
     int lastOutput = -1;
     int outputCount = 0;
     void Prepare();
@@ -26,6 +28,8 @@ struct GalleryOrderEdit {
     std::shared_ptr<const GalleryPresentation> visible;
     GalleryKeys moving;
     std::size_t insertion = 0;
+    enum class Kind { Order, Group, Detach } kind = Kind::Order;
+    GalleryKeys target;
 };
 
 struct GallerySortRequest {
@@ -36,6 +40,8 @@ struct GallerySortRequest {
     std::shared_ptr<const GalleryKeys> custom;
     std::shared_ptr<const GalleryOrderEdit> edit;
     bool usePreferences=false, commitPreferences=false;
+    std::shared_ptr<const std::unordered_set<std::string>> expanded;
+    std::shared_ptr<const std::vector<GalleryKeys>> groups;
 };
 
 struct GallerySortResult {

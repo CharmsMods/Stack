@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace Stack::BurstEngine {
 namespace {
@@ -47,16 +48,19 @@ void GalleryView::State::DrawCard(ThumbnailCache& cache, int index, ImVec2 tile,
     ImGui::InvisibleButton("##photo", tile);
     const ImRect bounds(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
     const bool hovered = ImGui::IsItemHovered();
-    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    const bool clicked = hovered && !folderBusy && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    if (clicked) {
         ImGui::SetWindowFocus();
         const auto& io = ImGui::GetIO();
-        if (CustomOrder() && selected.size() > 1 && selected.count(index) && !io.KeyShift && !io.KeyCtrl) {
+        if (selectedSources.size() > 1 && selected.count(index) && !io.KeyShift && !io.KeyCtrl) {
             focus = index;
             collapseOnRelease = index;
         } else Select(index, io.KeyShift, io.KeyCtrl);
         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) Activate(index);
     }
-    if (CustomOrder() && !folderBusy) DragCard(index, bounds.Min, bounds.Max);
+    if (catalog && !folderBusy) CardMenu(index);
+    if (!catalog && collapseOnRelease == index && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && hovered)
+        Select(index, false, false);
     const float unit = ImGui::GetFontSize() / 16.f;
     ImRect area(bounds.Min, {bounds.Max.x, bounds.Min.y + imageHeight});
     if (labels) area.Expand(-4.f * unit);
@@ -72,8 +76,22 @@ void GalleryView::State::DrawCard(ThumbnailCache& cache, int index, ImVec2 tile,
         draw->AddText({center.x - size.x * .5f, center.y - size.y * .5f},
             ImGui::GetColorU32(ImGuiCol_TextDisabled), role);
     }
+    if (catalog) ObserveCard(index, bounds.Min, bounds.Max, image.Min, image.Max, thumb, clicked);
+    if (drag.active && selected.count(index))
+        ImGui::GetWindowDrawList()->AddRectFilled(image.Min, image.Max, IM_COL32(0,0,0,85));
     RawGallerySelectionVisuals::DrawTileSelection(ImGui::GetWindowDrawList(), bounds.Min, bounds.Max,
         selected.count(index) != 0, focus == index, hovered, 0, !labels, false, 0.f, &image.Min, &image.Max);
+    if (item.group) {
+        char caption[64];
+        std::snprintf(caption, sizeof(caption), item.expandedMember ? "In group of %zu" : "Group of %zu",
+            item.group->members.size());
+        const ImVec2 pos(bounds.Min.x + 4.f*unit, bounds.Min.y + 4.f*unit);
+        const auto size = ImGui::CalcTextSize(caption);
+        auto* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(pos, {pos.x + size.x + 8.f*unit, pos.y + size.y + 4.f*unit},
+            IM_COL32(15,16,20,220), 3.f*unit);
+        draw->AddText({pos.x + 4.f*unit, pos.y + 2.f*unit}, IM_COL32_WHITE, caption);
+    }
     if (labels) {
         const float y = bounds.Min.y + imageHeight + 2.f * unit;
         const float line = ImGui::GetTextLineHeight();
@@ -81,9 +99,11 @@ void GalleryView::State::DrawCard(ThumbnailCache& cache, int index, ImVec2 tile,
         const auto* detail=item.sourceFolder.empty() ? (item.finished ? "Output" : "Source") : item.sourceFolder.c_str();
         Caption({{bounds.Min.x + 2.f * unit, y + line}, bounds.Max}, detail, ImGuiCol_TextDisabled);
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+    if (!drag.active && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
         ImGui::BeginTooltip();
         ImGui::TextUnformatted(item.label.c_str());
+        if (item.group && !item.expandedMember) ImGui::TextDisabled("Double-click to expand");
+        if (catalog) ImGui::TextDisabled("Right-click for actions");
         ImGui::EndTooltip();
     }
     ImGui::PopID();
@@ -132,9 +152,12 @@ void GalleryView::State::DrawGrid(ThumbnailCache& cache) {
             reveal = false;
             redrawOnce = true;
         }
+        if (catalog) GridMarquee(origin, tile, {tile.x + gap, stride}, columns, int(items.size()));
         const auto visible = ComputeGalleryVisibleRange(rows, tile.y, rowGap, origin.y, clip.Min.y, clip.Max.y, 0);
         SubmitGalleryGrid(int(items.size()), columns, tile, gap, visible,
             [&](int index) { DrawCard(cache, index, tile, imageHeight, true); });
+        if (marquee.active) DrawMarquee(origin);
+        if (drag.active) ProbeInsertionGap(origin, tile, {tile.x + gap, stride}, columns, int(items.size()));
     } else {
         reveal = false;
     }
@@ -223,6 +246,7 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache) {
             ImGui::SetCursorScreenPos({origin + i * stride, start.y});
             DrawCard(cache, i, tile, h, false);
         }
+        if (drag.active) ProbeInsertionGap({origin,start.y},tile,{stride,tile.y},int(items.size()),int(items.size()));
         ImGui::SetCursorScreenPos(start);
         ImGui::Dummy({std::max(1.f, size.x), std::max(1.f, size.y)});
     } else {

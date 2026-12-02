@@ -54,6 +54,7 @@ SavedGalleryOrder Read(const Location& location){
         throw std::runtime_error("Saved folder order could not be read.");
     SavedGalleryOrder result;
     result.mode=grouping.sortMode;
+    if(!grouping.stacks.empty())result.groups=std::make_shared<const std::vector<GalleryKeys>>(std::move(grouping.stacks));
     if(!grouping.manualSourceOrder.empty())
         result.custom=std::make_shared<const GalleryKeys>(std::move(grouping.manualSourceOrder));
     return result;
@@ -66,13 +67,39 @@ SavedGalleryOrder ReadGalleryOrder(const fs::path& root){
     return Read(location);
 }
 
-SavedGalleryOrder WriteGalleryOrder(const fs::path& root,GalleryOrder mode,const GalleryOrderChange& change){
+void ApplyGalleryGroupEdit(SavedGalleryOrder& saved, const GalleryOrderEdit& edit) {
+    // One bulk membership edit, including Ctrl+A on large folders. Unselected
+    // members of a previously expanded group keep their relative order.
+    std::unordered_set<std::string> affected;
+    GalleryKeys combined;
+    for (const auto* keys : {&edit.target, &edit.moving})
+        for (const auto& key : *keys)
+            if (affected.insert(key).second) combined.push_back(key);
+    if (affected.empty() || (edit.kind == GalleryOrderEdit::Kind::Group && combined.size() < 2)) return;
+    auto groups = std::make_shared<std::vector<GalleryKeys>>();
+    if (saved.groups) {
+        for (const auto& previous : *saved.groups) {
+            GalleryKeys kept;
+            for (const auto& member : previous)
+                if (!affected.count(member)) kept.push_back(member);
+            if (kept.size() > 1) groups->push_back(std::move(kept));
+        }
+    }
+    if (edit.kind == GalleryOrderEdit::Kind::Group) groups->push_back(std::move(combined));
+    saved.groups = std::move(groups);
+}
+
+SavedGalleryOrder WriteGalleryOrder(const fs::path& root,GalleryOrder mode,const GalleryOrderChange& change,
+                                    const GalleryOrderEdit* groupingEdit){
     const Location location(root);
     const RootLock lock(location);
     auto saved=Read(location);
+    if(groupingEdit)mode=saved.mode; // A group edit does not change the folder sort setting.
     const auto custom=change?change(saved.custom):saved.custom;
-    if(saved.mode==mode&&(custom==saved.custom||(custom&&saved.custom&&*custom==*saved.custom)))return saved;
+    if(!groupingEdit&&saved.mode==mode&&(custom==saved.custom||(custom&&saved.custom&&*custom==*saved.custom)))return saved;
     RawWorkspace::RawGalleryManualGrouping grouping;
+    if(groupingEdit)ApplyGalleryGroupEdit(saved,*groupingEdit);
+    if(saved.groups)grouping.stacks=*saved.groups;
     grouping.sortMode=mode;
     if(custom)grouping.manualSourceOrder=*custom;
     const auto bytes=Json{{"version",1},{"root",location.rootKey},
@@ -91,6 +118,8 @@ SavedGalleryOrder WriteGalleryOrder(const fs::path& root,GalleryOrder mode,const
         std::error_code ignored;fs::remove(temporary,ignored);
         throw;
     }
-    return {mode,custom};
+    saved.custom=custom;
+    saved.mode=mode;
+    return saved;
 }
 }

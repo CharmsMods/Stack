@@ -15,11 +15,25 @@ class ThumbnailCache;
 struct FolderGalleryResult;
 enum class GalleryMode { Grid, Filmstrip };
 
+enum class GalleryAction { None, Group, Merge, Export, NewFolder, Trash };
+struct GalleryActionEvent {
+    GalleryAction action;
+    std::vector<std::filesystem::path> paths;
+};
+
+struct GalleryManualStack {
+    std::string key;
+    std::vector<std::filesystem::path> members;
+};
+
 struct GalleryItem {
     std::filesystem::path path;
     std::string label;
     bool finished = false;
     std::string sourceFolder;
+    std::shared_ptr<const GalleryManualStack> group;
+    bool expandedMember = false;
+    std::size_t PhotoCount() const { return group && !expandedMember ? group->members.size() : 1; }
 };
 
 // Own one view per open project. Supply a snapshot when its files change.
@@ -49,9 +63,12 @@ public:
     std::size_t SelectedCount() const;
     std::vector<std::filesystem::path> SelectedPaths(bool sourcesOnly=false) const;
 
+    std::optional<GalleryActionEvent> TakeAction();
+    void CancelInteraction();
+
     // Fills the current region. An activated finished file is returned for
     // the window to reveal. Source activation opens the fitted preview here.
-    std::optional<std::filesystem::path> Draw(ThumbnailCache& thumbnails);
+    std::optional<std::filesystem::path> Draw(ThumbnailCache& thumbnails, const char* emptyMessage = nullptr);
 
 private:
     struct State;

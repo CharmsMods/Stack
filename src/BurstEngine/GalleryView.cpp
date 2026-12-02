@@ -27,9 +27,10 @@ void GalleryView::State::Adopt(std::shared_ptr<const GalleryPresentation> next) 
         return found == next->positions.end() ? -1 : found->second;
     };
     std::set<int> retained;
-    for (int i : selected) {
-        const int j = remap(i);
-        if (j >= 0) retained.insert(j);
+    for (auto it = selectedSources.begin(); it != selectedSources.end();) {
+        const auto found = next->positions.find(*it);
+        if (found == next->positions.end()) it = selectedSources.erase(it);
+        else { retained.insert(found->second); ++it; }
     }
     selected = std::move(retained);
     const int oldFocus = focus;
@@ -37,6 +38,7 @@ void GalleryView::State::Adopt(std::shared_ptr<const GalleryPresentation> next) 
     anchor = remap(anchor);
     auto previous = std::exchange(display, std::move(next));
     if (sorter) sorter->Retire(std::move(previous));
+    if (display->items.empty()) ResetInput();
     gridChanged = true;
     collapseOnRelease = -1;
     if (focus < 0 && !display->items.empty()) focus = std::clamp(oldFocus, 0, int(display->items.size()) - 1);
@@ -59,31 +61,28 @@ void GalleryView::State::SetMode(GalleryMode target) {
 }
 void GalleryView::SetMode(GalleryMode mode) { state_->interacted = true; state_->SetMode(mode); }
 GalleryMode GalleryView::Mode() const { return state_->mode; }
-std::size_t GalleryView::SelectedCount() const { return state_->folderBusy ? 0 : state_->selected.size(); }
+std::size_t GalleryView::SelectedCount() const { return state_->selectedSources.size(); }
 bool GalleryView::FocusSource(const std::filesystem::path& path) {
     auto& s = *state_;
     if (s.folderBusy) return false;
     const auto found = s.display->positions.find(path);
     if (found == s.display->positions.end() || s.display->items[found->second].finished) return false;
-    s.Select(found->second, false, false);
+    const auto& item = s.display->items[found->second];
+    if (item.group && !item.expandedMember) {
+        s.pendingSourceFocus = path;
+        s.ToggleGroup(found->second);
+    } else s.Select(found->second, false, false);
     s.SetMode(GalleryMode::Filmstrip);
     s.reveal = true;
     return true;
 }
 bool GalleryView::Animating() const {
-    return state_->focusNext || state_->reveal || state_->redrawOnce ||
+    return state_->focusNext || state_->reveal || state_->redrawOnce || state_->row.Animating() || state_->drag.settling ||
         (state_->mode == GalleryMode::Filmstrip && state_->strip.glide.Active());
 }
 
 std::vector<std::filesystem::path> GalleryView::SelectedPaths(bool sourcesOnly) const {
-    std::vector<std::filesystem::path> paths;
-    if (state_->folderBusy) return paths;
-    paths.reserve(state_->selected.size());
-    for (int i : state_->selected) {
-        const auto& item = state_->display->items[i];
-        if (!sourcesOnly || !item.finished) paths.push_back(item.path);
-    }
-    return paths;
+    return state_->Paths(sourcesOnly);
 }
 
 void GalleryView::State::Select(int index, bool extend, bool toggle) {
@@ -91,12 +90,12 @@ void GalleryView::State::Select(int index, bool extend, bool toggle) {
     if (index < 0 || index >= int(items.size())) return;
     interacted = true;
     if (extend && anchor >= 0) {
-        if (!toggle) selected.clear();
+        if (!toggle) ClearSelection();
         for (int i = std::min(index, anchor); i <= std::max(index, anchor); ++i)
-            selected.insert(i);
+            SelectCard(i, true);
     } else {
-        if (!toggle) selected.clear();
-        if (!toggle || !selected.erase(index)) selected.insert(index);
+        if (!toggle) ClearSelection();
+        SelectCard(index, !toggle || !selected.count(index));
         anchor = index;
     }
     focus = index;
@@ -105,6 +104,7 @@ void GalleryView::State::Select(int index, bool extend, bool toggle) {
 void GalleryView::State::Activate(int index) {
     const auto& items = display->items;
     if (index < 0 || index >= int(items.size())) return;
+    if (items[index].group && !items[index].expandedMember) { ToggleGroup(index); return; }
     if (items[index].finished) {
         activated = items[index].path;
     } else {
@@ -119,18 +119,22 @@ void GalleryView::State::Keys(int columns, int page) {
     if (modeButtonFrame == ImGui::GetFrameCount() ||
         !ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) || io.WantTextInput ||
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) ||
-        items.empty() || folderBusy) return;
+        items.empty() || folderBusy || PointerBusy() || drag.settling) return;
+    if (catalog && ImGui::IsKeyPressed(ImGuiKey_Menu, false)) {
+        menuIndex = focus;
+        if (focus >= 0 && !selected.count(focus)) Select(focus, false, false);
+        return;
+    }
     if (io.KeyAlt && CustomOrder() && !selected.empty()) {
         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) && *selected.begin() > 0)
-            MoveSelection(std::size_t(*selected.begin() - 1));
+            MoveSelection(std::size_t(*selected.begin() - 1), Paths());
         else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow) && *selected.rbegin() + 1 < int(items.size()))
-            MoveSelection(std::size_t(*selected.rbegin() + 2));
+            MoveSelection(std::size_t(*selected.rbegin() + 2), Paths());
         return;
     }
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false)) {
         interacted = true;
-        selected.clear();
-        for (int i = 0; i < int(items.size()); ++i) selected.insert(selected.end(), i);
+        for (int i = 0; i < int(items.size()); ++i) SelectCard(i, true);
         return;
     }
     if (ImGui::IsKeyPressed(ImGuiKey_Enter, false)) { Activate(focus); return; }
@@ -159,10 +163,13 @@ void GalleryView::State::Keys(int columns, int page) {
     reveal = true;
 }
 
-std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache) {
+std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache, const char* emptyMessage) {
     auto& s = *state_;
+    if (s.lastFrame != ImGui::GetFrameCount() - 1) s.ResetInput();
+    s.lastFrame = ImGui::GetFrameCount();
     UpdateFolder();
     s.redrawOnce = false;
+    s.BeginInput();
     ImGui::PushID(&s);
     const auto choose = [&](GalleryMode mode) {
         s.interacted = true;
@@ -189,7 +196,7 @@ std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache) {
         s.ViewOptions(unit);
         if (separateOptions) bottom = ImGui::GetItemRectMax().y;
     }
-    if (!s.folderBusy && !s.selected.empty()) {
+    if (s.catalog || !s.selected.empty()) {
         const float countLeft=left+width+12*unit;
         if(origin.x+available-countLeft>=110*unit)
             ImGui::SetCursorScreenPos({countLeft,origin.y+(36*unit-ImGui::GetTextLineHeight())*.5f});
@@ -197,19 +204,32 @@ std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache) {
             ImGui::SetCursorScreenPos({origin.x,bottom+4*unit});
             bottom+=ImGui::GetTextLineHeight()+4*unit;
         }
-        ImGui::TextDisabled("%zu selected",s.selected.size());
+        ImGui::TextDisabled("%zu selected", s.selectedSources.size());
     }
     ImGui::SetCursorScreenPos({origin.x,bottom+8*unit});
     if(!s.preferenceWarning.empty())ImGui::TextWrapped("%s",s.preferenceWarning.c_str());
     if ((s.folderBusy && s.hideWhileSorting) || !s.sortError.empty() || s.display->items.empty()) {
         if (!s.sortError.empty()) ImGui::TextWrapped("%s",s.sortError.c_str());
-        else ImGui::TextDisabled("%s",s.folderBusy ? "Organizing images…" : s.catalog ? "No images in this folder." : "No project images.");
+        else ImGui::TextDisabled("%s",s.folderBusy ? "Organizing images…" : emptyMessage ? emptyMessage : s.catalog ? "No images in this folder." : "No project images.");
         s.reveal = s.focusNext = false;
     } else {
-        ImGui::BeginDisabled(s.folderBusy);
+        const auto canvas = ImGui::GetCursorScreenPos();
+        const auto height = ImGui::GetContentRegionAvail().y;
+        ImGui::BeginDisabled(s.folderBusy && !s.PointerBusy());
         if (s.mode == GalleryMode::Grid) s.DrawGrid(cache);
         else s.DrawFilmstrip(cache);
         ImGui::EndDisabled();
+        if (s.catalog) {
+            s.FinishDrag({canvas.x, canvas.y + std::min(8.f*unit, std::max(0.f,height-64.f*unit))}, available);
+            if (s.menuIndex >= 0) {
+                ImGui::OpenPopup("##capture-menu");
+                s.menuIndex = -1;
+            }
+            if (ImGui::BeginPopup("##capture-menu")) {
+                s.SelectionMenu(s.focus);
+                ImGui::EndPopup();
+            }
+        } else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) s.collapseOnRelease = -1;
     }
     ImGui::PopID();
     return std::exchange(s.activated, std::nullopt);

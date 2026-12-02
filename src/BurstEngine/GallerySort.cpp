@@ -28,13 +28,22 @@ bool VisibleFolder(const std::filesystem::path& parent, const GallerySortRequest
 std::shared_ptr<const GalleryKeys> ApplyEdit(const GallerySortRequest& request,
                                              const GalleryKeys& catalogKeys) {
     const auto& edit = *request.edit;
-    const auto& visible = edit.visible->sourceKeys;
+    std::vector<RawGallerySimilarityStack> slots;
+    GalleryKeys visible;
+    const auto& root = request.catalog->root;
+    for (std::size_t i = 0; i < edit.visible->items.size(); ++i) {
+        const auto& item = edit.visible->items[i];
+        RawGallerySimilarityStack slot;
+        if (item.group && !item.expandedMember) {
+            for (const auto& path : item.group->members)
+                slot.sourceKeys.push_back(path.lexically_relative(root).generic_u8string());
+        } else slot.sourceKeys.push_back(edit.visible->sourceKeys[i]);
+        visible.insert(visible.end(), slot.sourceKeys.begin(), slot.sourceKeys.end());
+        slots.push_back(std::move(slot));
+    }
     auto order = NormalizeRawGalleryManualSourceOrder(request.custom ? *request.custom : visible, catalogKeys);
     if (!edit.moving.empty()) {
-        std::vector<RawGallerySimilarityStack> stacks;
-        stacks.reserve(visible.size());
-        for (const auto& key : visible) stacks.push_back({{}, stacks.size(), {key}});
-        const auto reordered = ReorderRawGalleryManualSourceOrder(stacks, edit.moving, edit.insertion, visible);
+        const auto reordered = ReorderRawGalleryManualSourceOrder(slots, edit.moving, edit.insertion, visible);
         const std::unordered_set<std::string> visibleKeys(visible.begin(), visible.end());
         const std::unordered_set<std::string> present(order.begin(), order.end());
         auto next = reordered.begin();
@@ -81,11 +90,47 @@ GallerySortResult Build(const GallerySortRequest& request, const std::function<b
     display->sourceKeys.reserve(stacks.size());
     const auto rootLabel=request.catalog->root.filename().empty() ? request.catalog->root.u8string() :
         request.catalog->root.filename().u8string();
+    // A scoped folder cannot implicitly select a hidden sibling. Project a
+    // stack only when its complete membership is in this catalog scope.
+    std::unordered_map<std::string, std::shared_ptr<GalleryManualStack>> byMember;
+    if (request.groups && !request.groups->empty()) {
+        std::unordered_map<std::string, std::size_t> visible;
+        for (const auto& source : sources) visible.emplace(source.sourceKey, source.catalogIndex);
+        for (const auto& keys : *request.groups) {
+            if (obsolete()) return {};
+            auto group = std::make_shared<GalleryManualStack>();
+            for (const auto& key : keys) {
+                auto found = visible.find(key);
+                if (found == visible.end() || byMember.count(key)) break;
+                group->members.push_back(entries[found->second].path);
+            }
+            if (keys.size() < 2 || group->members.size() != keys.size()) continue;
+            group->key = keys.front();
+            for (const auto& key : keys) byMember.emplace(key, group);
+        }
+    }
+    std::unordered_set<const GalleryManualStack*> emitted;
+    auto append = [&](const std::filesystem::path& path,
+                      std::shared_ptr<const GalleryManualStack> group, bool expanded) {
+        auto relative = path.lexically_relative(request.catalog->root);
+        auto folder = relative.parent_path().generic_u8string();
+        display->items.push_back({path, relative.filename().u8string(), false,
+            folder.empty() ? rootLabel : std::move(folder), std::move(group), expanded});
+        display->sourceKeys.push_back(relative.generic_u8string());
+    };
     for (auto& stack : stacks) {
         const auto& file = entries[stack.anchorCatalogIndex];
-        display->items.push_back({file.path, file.relativePath.filename().u8string(), false,
-            stack.folderKey.empty() ? rootLabel : std::move(stack.folderKey)});
-        display->sourceKeys.push_back(std::move(stack.sourceKeys.front()));
+        const auto found = byMember.find(stack.sourceKeys.front());
+        if (found == byMember.end()) {
+            display->items.push_back({file.path, file.relativePath.filename().u8string(), false,
+                stack.folderKey.empty() ? rootLabel : std::move(stack.folderKey)});
+            display->sourceKeys.push_back(std::move(stack.sourceKeys.front()));
+        } else if (emitted.insert(found->second.get()).second) {
+            const auto& group = found->second;
+            if (request.expanded && request.expanded->count(group->key)) {
+                for (const auto& path : group->members) append(path, group, true);
+            } else append(group->members.front(), group, false);
+        }
     }
     display->Prepare();
     return {std::move(display), custom};
@@ -99,7 +144,10 @@ void GalleryPresentation::Prepare() {
         auto& item = items[i];
         if (item.label.empty()) item.label = item.path.filename().u8string();
         itemIds.push_back(static_cast<unsigned>(std::filesystem::hash_value(item.path)));
-        positions.emplace(item.path, i);
+        photoCount += item.PhotoCount();
+        if (item.group && !item.expandedMember) {
+            for (const auto& path : item.group->members) positions.emplace(path, i);
+        } else positions.emplace(item.path, i);
         if (item.finished) { lastOutput = i; ++outputCount; }
     }
 }
@@ -130,7 +178,8 @@ struct GallerySort::Worker {
     void Commit(GallerySortRequest& work) {
         LoadPreference(*work.catalog);
         GalleryOrderChange manual;
-        if(work.edit){
+        const auto* grouping = work.edit && work.edit->kind != GalleryOrderEdit::Kind::Order ? work.edit.get() : nullptr;
+        if(work.edit && !grouping){
             manual=[&](std::shared_ptr<const GalleryKeys> previous){
                 if(work.edit->moving.empty()&&previous)return previous;
                 work.custom=std::move(previous);
@@ -140,10 +189,11 @@ struct GallerySort::Worker {
                 return ApplyEdit(work,keys);
             };
         }
-        try{preference=WriteGalleryOrder(work.catalog->root,work.order,manual);}
+        try{preference=WriteGalleryOrder(work.catalog->root,work.order,manual,grouping);}
         catch(const std::exception& error){
             // Keep this session usable if local settings storage is read-only.
             preference.mode=work.order;
+            if(grouping)ApplyGalleryGroupEdit(preference,*grouping);
             if(manual)preference.custom=manual(preference.custom);
             preference.warning="Folder order applies for this session. "+std::string(error.what());
         }
@@ -177,6 +227,7 @@ struct GallerySort::Worker {
                         LoadPreference(*work->catalog);
                         work->order=preference.mode;
                         work->custom=preference.custom;
+                        work->groups=preference.groups;
                         work->edit.reset();
                     }
                     result = Build(*work, [&] { return generation.load() != token; });
