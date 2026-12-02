@@ -4,6 +4,7 @@
 #include "WindowSession.h"
 #include "WindowStyle.h"
 #include <imgui.h>
+#include <algorithm>
 
 namespace Stack::BurstEngine {
 void FolderWorkspace::SetWake(std::function<void()> wake)
@@ -18,13 +19,75 @@ void FolderWorkspace::Open(std::filesystem::path path)
     gallery_.CancelInteraction();
     restoring_=false;
     focusPath_.clear();
+    pickedPaths_.clear();
+    chooseExternalAction_=false;
     focusMessage_.clear();
+    recentMerge_=0;
     pendingPath_=std::move(path);
     generation_=catalog_.Open(pendingPath_);
 }
 
+void FolderWorkspace::OpenCaptures(std::vector<std::filesystem::path> paths) {
+    // Same-folder picks share the regular Gallery. A search spanning unrelated
+    // folders should neither recursively scan a common drive nor discover sets on open.
+    if (paths.empty()) return;
+    gallery_.CancelInteraction();
+    focusPath_.clear();
+    pickedPaths_.clear();
+    chooseExternalAction_=false;
+    focusMessage_.clear();
+    if (pendingPath_.empty() && gallery_.SelectSources(paths)) return;
+    const auto parent=paths.front().parent_path();
+    const bool oneFolder=std::all_of(paths.begin(),paths.end(),[&](const auto& path) {
+        return CompareStringOrdinal(parent.c_str(),-1,path.parent_path().c_str(),-1,TRUE)==CSTR_EQUAL;
+    });
+    if (oneFolder) {
+        Open(parent);
+    } else {
+        if (!pendingPath_.empty() || restoring_) {
+            catalog_.Cancel();
+            pendingPath_.clear();
+            restoring_=false;
+        }
+        chooseExternalAction_=true;
+    }
+    pickedPaths_=std::move(paths);
+}
+
+FolderAction FolderWorkspace::DrawExternalSelection(WindowSession& session) {
+    if (!chooseExternalAction_ || pickedPaths_.empty()) return FolderAction::None;
+    constexpr auto title="Open selected captures";
+    if (!ImGui::IsPopupOpen(title)) {
+        if (ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel))
+            return FolderAction::None;
+        ImGui::OpenPopup(title);
+    }
+    const auto width=std::min(430.f*ImGui::GetStyle().FontScaleDpi,ImGui::GetMainViewport()->WorkSize.x*.94f);
+    ImGui::SetNextWindowSize({width,0},ImGuiCond_Appearing);
+    FolderAction result=FolderAction::None;
+    if (ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped("The current gallery cannot show all %zu picked captures together.",pickedPaths_.size());
+        if (ImGui::Button("Merge as one burst")) {
+            Merge(session,std::move(pickedPaths_));
+            chooseExternalAction_=false;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Detect bursts")) {
+            session.Select(std::move(pickedPaths_));
+            result=FolderAction::ShowProject;
+            chooseExternalAction_=false;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape,false)) chooseExternalAction_=false;
+        if (!chooseExternalAction_) { pickedPaths_.clear(); ImGui::CloseCurrentPopup(); }
+        ImGui::EndPopup();
+    }
+    return result;
+}
+
 void FolderWorkspace::Restore() {
     restoring_=true;
+    pickedModeDuringRestore_=false;
     generation_=catalog_.RestoreLastLocation();
 }
 
@@ -44,11 +107,6 @@ void FolderWorkspace::Merge(WindowSession& session, std::vector<std::filesystem:
     focusMessage_.clear();
 }
 
-const std::filesystem::path& FolderWorkspace::Root() const
-{
-    return snapshot_ ? snapshot_->root : pendingPath_;
-}
-
 std::optional<std::filesystem::path> FolderWorkspace::Update()
 {
     const auto refresh=files_.TakeRefreshRoot();
@@ -58,7 +116,7 @@ std::optional<std::filesystem::path> FolderWorkspace::Update()
     const bool restore=restoring_;
     restoring_=false;
     pendingPath_.clear();
-    if (restore && result->restoredFilmstrip)
+    if (restore && !pickedModeDuringRestore_ && result->restoredFilmstrip)
         gallery_.SetMode(*result->restoredFilmstrip ? GalleryMode::Filmstrip : GalleryMode::Grid);
     if (result->root.empty()) return {};
     if (result->regularFile) {
@@ -71,9 +129,9 @@ std::optional<std::filesystem::path> FolderWorkspace::Update()
     snapshot_=std::make_shared<FolderGalleryResult>(std::move(*result));
     scope_.SetCatalog(*snapshot_);
     if (restore) scope_.RestoreScope(snapshot_->restoredScope);
-    if (!focusPath_.empty()) scope_.SelectRoot();
+    if (!focusPath_.empty() || (!pickedPaths_.empty() && !chooseExternalAction_)) scope_.SelectRoot();
     gallery_.SetFolderItems(snapshot_,scope_.RelativeFolder());
-    if (newLocation && !restore) RememberLocation();
+    if ((newLocation && !restore) || (restore && pickedModeDuringRestore_)) RememberLocation();
     return {};
 }
 
@@ -109,8 +167,17 @@ FolderAction FolderWorkspace::Draw(WindowSession& session, ThumbnailCache& thumb
         ImGui::TextDisabled("Reading folder…");
     } else if (!snapshot_) {
         gallery_.Draw(thumbnails,restoring_ ? "Opening Gallery…" : "Open Explorer or drop a folder to browse your captures.");
+        if (recentMerge_ && session.SelectedId()==recentMerge_) ImGui::TextDisabled("%s",session.State().status.c_str());
     } else {
-        if (!focusPath_.empty()) {
+        if (pendingPath_.empty() && !pickedPaths_.empty() && !chooseExternalAction_) {
+            gallery_.UpdateFolder();
+            if (!gallery_.FolderBusy()) {
+                if (gallery_.SelectSources(pickedPaths_)) pickedPaths_.clear();
+                // The first published listing already contains every path. Later snapshots enrich metadata.
+                else chooseExternalAction_=true;
+            }
+        }
+        if (pendingPath_.empty() && !focusPath_.empty()) {
             gallery_.UpdateFolder();
             if (!gallery_.FolderBusy()) {
                 if (gallery_.FocusSource(focusPath_)) focusPath_.clear();
@@ -126,7 +193,7 @@ FolderAction FolderWorkspace::Draw(WindowSession& session, ThumbnailCache& thumb
         if (ImGui::BeginChild("##source-gallery",{0,-footer},ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar))
             gallery_.Draw(thumbnails);
         ImGui::EndChild();
-        if (auto event=gallery_.TakeAction(); event && !refreshing) {
+        if (auto event=gallery_.TakeAction()) {
             switch(event->action) {
             case GalleryAction::Merge: Merge(session,std::move(event->paths)); break;
             case GalleryAction::NewFolder:
@@ -173,11 +240,17 @@ FolderAction FolderWorkspace::Draw(WindowSession& session, ThumbnailCache& thumb
         ImGui::SameLine();
         models.DrawAlignment();
     }
-    if (gallery_.Mode()!=initialMode) RememberLocation();
-    if (const auto id=files_.Draw(session,editorBusy)) {
-        session.SelectProject(id);
-        action=FolderAction::ExportProject;
+    if (gallery_.Mode()!=initialMode) {
+        if (restoring_) pickedModeDuringRestore_=true;
+        else RememberLocation();
     }
+    if (!gallery_.SettlingDrop()) {
+        if (const auto id=files_.Draw(session,editorBusy)) {
+            session.SelectProject(id);
+            action=FolderAction::ExportProject;
+        }
+    }
+    if (const auto picked=DrawExternalSelection(session); picked!=FolderAction::None) action=picked;
     if (models.DrawDenoise(session)) action=FolderAction::ShowProject;
     if (!notice.empty()) ImGui::TextWrapped("%s",notice.c_str());
     return action;

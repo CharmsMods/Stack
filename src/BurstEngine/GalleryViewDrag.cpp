@@ -37,6 +37,8 @@ void GalleryView::State::BeginInput() {
         return;
     }
     if (PointerBusy() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        // Consume Escape for this pointer gesture, including when reduced motion snaps it closed.
+        keysHandledFrame = ImGui::GetFrameCount();
         if (drag.active && !reducedMotion) {
             drag.active = false;
             drag.settling = true;
@@ -115,7 +117,7 @@ void GalleryView::State::ObserveCard(int index, ImVec2 lo, ImVec2 hi, ImVec2 pho
 }
 
 void GalleryView::State::FinishDrag(ImVec2 start, float width) {
-    const auto intent = row.Draw(start, width, drag.active, reducedMotion);
+    const auto intent = row.Draw(start, width, drag.active, drag.total, reducedMotion);
     if (!drag.active && !drag.settling) {
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
             collapseOnRelease = -1;
@@ -132,7 +134,7 @@ void GalleryView::State::FinishDrag(ImVec2 start, float width) {
         const auto color = ImGui::GetColorU32(ImGuiCol_NavCursor);
         if (drag.insertion >= 0) draw->AddLine(drag.targetMin, drag.targetMax, color, 3.f*unit);
         else {
-            draw->AddRect(drag.targetMin, drag.targetMax, color, 3.f*unit, 0, 2.f*unit);
+            draw->AddRect(drag.targetMin, drag.targetMax, color, 3.f*unit, 2.f*unit);
             char label[64];
             std::snprintf(label, sizeof(label), "Group %zu photos", drag.unionCount);
             const auto size = ImGui::CalcTextSize(label);
@@ -146,6 +148,8 @@ void GalleryView::State::FinishDrag(ImVec2 start, float width) {
     if (drag.active) {
         drag.center = {pointer.x + (0.5f-drag.grabFraction.x)*78.f*unit,
                        pointer.y + (0.5f-drag.grabFraction.y)*58.f*unit};
+        // Leave the icon and its label visible while aiming, including when grabbed near a tile edge.
+        if (overRow) drag.center.y = std::max(drag.center.y, start.y+95.f*unit);
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
             if (intent != GalleryAction::None) {
                 Dispatch(intent, std::move(drag.paths));

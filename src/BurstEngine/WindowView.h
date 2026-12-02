@@ -31,7 +31,9 @@ public:
     bool NeedsModelRefresh() const { return models_.NeedsStatusRefresh(); }
     const std::vector<std::filesystem::path>& ActionPaths() const { return actionPaths_; }
     void OpenPaths(WindowSession&,std::vector<std::filesystem::path> paths);
+    void OpenPickedPaths(WindowSession&,std::vector<std::filesystem::path> paths);
     bool MovingFiles() const { return folder_.MovingFiles(); }
+    bool HasFileDialog() const { return folder_.HasFileDialog(); }
     void HideGallery() { folder_.Hide(); }
     bool EditorBusy() const {return editor_.Busy();}
     bool EditorSaving() const {return editor_.Saving();}

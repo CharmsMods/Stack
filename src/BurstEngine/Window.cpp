@@ -354,9 +354,9 @@ void WindowHost::FinishExit()
 void WindowHost::OnFilesDropped(HDROP drop)
 {
     if (exitPending_) { DragFinish(drop); return; }
-    if (view_->MovingFiles()) {
+    if (view_->HasFileDialog()) {
         DragFinish(drop);
-        notice_="Finish the current file move, then drop the files again.";
+        notice_="Finish the current file action, then drop the files again.";
         redraw_=true;
         return;
     }
@@ -364,7 +364,7 @@ void WindowHost::OnFilesDropped(HDROP drop)
         auto paths = DroppedPaths(drop);
         if (!paths.empty()) {
             notice_.clear();
-            view_->OpenPaths(session_,std::move(paths));
+            view_->OpenPickedPaths(session_,std::move(paths));
             UpdateTrayIcon();
         }
     } catch (const std::exception& error) {
@@ -559,6 +559,7 @@ LRESULT WindowHost::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
     case WM_SIZE:
         maximized_ = wParam == SIZE_MAXIMIZED;
         minimized_ = wParam == SIZE_MINIMIZED;
+        if (minimized_ && view_) view_->HideGallery();
         if (!minimized_) {
             resizeWidth_ = LOWORD(lParam);
             resizeHeight_ = HIWORD(lParam);

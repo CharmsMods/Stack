@@ -23,7 +23,7 @@ void Glyph(ImDrawList& draw, GalleryAction action, ImVec2 center, float size, Im
     };
     switch (action) {
     case GalleryAction::Group:
-        draw.AddRect(point(-.26f,-.22f), point(.47f,.43f), color, size*.09f, 0, size*.08f);
+        draw.AddRect(point(-.26f,-.22f), point(.47f,.43f), color, size*.09f, size*.08f);
         line(-.46f,.19f,-.46f,-.43f);
         line(-.46f,-.43f,.25f,-.43f);
         break;
@@ -59,7 +59,8 @@ void GalleryActionRow::Reset() {
     for (auto& channel : emphasis_) channel.Reset(0.f);
 }
 
-GalleryAction GalleryActionRow::Draw(ImVec2 topLeft, float availableWidth, bool dragging, bool reducedMotion) {
+GalleryAction GalleryActionRow::Draw(ImVec2 topLeft, float availableWidth, bool dragging,
+                                     std::size_t photoCount, bool reducedMotion) {
     hovered_ = -1;
     auto delivered = GalleryAction::None;
     if (!dragging && !animating_ && visibility_.Value() == 0.f) return delivered;
@@ -83,10 +84,12 @@ GalleryAction GalleryActionRow::Draw(ImVec2 topLeft, float availableWidth, bool 
     auto* draw = ImGui::GetForegroundDrawList();
     for (int i = 0; i < 5; ++i) {
         const float x = left + i * cell;
+        const bool enabled = photoCount>=2 || (targets[i].action!=GalleryAction::Group &&
+            targets[i].action!=GalleryAction::Merge);
         // Hit areas stay put while the ink moves. Keep the rest of the canvas available for grouping.
         const bool over = dragging && ImGui::IsMouseHoveringRect({x,topLeft.y}, {x+cell,topLeft.y+height}, false);
         auto& emphasis = emphasis_[i];
-        const bool changed = emphasis.Retarget(over ? 1.f : 0.f, motion);
+        const bool changed = emphasis.Retarget(over && enabled ? 1.f : 0.f, motion);
         emphasis.Advance(changed ? 0. : io.DeltaTime, reducedMotion);
         animating_ |= emphasis.IsActive();
         const float hot = emphasis.Value();
@@ -94,11 +97,11 @@ GalleryAction GalleryActionRow::Draw(ImVec2 topLeft, float availableWidth, bool 
         if (over) {
             hovered_ = i;
             targetCenter_ = center;
-            if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) delivered = targets[i].action;
+            if (enabled && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) delivered = targets[i].action;
         }
         if (visible == 0.f) continue;
         ImVec4 ink = text;
-        ink.w *= visible * (.82f + .18f*hot);
+        ink.w *= visible * (enabled ? .82f + .18f*hot : .43f);
         const auto color = ImGui::GetColorU32(ink);
         const auto shadow = ImGui::GetColorU32(ImVec4(edge,edge,edge,visible*.88f));
         const float size = (23.f + 3.f*hot)*unit;

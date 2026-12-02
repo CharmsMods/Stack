@@ -26,6 +26,7 @@ public:
     std::uint64_t Draw(WindowSession&, bool editorBusy=false);
     std::filesystem::path TakeRefreshRoot();
     bool Busy() const { return worker_.joinable() && !done_.load(std::memory_order_acquire); }
+    bool Open() const { return catalog_ != nullptr; }
 private:
     void Start(const WindowSession&);
     void Receive();

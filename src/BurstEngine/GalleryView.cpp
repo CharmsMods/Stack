@@ -74,6 +74,7 @@ bool GalleryView::Animating() const {
     return state_->focusNext || state_->reveal || state_->redrawOnce || state_->row.Animating() || state_->drag.settling ||
         (state_->mode == GalleryMode::Filmstrip && state_->strip.glide.Active());
 }
+bool GalleryView::SettlingDrop() const { return state_->drag.settling; }
 
 std::vector<std::filesystem::path> GalleryView::SelectedPaths(bool sourcesOnly) const {
     return state_->Paths(sourcesOnly);
@@ -110,7 +111,7 @@ void GalleryView::State::Activate(int index) {
 void GalleryView::State::Keys(int columns, int page) {
     const auto& items = display->items;
     auto& io = ImGui::GetIO();
-    if (modeButtonFrame == ImGui::GetFrameCount() ||
+    if (keysHandledFrame == ImGui::GetFrameCount() ||
         !ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) || io.WantTextInput ||
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) ||
         items.empty() || folderBusy || PointerBusy() || drag.settling) return;
@@ -168,7 +169,7 @@ std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache, co
     const auto choose = [&](GalleryMode mode) {
         s.interacted = true;
         s.SetMode(mode);
-        s.modeButtonFrame = ImGui::GetFrameCount();
+        s.keysHandledFrame = ImGui::GetFrameCount();
         s.focusNext = true;
     };
     const float unit=ImGui::GetFontSize()/16.f;

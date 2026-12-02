@@ -4,6 +4,7 @@
 #include "WindowSession.h"
 #include "WindowStyle.h"
 #include "App/AppHeaderStyle.h"
+#include "Raw/RawGalleryInputPolicy.h"
 #include <imgui_internal.h>
 #include <algorithm>
 #include <utility>
@@ -315,10 +316,22 @@ void WindowView::OpenPaths(WindowSession& session,std::vector<std::filesystem::p
     }
 }
 
+void WindowView::OpenPickedPaths(WindowSession& session,std::vector<std::filesystem::path> paths) {
+    if (paths.size()>1 && std::all_of(paths.begin(),paths.end(),[](const auto& path) {
+        return RawWorkspace::IsGalleryRawPath(path);
+    })) {
+        page_=BurstPage::Folder;
+        folder_.OpenCaptures(std::move(paths));
+    } else if (!paths.empty()) OpenPaths(session,std::move(paths));
+}
+
 void WindowView::ReceiveEditorWork(WindowSession& session) {
-    if(editor_.Receive(session)) {folder_.Hide(); page_=BurstPage::Project; showProjectFiles_=false;}
+    if(editor_.Receive(session) && !(page_==BurstPage::Folder && folder_.HasFileDialog())) {
+        folder_.Hide(); page_=BurstPage::Project; showProjectFiles_=false;
+    }
 }
 WindowAction WindowView::Draw(WindowSession& session,const std::string& notice,bool maximized,WindowRenderer& renderer) {
+    const auto initialPage=page_;
     models_.BeginFrame();
     if (auto file=folder_.Update()) {
         auto previous=session.SelectedId();
@@ -341,7 +354,9 @@ WindowAction WindowView::Draw(WindowSession& session,const std::string& notice,b
     if (visible) {
         action=Caption(viewport,scale,maximized);
         ImGui::SetCursorPos({0,CaptionHeight*scale});
+        ImGui::BeginDisabled(page_==BurstPage::Folder && folder_.HasFileDialog());
         const auto nav=rail_.Draw(session,thumbnails_,page_);
+        ImGui::EndDisabled();
         if (page_==BurstPage::Folder && nav!=RailAction::None) folder_.Hide();
         if (nav==RailAction::ShowFolder) {
             page_=BurstPage::Folder;
@@ -359,10 +374,11 @@ WindowAction WindowView::Draw(WindowSession& session,const std::string& notice,b
         ImGui::PopStyleColor();
         auto selection=browser_.Draw(thumbnails_);
         if (selection.openFolder) OpenPaths(session,{std::move(*selection.openFolder)});
-        else if (!selection.selectedPaths.empty()) OpenPaths(session,std::move(selection.selectedPaths));
-        mergeReview_.Draw(session,thumbnails_);
+        else if (!selection.selectedPaths.empty()) OpenPickedPaths(session,std::move(selection.selectedPaths));
+        if (page_!=BurstPage::Folder || !folder_.SettlingDrop()) mergeReview_.Draw(session,thumbnails_);
     }
     ImGui::End();
+    animating_ |= initialPage!=page_;
     return action;
 }
 } // namespace Stack::BurstEngine

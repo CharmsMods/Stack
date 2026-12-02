@@ -90,7 +90,7 @@ struct GalleryView::State {
     bool interacted = false;
     bool hadOutput = false;
     int gridFrame = -2;
-    int modeButtonFrame = -1;
+    int keysHandledFrame = -1;
     float gridScroll = 0;
     float stripScroll = 0;
     Editor::RawLabInternal::GalleryScrollMotion strip;

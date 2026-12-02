@@ -62,6 +62,7 @@ public:
     void SetMode(GalleryMode mode);
     GalleryMode Mode() const;
     bool Animating() const;
+    bool SettlingDrop() const;
     std::size_t SelectedCount() const;
     std::vector<std::filesystem::path> SelectedPaths(bool sourcesOnly=false) const;
 
