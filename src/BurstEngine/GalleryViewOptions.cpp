@@ -173,7 +173,12 @@ void GalleryView::State::ViewOptions(float unit) {
         }
     } else ImGui::TextWrapped("Drop on a card to group. Drop at a card edge or use Alt+Left/Right to reorder.");
     ImGui::Separator();
-    if (ImGui::Checkbox("Include subfolders",&includeSubfolders)) hideWhileSorting = true;
+    if (ImGui::Checkbox("Include subfolders",&includeSubfolders) && !includeSubfolders) {
+        // Immediately filter the current list while the direct directory refresh runs.
+        // Enabling descendants can keep showing the existing, valid direct files.
+        hideWhileSorting = true;
+        RequestSort();
+    }
     ImGui::TextDisabled("Thumbnail size");
     ImGui::SetNextItemWidth(-1);
     if (ImGui::SliderFloat("##ThumbnailSize",&thumbnailScale,.65f,1.75f,"%.1fx",ImGuiSliderFlags_AlwaysClamp))
