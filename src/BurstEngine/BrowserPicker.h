@@ -4,22 +4,19 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <vector>
 
 namespace Stack::BurstEngine {
-class ThumbnailCache;
 class BrowserPicker {
 public:
     BrowserPicker();
     ~BrowserPicker();
-    void Open(const std::filesystem::path& initialFolder = {});
-    void OpenSearch(const std::filesystem::path& initialFolder = {});
+    void Open(const std::filesystem::path& initialFolder = {}, bool focusSearch = false);
+    void Close();
+    bool IsOpen() const;
+    void SyncLocation(const std::filesystem::path& folder);
+    void Refresh();
     void SetWake(std::function<void()> wake);
-    struct Result {
-        std::optional<std::filesystem::path> openFolder;
-        std::vector<std::filesystem::path> selectedPaths;
-    };
-    Result Draw(ThumbnailCache& thumbnails);
+    std::optional<std::filesystem::path> Draw();
     bool NeedsFrame() const;
 private:
     struct View;

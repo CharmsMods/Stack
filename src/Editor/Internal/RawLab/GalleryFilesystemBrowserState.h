@@ -24,7 +24,7 @@ struct GalleryFilesystemView::State {
         std::size_t folderChildren=0;
         Kind kind=Kind::Folder;
         unsigned branch=0;
-        bool expanded=false, loaded=false, pending=false, matches=true;
+        bool expanded=false, loaded=false, pending=false, refreshAfterListing=false, matches=true;
         float reveal=0, hover=0;
         Animation::FrameTween disclosureMotion, hoverMotion;
         unsigned texture=0;
@@ -44,6 +44,7 @@ struct GalleryFilesystemView::State {
     std::wstring searchKey;
     std::vector<std::shared_ptr<Node>> searchResults;
     std::shared_ptr<Search::FolderIndex> searchIndex;
+    std::filesystem::path searchCache;
     std::uint64_t searchRequest=0;
     bool focusSearch=false;
     bool searchPending=false,searchScheduled=false,searchLimited=false,searchRefreshing=false;
@@ -72,7 +73,7 @@ struct GalleryFilesystemView::State {
     std::optional<BrowserFiles::Request> renameFile;
     bool nameRequested = false;
     char fileName[1024]{};
-    bool capturePicker = false, treeAnimating = false;
+    bool foldersOnly = false, capturePicker = false, treeAnimating = false;
     unsigned pendingListings = 0;
     std::set<std::size_t> pickedIndices;
     std::optional<std::size_t> pickAnchor;
@@ -84,13 +85,15 @@ struct GalleryFilesystemView::State {
     std::vector<Row> rows;
     std::mutex mutex;
     std::vector<Result> results;
+    std::function<void()> listingWake; // Protected by mutex.
+    void Publish(Result result);
     struct Preview { std::shared_ptr<Node> node; std::vector<unsigned char> pixels; int width=0,height=0; std::uint64_t generation=0; };
     std::uint64_t previewGeneration=0;
     std::vector<Preview> previews;
     std::atomic<bool> previewReady{false};
     std::vector<std::shared_ptr<Node>> previewNodes;
     int previewPending=0;
-    bool publishNavigation=false, closeRequested=false;
+    bool publishNavigation=false, closeRequested=false, refreshRequested=false;
     std::optional<std::filesystem::path> openImage;
     float tileSize=156.f;
     GalleryBrowserMotion motion;

@@ -1,5 +1,4 @@
 #include "BrowserPicker.h"
-#include "ThumbnailCache.h"
 #include "Editor/Internal/RawLab/GalleryFilesystemBrowser.h"
 
 #include <windows.h>
@@ -19,30 +18,25 @@ std::filesystem::path SearchCache() {
 }
 }
 struct BrowserPicker::View : Editor::RawLabInternal::GalleryFilesystemView {
-    ThumbnailCache* thumbnails = nullptr;
-    View() {
-        SetCapturePicker([this](const std::filesystem::path& path, bool folder) {
-            if (!thumbnails) return Thumbnail{};
-            auto view=thumbnails->Request(path, folder ? ThumbnailTier::Folder : ThumbnailTier::Tile);
-            return Thumbnail{view.texture, view.width, view.height, std::move(view.lease)};
-        });
-    }
+    using GalleryFilesystemView::OpenNavigator;
+    using GalleryFilesystemView::HideNavigator;
+    using GalleryFilesystemView::NavigatorOpen;
+    using GalleryFilesystemView::NavigateTo;
+    using GalleryFilesystemView::RefreshLocation;
+    using GalleryFilesystemView::RenderNavigator;
     using GalleryFilesystemView::SetSearchWake;
-    void Open(const std::filesystem::path& path, bool focusSearch=false) {
-        const auto initial=path.empty() ? Location() : path;
-        OpenView(initial, SearchCache(),focusSearch);
-    }
 };
 BrowserPicker::BrowserPicker() : view_(std::make_unique<View>()) {}
 BrowserPicker::~BrowserPicker() = default;
-void BrowserPicker::Open(const std::filesystem::path& initialFolder) { view_->Open(initialFolder); }
-void BrowserPicker::OpenSearch(const std::filesystem::path& initialFolder) { view_->Open(initialFolder,true); }
-void BrowserPicker::SetWake(std::function<void()> wake) {view_->SetSearchWake(std::move(wake));}
-BrowserPicker::Result BrowserPicker::Draw(ThumbnailCache& thumbnails) {
-    view_->thumbnails=&thumbnails;
-    auto result=view_->RenderPopup();
-    view_->thumbnails=nullptr;
-    return {std::move(result.openFolder),std::move(result.picked)};
+void BrowserPicker::Open(const std::filesystem::path& initialFolder, bool focusSearch) {
+    static const auto cache = SearchCache();
+    view_->OpenNavigator(initialFolder, cache, focusSearch);
 }
+void BrowserPicker::Close() { view_->HideNavigator(); }
+bool BrowserPicker::IsOpen() const { return view_->NavigatorOpen(); }
+void BrowserPicker::SyncLocation(const std::filesystem::path& folder) { view_->NavigateTo(folder); }
+void BrowserPicker::Refresh() { view_->RefreshLocation(); }
+void BrowserPicker::SetWake(std::function<void()> wake) {view_->SetSearchWake(std::move(wake));}
+std::optional<std::filesystem::path> BrowserPicker::Draw() { return view_->RenderNavigator(); }
 bool BrowserPicker::NeedsFrame() const { return view_->NeedsFrame(); }
 }

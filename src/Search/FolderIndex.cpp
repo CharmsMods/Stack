@@ -56,9 +56,9 @@ void FolderIndex::SetScope(const std::filesystem::path& folder) {
     if(restart)SetEvent(s.wake);
     s.queryWake.notify_one();
 }
-std::uint64_t FolderIndex::Search(const std::wstring& name,const std::vector<std::wstring>& extensions) {
+std::uint64_t FolderIndex::Search(const std::wstring& name,const std::vector<std::wstring>& extensions,bool foldersOnly) {
     auto& s=*impl_;std::uint64_t id;
-    {std::lock_guard lock(s.mutex);s.query=Detail::Fold(name);s.extensions=extensions;id=++s.querySerial;s.ready.store(false);}
+    {std::lock_guard lock(s.mutex);s.query=Detail::Fold(name);s.extensions=extensions;s.foldersOnly=foldersOnly;id=++s.querySerial;s.ready.store(false);}
     s.queryWake.notify_one();return id;
 }
 void FolderIndex::SetWake(std::function<void()> wake) {
@@ -103,6 +103,7 @@ void FolderIndex::Impl::Query() {
         const auto id=seenQuery,version=seenRevision;
         const auto text=query,scopeKey=Detail::PathKey(scope);
         const auto data=snapshot;const auto allowed=extensions;const bool busy=refreshing;
+        const bool directories=foldersOnly;
         const auto prepared=Detail::PrepareName(text);
         lock.unlock();
         Result result;result.request=id;result.refreshing=busy;
@@ -114,6 +115,7 @@ void FolderIndex::Impl::Query() {
             const auto prefix=scopeKey==rootKey?std::wstring{}:scopeKey.substr(rootKey.size()+(rootKey.back()==L'\\'?0:1))+L"\\";
             for(const auto& entry:data->entries) {
                 if(stopping.load() || querySerial.load()!=id)break;
+                if(directories && !entry.directory)continue;
                 if(!prefix.empty() && entry.relativeKey.compare(0,prefix.size(),prefix)!=0)continue;
                 if(!entry.directory && !allowed.empty()) {
                     const auto dot=entry.name.rfind(L'.');

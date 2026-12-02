@@ -30,6 +30,12 @@ public:
 
 protected:
     void OpenView(const std::filesystem::path& current, const std::filesystem::path& indexCache, bool focusSearch=false);
+    void OpenNavigator(const std::filesystem::path& current, const std::filesystem::path& indexCache, bool focusSearch);
+    void HideNavigator();
+    bool NavigatorOpen() const { return navigatorVisible_; }
+    void NavigateTo(const std::filesystem::path& current);
+    void RefreshLocation();
+    std::optional<std::filesystem::path> RenderNavigator();
     void SetSearchWake(std::function<void()> wake);
     void SetCapturePicker(ThumbnailProvider provider) { capturePreview_ = std::move(provider); }
     virtual bool FileOperationBusy() const { return false; }
@@ -44,12 +50,14 @@ protected:
     std::shared_ptr<State> state_;
 private:
     std::optional<std::filesystem::path> Render(const std::filesystem::path& current);
+    std::optional<std::filesystem::path> RenderFolderMatches();
     void RenderTiles(std::optional<std::filesystem::path>& navigate);
     void FinishGridInput();
     bool FolderDropTarget(const std::filesystem::path&, bool hovered);
     ThumbnailProvider capturePreview_;
     std::function<void()> searchWake_;
     bool openRequested_ = false;
+    bool navigatorVisible_ = false;
     ImVec2 popupSize_{};
 };
 

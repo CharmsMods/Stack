@@ -23,12 +23,19 @@ void GalleryFilesystemView::OpenView(const std::filesystem::path& current, const
 
 void GalleryFilesystemView::SetSearchWake(std::function<void()> wake) {
     searchWake_=std::move(wake);
-    if(state_->searchIndex)state_->searchIndex->SetWake(searchWake_);
+    const auto callback=state_->foldersOnly && !navigatorVisible_ ? std::function<void()>{} : searchWake_;
+    {
+        std::lock_guard lock(state_->mutex);
+        state_->listingWake=callback;
+    }
+    if(state_->searchIndex)state_->searchIndex->SetWake(callback);
 }
 bool GalleryFilesystemView::NeedsFrame() const {
     const auto& s=*state_;
+    if (s.foldersOnly && !navigatorVisible_) return false;
     return openRequested_ || (s.started && !s.closed.load() &&
-        (s.rootsPending || s.pendingListings || s.treeAnimating || s.motion.Active() || s.searchScheduled || (!searchWake_ && (s.searchPending || s.searchRefreshing))));
+        (s.ready.load() || ((!s.foldersOnly || !searchWake_) && (s.rootsPending || s.pendingListings)) ||
+         s.treeAnimating || s.motion.Active() || s.searchScheduled || (!searchWake_ && (s.searchPending || s.searchRefreshing))));
 }
 const std::filesystem::path& GalleryFilesystemView::Location() const { return state_->current; }
 

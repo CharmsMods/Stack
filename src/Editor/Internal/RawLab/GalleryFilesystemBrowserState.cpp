@@ -49,14 +49,24 @@ void GalleryFilesystemView::State::Merge(std::vector<std::shared_ptr<Node>>& exi
     } else listings.emplace(node->key,node);
     existing=std::move(incoming);
 }
+void GalleryFilesystemView::State::Publish(Result result) {
+    std::function<void()> wake;
+    {
+        std::lock_guard lock(mutex);
+        if (closed.load()) return;
+        results.push_back(std::move(result));
+        if (!ready.exchange(true)) wake = listingWake;
+    }
+    if (wake) wake();
+}
 void GalleryFilesystemView::State::Request(const std::shared_ptr<State>& self,const std::shared_ptr<Node>& node) {
     if(closed.load() || node->pending)return;
     node->pending=true;node->error.clear();dirty=true;
     // Capture immutable inputs, not UI-owned fields that a refresh may change.
     const auto path=node->path;const auto branch=node->branch;const bool inherit=node->kind==Kind::Folder;
     const auto generation=++node->listingGeneration;
-    const bool capturesOnly=capturePicker;
-    if(!Async::TaskSystem::Get().Submit("Listing folders",[self,node,path,branch,inherit,generation,capturesOnly] {
+    const bool capturesOnly=capturePicker, includeImages=!foldersOnly;
+    if(!Async::TaskSystem::Get().Submit("Listing folders",[self,node,path,branch,inherit,generation,capturesOnly,includeImages] {
         if(self->closed.load())return;
         Result result;result.node=node;result.generation=generation;
         try {
@@ -67,7 +77,7 @@ void GalleryFilesystemView::State::Request(const std::shared_ptr<State>& self,co
                 if(it->is_directory(itemError)) {
                     auto child=Make(it->path());if(inherit)child->branch=branch;
                     result.children.push_back(std::move(child));
-                } else if(!itemError && BrowserImagePath(it->path(), capturesOnly)) {
+                } else if(includeImages && !itemError && BrowserImagePath(it->path(), capturesOnly)) {
                     result.children.push_back(Make(it->path(),{},Kind::Image));
                 }
                 it.increment(error);
@@ -79,8 +89,7 @@ void GalleryFilesystemView::State::Request(const std::shared_ptr<State>& self,co
             });
         } catch(const std::exception&) {result.error="Could not read this folder. Right-click to retry.";}
         if(self->closed.load())return;
-        {std::lock_guard<std::mutex> lock(self->mutex);self->results.push_back(std::move(result));}
-        self->ready.store(true);
+        self->Publish(std::move(result));
     })) {node->pending=false;node->error="Could not list folders. Right-click to retry.";}
     else ++pendingListings;
 }
@@ -109,14 +118,17 @@ void GalleryFilesystemView::State::Start(const std::shared_ptr<State>& self) {
                 const std::wstring path={wchar_t(L'A'+index),L':',L'\\'};
                 const auto type=GetDriveTypeW(path.c_str());
                 wchar_t volume[MAX_PATH]{};
-                GetVolumeInformationW(path.c_str(),volume,MAX_PATH,nullptr,nullptr,nullptr,nullptr,0);
+                // The inline folder tree has no capacity tiles. Avoid probing
+                // an idle network drive or waking removable media at startup.
+                if(!self->foldersOnly || type==DRIVE_FIXED)
+                    GetVolumeInformationW(path.c_str(),volume,MAX_PATH,nullptr,nullptr,nullptr,nullptr,0);
                 const char* fallback=type==DRIVE_REMOTE?"Network drive":type==DRIVE_REMOVABLE?"USB drive":type==DRIVE_CDROM?"DVD drive":"Local Disk";
                 const auto name=volume[0]?std::filesystem::path(volume).u8string():std::string(fallback);
                 auto drive=Make(path,name+" ("+char('A'+index)+":)",type==DRIVE_REMOTE?Kind::Network:
                     type==DRIVE_REMOVABLE?Kind::Removable:type==DRIVE_CDROM?Kind::Optical:Kind::Drive);
                 drive->drive=true;drive->systemDrive=::towupper(windows[0])==L'A'+index;
                 ULARGE_INTEGER available{},total{},free{};
-                drive->capacityKnown=GetDiskFreeSpaceExW(path.c_str(),&available,&total,&free) && total.QuadPart>0;
+                drive->capacityKnown=!self->foldersOnly && GetDiskFreeSpaceExW(path.c_str(),&available,&total,&free) && total.QuadPart>0;
                 if(drive->capacityKnown) {
                     drive->usedFraction=std::clamp(1.f-float(double(free.QuadPart)/double(total.QuadPart)),0.f,1.f);
                     const auto format=[](unsigned long long bytes) {
@@ -131,8 +143,7 @@ void GalleryFilesystemView::State::Start(const std::shared_ptr<State>& self) {
                 result.children.push_back(std::move(drive));
             }
         } catch(const std::exception&) {result.error="Could not load locations. Use Refresh locations to retry.";}
-        {std::lock_guard<std::mutex> lock(self->mutex);self->results.push_back(std::move(result));}
-        self->ready.store(true);
+        self->Publish(std::move(result));
     })) {rootsPending=false;locationsError="Could not load locations. Use Refresh locations to retry.";}
 }
 void GalleryFilesystemView::State::Reveal(const std::shared_ptr<State>& self) {
@@ -184,6 +195,7 @@ void GalleryFilesystemView::State::Pump(const std::shared_ptr<State>& self) {
                     n.folderChildren=std::count_if(n.children.begin(),n.children.end(),[](const auto& child){return child->kind!=Kind::Image;});
                 }
                 n.error=std::move(result.error);n.loaded=true;n.pending=false;
+                if(n.refreshAfterListing){n.refreshAfterListing=false;Request(self,result.node);}
                 if(result.node==directory && selection &&
                     std::find(n.children.begin(),n.children.end(),selection)==n.children.end())selection.reset();
             }
@@ -229,7 +241,7 @@ void GalleryFilesystemView::State::Navigate(const std::filesystem::path& path) {
     current=path;currentKey=Key(path);revealRequested=true;scrollToCurrent=true;dirty=true;
     selection.reset();directory.reset();resetGridScroll=true;addressError.clear();
     if(searchIndex) {
-        if(capturePicker)searchIndex->Suspend(); else searchIndex->SetScope(path);
+        if(capturePicker || foldersOnly)searchIndex->Suspend(); else searchIndex->SetScope(path);
     }
     search[0]=0;SearchChanged();
     if(!path.empty()) {
@@ -241,6 +253,7 @@ void GalleryFilesystemView::State::Navigate(const std::filesystem::path& path) {
             entry->label = path.filename().u8string();
         }
         directory=entry;
+        if(foldersOnly)directory->expanded=true;
     }
     // Clicking a visible row must keep it under the pointer, not align it to
     // the top of the tree. External/back navigation still reveals its target.

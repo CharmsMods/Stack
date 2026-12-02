@@ -40,6 +40,7 @@ struct FolderIndex::Impl {
     std::filesystem::path root,scope;
     std::wstring rootKey,query;
     std::vector<std::wstring> extensions;
+    bool foldersOnly=false;
     std::shared_ptr<const Detail::Snapshot> snapshot;
     std::vector<std::shared_ptr<const Detail::Snapshot>> retired;
     Result completion;

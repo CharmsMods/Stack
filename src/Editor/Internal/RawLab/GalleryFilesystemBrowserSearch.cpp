@@ -8,8 +8,10 @@ void GalleryFilesystemView::State::SearchChanged() {
     CancelGridInput(true);
     searchResults.clear();selection.reset();searchLimited=false;searchPending=false;
     searchRefreshing=false;searchStatus.clear();
-    if(capturePicker && searchKey.empty() && searchIndex)searchIndex->Suspend();
-    searchScheduled=!searchKey.empty();searchAt=ImGui::GetTime()+.12;resetGridScroll=true;
+    if((capturePicker || foldersOnly) && searchKey.empty() && searchIndex)searchIndex->Suspend();
+    searchScheduled=!searchKey.empty();
+    if(searchScheduled)searchAt=ImGui::GetTime()+.12;
+    resetGridScroll=true;
     if(current.empty()) {
         const auto folded=Key(std::filesystem::u8path(search));
         for(const auto& drive:drives)if(drive->sortKey.find(folded)!=std::wstring::npos)searchResults.push_back(drive);
@@ -17,11 +19,19 @@ void GalleryFilesystemView::State::SearchChanged() {
     }
 }
 void GalleryFilesystemView::State::PumpSearch(const std::shared_ptr<State>&) {
-    if(closed.load() || !searchIndex)return;
+    if(closed.load())return;
     if(searchScheduled && ImGui::GetTime()>=searchAt) {
-        if (capturePicker) searchIndex->SetScope(current);
-        searchScheduled=false;searchPending=true;searchRequest=searchIndex->Search(searchKey,BrowserImageExtensions(capturePicker));
+        if(foldersOnly && !searchIndex) {
+            searchIndex=std::make_shared<Search::FolderIndex>(searchCache);
+            searchIndex->SetWake(listingWake);
+        }
+        if(!searchIndex)return;
+        if (capturePicker || foldersOnly) searchIndex->SetScope(current);
+        searchScheduled=false;searchPending=true;
+        searchRequest=foldersOnly ? searchIndex->Search(searchKey,{},true)
+            : searchIndex->Search(searchKey,BrowserImageExtensions(capturePicker));
     }
+    if(!searchIndex)return;
     Search::FolderIndex::Result result;
     if(!searchIndex->TryTakeResult(result) || result.request!=searchRequest || searchKey.empty())return;
     std::vector<std::shared_ptr<Node>> found;found.reserve(result.items.size());
