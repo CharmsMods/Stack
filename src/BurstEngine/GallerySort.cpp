@@ -94,19 +94,23 @@ GallerySortResult Build(const GallerySortRequest& request, const std::function<b
     // stack only when its complete membership is in this catalog scope.
     std::unordered_map<std::string, std::shared_ptr<GalleryManualStack>> byMember;
     if (request.groups && !request.groups->empty()) {
-        std::unordered_map<std::string, std::size_t> visible;
-        for (const auto& source : sources) visible.emplace(source.sourceKey, source.catalogIndex);
+        std::unordered_set<std::string> visible;
+        for (const auto& source : sources) visible.insert(source.sourceKey);
         for (const auto& keys : *request.groups) {
             if (obsolete()) return {};
+            if (keys.size() < 2 || !std::all_of(keys.begin(), keys.end(), [&](const std::string& key) {
+                return visible.count(key) && !byMember.count(key);
+            })) continue;
             auto group = std::make_shared<GalleryManualStack>();
-            for (const auto& key : keys) {
-                auto found = visible.find(key);
-                if (found == visible.end() || byMember.count(key)) break;
-                group->members.push_back(entries[found->second].path);
-            }
-            if (keys.size() < 2 || group->members.size() != keys.size()) continue;
             group->key = keys.front();
+            group->members.reserve(keys.size());
             for (const auto& key : keys) byMember.emplace(key, group);
+        }
+        // Keep the authored cover, but arrange expanded members in the
+        // active sort, including explicit custom-order edits between members.
+        for (const auto& stack : stacks) {
+            const auto found = byMember.find(stack.sourceKeys.front());
+            if (found != byMember.end()) found->second->members.push_back(entries[stack.anchorCatalogIndex].path);
         }
     }
     std::unordered_set<const GalleryManualStack*> emitted;
@@ -129,7 +133,7 @@ GallerySortResult Build(const GallerySortRequest& request, const std::function<b
             const auto& group = found->second;
             if (request.expanded && request.expanded->count(group->key)) {
                 for (const auto& path : group->members) append(path, group, true);
-            } else append(group->members.front(), group, false);
+            } else append(request.catalog->root / std::filesystem::u8path(group->key), group, false);
         }
     }
     display->Prepare();

@@ -57,8 +57,11 @@ void GalleryView::State::Dispatch(GalleryAction intent, std::vector<std::filesys
     change->moving = RelativeKeys(paths);
     if (target >= 0) {
         const auto& dest = display->items[target];
-        if (dest.group) change->target = RelativeKeys(dest.group->members);
-        else change->target.push_back(display->sourceKeys[target]);
+        if (dest.group) {
+            change->target.push_back(dest.group->key);
+            for (auto& key : RelativeKeys(dest.group->members))
+                if (key != dest.group->key) change->target.push_back(std::move(key));
+        } else change->target.push_back(display->sourceKeys[target]);
         // The newly created group's union is the next actionable selection.
         if (dest.group) {
             for (const auto& member : dest.group->members) {
