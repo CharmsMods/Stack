@@ -1,5 +1,6 @@
 #pragma once
 
+#include "App/NavigationRail.h"
 #include "FolderWorkspace.h"
 #include "GalleryView.h"
 #include "ModelPicker.h"
@@ -25,6 +26,7 @@ public:
         editor_.SetWake(wake);
         thumbnails_.SetWake(std::move(wake));
     }
+    float CaptionLeftWidth() const { return panel_.visibleWidth + panel_.visiblePanelWidth; }
     bool NeedsFrame() const { return animating_ || rail_.Animating(); }
     bool NeedsModelRefresh() const { return models_.NeedsStatusRefresh(); }
     const std::vector<std::filesystem::path>& ActionPaths() const { return actionPaths_; }
@@ -45,18 +47,28 @@ private:
         std::size_t dngCount=0;
     };
     void DrawReview(WindowSession&, ID3D11Device*);
-    void DrawSettings(WindowSession&, ID3D11Device*);
+    enum class EditorTab { Adjustments, Merge, LookTools };
+    struct ProjectPanel { EditorTab tab; bool open; };
+    std::map<std::uint64_t,ProjectPanel> projectPanels_;
+    void LayoutPanel(WindowSession&,const ImGuiViewport*,float scale);
+    void DrawPanel(WindowSession&,ID3D11Device*);
+    void DrawSettings(WindowSession&,ID3D11Device*);
+    void HandleProjectClose(WindowSession&);
+    WindowAction DrawExports(WindowSession&);
     WindowAction DrawWorkspace(WindowSession&,const std::string&,WindowRenderer&);
     ThumbnailCache thumbnails_;
     FolderWorkspace folder_;
     ModelPicker models_;
     ProjectRail rail_;
-    std::map<std::uint64_t,ProjectGallery> galleries_;
+    Navigation::RailState panel_;
     ProjectGallery exportGallery_;
     ReviewPanel review_;
     MergeSelectionReview mergeReview_;
     LookEditor editor_;
-    bool showProjectFiles_=false;
+    bool galleryPanelOpen_=false, projectPanelOpen_=true, panelInitialized_=false, hadLook_=false, forceClose_=false;
+    std::uint64_t panelProject_=0, closeTarget_=0;
+    EditorTab editorTab_=EditorTab::Adjustments;
+    BurstPage panelPage_=BurstPage::Folder;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> reviewTexture_;
     BurstPage page_=BurstPage::Folder;
     bool animating_=false;

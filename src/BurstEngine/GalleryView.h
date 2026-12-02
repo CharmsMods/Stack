@@ -66,6 +66,7 @@ public:
     std::size_t SelectedCount() const;
     std::vector<std::filesystem::path> SelectedPaths(bool sourcesOnly=false) const;
 
+    std::optional<std::filesystem::path> DrawOutputs(ThumbnailCache&);
     std::optional<GalleryActionEvent> TakeAction();
     void CancelInteraction();
 

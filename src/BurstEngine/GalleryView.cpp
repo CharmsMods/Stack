@@ -158,6 +158,20 @@ void GalleryView::State::Keys(int columns, int page) {
     reveal = true;
 }
 
+std::optional<std::filesystem::path> GalleryView::DrawOutputs(ThumbnailCache& cache) {
+    auto& s=*state_;
+    if (s.lastFrame!=ImGui::GetFrameCount()-1) s.ResetInput();
+    s.lastFrame=ImGui::GetFrameCount();
+    s.SetMode(GalleryMode::Grid);
+    s.redrawOnce=false;
+    s.BeginInput();
+    ImGui::PushID(&s);
+    if (!s.display->items.empty()) s.DrawGrid(cache);
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) s.collapseOnRelease=-1;
+    ImGui::PopID();
+    return std::exchange(s.activated,std::nullopt);
+}
+
 std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache, const char* emptyMessage,
                                                        bool* layoutPicked) {
     auto& s = *state_;

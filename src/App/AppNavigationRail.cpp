@@ -289,10 +289,11 @@ void AppShell::RenderWorkspaceSectionPanel(int renderTab) {
         graphMode ? rail.panelSize : ImVec2(), rail.panelOpen, rail.visiblePanelWidth);
     if ((rail.panelAmount == 1.f || rail.galleryResizeActive) &&
         !Stack::Workspace::IsPreview()) {
+        const auto observeResize=[] { Stack::UiPerformance::Probe::Item(Stack::UiPerformance::Probe::Visual::PanelResize); };
         if (m_ActiveProjectWorkspace == m_GalleryWorkspaceId)
-            Stack::Navigation::RenderGalleryNavigatorResize(m_NavigationRail);
-        else if (renderTab == Queue) Stack::Navigation::RenderQueueNavigatorResize(m_NavigationRail);
-        else Stack::Navigation::RenderEditorNavigatorResize(m_NavigationRail);
+            Stack::Navigation::RenderGalleryNavigatorResize(m_NavigationRail,observeResize);
+        else if (renderTab == Queue) Stack::Navigation::RenderQueueNavigatorResize(m_NavigationRail,observeResize);
+        else Stack::Navigation::RenderEditorNavigatorResize(m_NavigationRail,observeResize);
         if(rail.galleryResizeActive)Stack::UiPerformance::Probe::Accepted(Stack::UiPerformance::Probe::Visual::Panel);
     }
     if (IsRaw(renderTab) || (renderTab == Graph && m_Editor->IsViewMode())) {

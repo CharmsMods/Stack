@@ -58,7 +58,7 @@ bool LookEditor::Receive(WindowSession& session) {
     for(auto& event:worker_.Receive()) {
         if(event.action==LookEvent::Action::Loaded) {
             const bool external=event.id && event.id==externalToken_;
-            if(event.id && !external) continue;
+            if((event.id && !external) || (!external && event.path!=manifest_)) continue;
             if(event.failed) {
                 notices_[event.path]=event.message;
                 if(external) {opening_.clear(); openError_=event.message;}
@@ -72,8 +72,8 @@ bool LookEditor::Receive(WindowSession& session) {
                 saveErrors_.erase(event.document->manifest);
             }
             if(external) {
-                session.OpenLookProject(*it->second);
-                selected=true; opening_.clear();
+                selected=session.OpenLookProject(*it->second);
+                opening_.clear();
                 if(manifest_==event.document->manifest) { document_=it->second; Render(); }
             }
             if(event.path==manifest_ && !document_) {document_=it->second; Render();}
@@ -161,50 +161,25 @@ std::optional<LookPoint> LookEditor::DrawImage(WindowRenderer& renderer,ImVec2 a
     const auto y=std::min(frame_->height-1,unsigned(std::max(0.f,(mouse.y-lo.y)/scale)));
     return frame_->samples[size_t(y)*frame_->width+x];
 }
-void LookEditor::Draw(WindowSession& session,WindowRenderer& renderer) {
+bool LookEditor::Draw(WindowSession& session,WindowRenderer& renderer) {
     const auto& project=session.State();
     const bool changedDisplay=hardware_!=renderer.HasHdr();
     hardware_=renderer.HasHdr();
     Select(project.lookManifest,session.SelectedId());
     if(changedDisplay && document_) Render();
+    hovered_.reset();
     if(!document_) {
         const auto error=notices_.find(manifest_);
         if(error!=notices_.end()) {
             ImGui::TextWrapped("%s",error->second.c_str());
             if(ImGui::Button("Retry opening set")) {notices_.erase(error); worker_.Load(manifest_,0);}
         } else ImGui::TextDisabled("Opening saved set…");
-        return;
+        return false;
     }
     Upload(renderer);
     if(refineOnRelease_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) Render();
-    const float scale=ImGui::GetStyle().FontScaleDpi;
-    int look=static_cast<int>(document_->active);
-    ImGui::SetNextItemWidth(150*scale);
-    if(ImGui::Combo("##look",&look,"Natural\0Protect Highlights\0")) {
-        document_->active=static_cast<LookKind>(look); point_=-1;
-        if(look && curve_==EditorCurve::HighlightColor) curve_=EditorCurve::Tone;
-        Commit();
-    }
-    ImGui::SameLine();
-    int target=static_cast<int>(target_);
-    ImGui::SetNextItemWidth(100*scale);
-    if(ImGui::Combo("##view",&target,"SDR view\0HDR view\0")) {
-        target_=static_cast<LookTarget>(target); point_=-1; Render();
-    }
-    if(ImGui::GetContentRegionAvail().x>250*scale) ImGui::SameLine();
     DrawExport(session);
-    ImGui::SameLine();
-    DrawPreset();
-    if(!document_->collected) {
-        if(ImGui::GetContentRegionAvail().x>130*scale) ImGui::SameLine();
-        ImGui::BeginDisabled(worker_.Busy());
-        if(ImGui::SmallButton("Collect originals")) {
-            notices_[manifest_]="Collecting originals…";
-            worker_.Collect(*document_,projectId_);
-        }
-        ImGui::EndDisabled();
-    }
-    if(worker_.Busy()) {ImGui::SameLine(); if(ImGui::SmallButton("Cancel operation")) worker_.CancelOperation();}
+    if(worker_.OperatingOn(manifest_)) {ImGui::SameLine(); if(ImGui::SmallButton("Cancel operation")) worker_.CancelOperation();}
     auto note=notices_.find(manifest_);
     if(note!=notices_.end()) ImGui::TextWrapped("%s",note->second.c_str());
     if(auto error=saveErrors_.find(manifest_);error!=saveErrors_.end()) {
@@ -223,28 +198,58 @@ void LookEditor::Draw(WindowSession& session,WindowRenderer& renderer) {
         ImGui::TextDisabled("%s%s",display,revision_>accepted_?" · Updating…":"");
     }
     const auto available=ImGui::GetContentRegionAvail();
-    const bool narrow=available.x<610.f*scale;
-    const float controlsWidth=std::clamp(available.x*.38f,260.f*scale,370.f*scale);
-    ImVec2 pane=narrow?ImVec2{0,std::max(80.f*scale,available.y*.38f)}:ImVec2{std::max(1.f,available.x-controlsWidth-ImGui::GetStyle().ItemSpacing.x),0};
-    std::optional<LookPoint> hovered;
-    bool clicked=false;
-    if(ImGui::BeginChild("##lookImage",pane,ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar)) {
-        hovered=DrawImage(renderer,ImGui::GetContentRegionAvail());
-        clicked=hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    hovered_=DrawImage(renderer,available);
+    if(hovered_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        curve_=EditorCurve::Tone;
+        if(SelectTone(hovered_->x)) Commit(false);
+        return true;
     }
-    ImGui::EndChild();
-    if(!narrow) ImGui::SameLine();
-    if(ImGui::BeginChild("##lookControls",{0,0})) {
-        bool addedPoint=false;
-        if(clicked) {
-            curve_=EditorCurve::Tone;
-            addedPoint=SelectTone(hovered->x);
+    return false;
+}
+
+void LookEditor::DrawAdjustments() {
+    if(!document_) {ImGui::TextDisabled("Opening saved set…");return;}
+    const auto graph=DrawGraph(hovered_);
+    const bool changed=DrawControls();
+    if (changed || graph!=CurveChange::None) Commit(changed || graph==CurveChange::Shape);
+}
+void LookEditor::DrawLookTools() {
+    if(!document_) {ImGui::TextDisabled("Opening saved set…");return;}
+    int look=static_cast<int>(document_->active);
+    ImGui::TextUnformatted("Look");
+    ImGui::SetNextItemWidth(-1);
+    if(ImGui::Combo("##look",&look,"Natural\0Protect Highlights\0")) {
+        document_->active=static_cast<LookKind>(look); point_=-1;
+        if(look && curve_==EditorCurve::HighlightColor) curve_=EditorCurve::Tone;
+        Commit();
+    }
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Display");
+    int target=static_cast<int>(target_);
+    ImGui::SetNextItemWidth(-1);
+    if(ImGui::Combo("##view",&target,"SDR view\0HDR view\0")) {
+        target_=static_cast<LookTarget>(target); point_=-1; Render();
+    }
+    ImGui::Spacing();
+    DrawPreset();
+    if(!document_->collected) {
+        ImGui::BeginDisabled(worker_.Busy());
+        if(ImGui::SmallButton("Collect originals")) {
+            notices_[manifest_]="Collecting originals…";
+            worker_.Collect(*document_,projectId_);
         }
-        const auto graphChange=DrawGraph(hovered);
-        const bool controlsChanged=DrawControls();
-        if(addedPoint || graphChange!=CurveChange::None || controlsChanged)
-            Commit(controlsChanged || graphChange==CurveChange::Shape);
+        ImGui::EndDisabled();
     }
-    ImGui::EndChild();
+}
+
+bool LookEditor::SaveFailedFor(const std::filesystem::path& path) const {
+    return saveErrors_.count(path) || presetErrors_.count(path);
+}
+void LookEditor::Release(const std::filesystem::path& path) {
+    if(path.empty()) return;
+    if(manifest_==path) Hide();
+    if(opening_==path) {opening_.clear(); externalToken_=++loadToken_;}
+    docs_.erase(path);projectEdits_.erase(path);notices_.erase(path);
+    saveErrors_.erase(path);presetErrors_.erase(path);
 }
 }

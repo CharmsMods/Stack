@@ -42,8 +42,12 @@ std::deque<LookEvent> LookPreview::Receive() {
     out.swap(events_);
     for(const auto& e:out) {
         if(e.action==LookEvent::Action::Save || e.action==LookEvent::Action::SavedPreset ||
-           e.action==LookEvent::Action::Preset) --writes_;
-        if(e.action==LookEvent::Action::Export || e.action==LookEvent::Action::Collect) operation_=false;
+           e.action==LookEvent::Action::Preset) {
+            --writes_;
+            auto pending=pendingWrites_.find(e.path);
+            if(pending!=pendingWrites_.end() && !--pending->second) pendingWrites_.erase(pending);
+        }
+        if(e.action==LookEvent::Action::Export || e.action==LookEvent::Action::Collect) {operation_=false;operationPath_.clear();}
     }
     return out;
 }
@@ -68,7 +72,7 @@ void LookPreview::Load(std::filesystem::path path,std::uint64_t requestId) {
 void LookPreview::Save(const LookProject& doc) {
     {
         std::lock_guard lock(mutex_);
-        if(saves_.insert_or_assign(doc.manifest,doc).second) ++writes_;
+        if(saves_.insert_or_assign(doc.manifest,doc).second) {++writes_;++pendingWrites_[doc.manifest];}
         nextSave_=std::chrono::steady_clock::now()+std::chrono::milliseconds(220);
     }
     cv_.notify_one();
@@ -176,6 +180,7 @@ void LookPreview::BuildPreview(const PreviewJob& j) {
 }
 void LookPreview::Operate(LookEvent event,std::function<void(LookEvent&)> action) {
     if(operation_.exchange(true)) return;
+    operationPath_=event.path;
     cancelOp_=false;
     if(operationThread_.joinable()) operationThread_.join();
     operationThread_=std::thread([this,event=std::move(event),action=std::move(action)]() mutable {
@@ -223,7 +228,7 @@ void LookPreview::Collect(LookProject doc,std::uint64_t id) {
 }
 void LookPreview::SavePreset(std::filesystem::path path,const LookProject& doc,bool adaptive) {
     const auto settings=doc.looks[static_cast<unsigned>(doc.active)];
-    ++writes_;
+    ++writes_;++pendingWrites_[doc.manifest];
     Push([this,path=std::move(path),settings,adaptive,manifest=doc.manifest]{
         LookEvent event{LookEvent::Action::SavedPreset,manifest};
         try {SaveLookPreset(path,settings,adaptive); event.message="Look preset saved";}
@@ -232,7 +237,7 @@ void LookPreview::SavePreset(std::filesystem::path path,const LookProject& doc,b
     });
 }
 void LookPreview::LoadPreset(std::filesystem::path path,const LookProject& doc,LookSettings defaults,std::uint64_t rev) {
-    ++writes_;
+    ++writes_;++pendingWrites_[doc.manifest];
     Push([this,path=std::move(path),doc,defaults,rev]{
         LookEvent event{LookEvent::Action::Preset,doc.manifest,0,rev};
         try {

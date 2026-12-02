@@ -1,3 +1,4 @@
+#include "App/WorkspacePanelTab.h"
 #include "Utils/GlassControls.h"
 #include "Editor/Internal/RawLab/RawLabUiSupport.h"
 #include "Library/LibraryControls.h"
@@ -216,22 +217,7 @@ bool BareToolIslandButton(
     const char* label,
     bool active,
     float horizontalPadding) {
-    const ImVec4 transparent(0.0f, 0.0f, 0.0f, 0.0f);
-    const ImVec4 textColor = active
-        ? ImGui::GetStyleColorVec4(ImGuiCol_SliderGrabActive)
-        : ImGui::GetStyleColorVec4(ImGuiCol_Text);
-    ImGui::PushStyleColor(ImGuiCol_Button, transparent);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, transparent);
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, transparent);
-    ImGui::PushStyleColor(ImGuiCol_Text, textColor);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-    ImGui::PushStyleVar(
-        ImGuiStyleVar_FramePadding,
-        ImVec2(horizontalPadding, 5.0f));
-    const bool pressed = ImGui::Button(label);
-    ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor(4);
-    return pressed;
+    return Stack::Navigation::BarePanelButton(label,active,horizontalPadding);
 }
 
 ImVec2 LabPopupAnchorBelowButtonText(

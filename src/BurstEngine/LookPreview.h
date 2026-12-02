@@ -48,6 +48,8 @@ public:
     void LoadPreset(std::filesystem::path,const LookProject&,LookSettings sceneDefaults,std::uint64_t revision);
     void CancelOperation() { cancelOp_=true; }
     bool Busy() const { return operation_.load(); }
+    bool OperatingOn(const std::filesystem::path& path) const { return !path.empty() && operationPath_==path; }
+    bool PendingFor(const std::filesystem::path& path) const { return OperatingOn(path) || pendingWrites_.count(path); }
     bool Saving() const { return writes_.load()!=0; }
     std::deque<LookEvent> Receive();
 private:
@@ -67,6 +69,9 @@ private:
     std::map<std::filesystem::path,LookProject> saves_;
     std::chrono::steady_clock::time_point nextSave_{};
     std::deque<LookEvent> events_;
+    // Updated on submission and receipt on the window thread, including coalesced saves.
+    std::map<std::filesystem::path,unsigned> pendingWrites_;
+    std::filesystem::path operationPath_;
     std::filesystem::path requestedSource_, preparedSource_;
     std::unique_ptr<LookScene> scene_;
     std::atomic<std::uint64_t> revision_{0},sourceGeneration_{0};

@@ -56,9 +56,9 @@ struct RailState {
 enum class Glyph { Panel, Stack, Raw, Graph, Library, Queue, Mask, Capture };
 void DrawGlyph(ImDrawList* draw, Glyph glyph, ImVec2 minimum, float size, ImU32 color);
 void RegisterGalleryNavigatorSettings(RailState& state);
-void RenderGalleryNavigatorResize(RailState& state);
-void RenderQueueNavigatorResize(RailState& state);
-void RenderEditorNavigatorResize(RailState& state);
+void RenderGalleryNavigatorResize(RailState& state, void (*onItem)() = nullptr);
+void RenderQueueNavigatorResize(RailState& state, void (*onItem)() = nullptr);
+void RenderEditorNavigatorResize(RailState& state, void (*onItem)() = nullptr);
 void FinishGalleryNavigatorResize(RailState& state);
 
 } // namespace Stack::Navigation

@@ -528,6 +528,8 @@ LRESULT WindowHost::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
                 return left ? HTLEFT : HTRIGHT;
         }
         if (pt.y < MulDiv(CaptionHeight, dpi, 96)
+            && (!view_ || pt.x >= view_->CaptionLeftWidth())
+            && (!imgui_ || !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel))
             && pt.x < client.right - MulDiv(3 * CaptionButtonWidth, dpi, 96))
             return HTCAPTION;
         return HTCLIENT;

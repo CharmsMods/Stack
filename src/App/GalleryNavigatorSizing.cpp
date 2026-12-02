@@ -1,6 +1,5 @@
 #include "NavigationRail.h"
 #include "WorkspacePresentation.h"
-#include "App/UiPerformanceProbe.h"
 #include <imgui_internal.h>
 #include <algorithm>
 #include <cmath>
@@ -78,7 +77,7 @@ void FinishGalleryNavigatorResize(RailState& state) {
 }
 
 namespace {
-void RenderNavigatorResize(RailState& state, bool queue, bool editor=false) {
+void RenderNavigatorResize(RailState& state, bool queue, bool editor, void (*onItem)()) {
     float& panelWidth = editor ? state.editorPanelWidth : queue ? state.queuePanelWidth : state.galleryPanelWidth;
     const float s = state.scale;
     const float width = 20 * s;
@@ -96,7 +95,7 @@ void RenderNavigatorResize(RailState& state, bool queue, bool editor=false) {
         ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus;
     if (ImGui::Begin(editor ? "EditorNavigatorResize" : queue ? "QueueNavigatorResize" : "GalleryNavigatorResize", nullptr, flags)) {
         ImGui::InvisibleButton(queue ? "Resize queue navigator" : "Resize source navigator", ImVec2(width, height));
-        Stack::UiPerformance::Probe::Item(Stack::UiPerformance::Probe::Visual::PanelResize);
+        if (onItem) onItem();
         if (ImGui::IsItemActivated()) {
             state.galleryResizeActive = true;
             state.panelOpen = true;
@@ -135,7 +134,7 @@ void RenderNavigatorResize(RailState& state, bool queue, bool editor=false) {
     ImGui::PopStyleVar(4);
 }
 }
-void RenderGalleryNavigatorResize(RailState& state) { RenderNavigatorResize(state, false); }
-void RenderEditorNavigatorResize(RailState& state) { RenderNavigatorResize(state, false, true); }
-void RenderQueueNavigatorResize(RailState& state) { RenderNavigatorResize(state, true); }
+void RenderGalleryNavigatorResize(RailState& state, void (*onItem)()) { RenderNavigatorResize(state, false, false, onItem); }
+void RenderEditorNavigatorResize(RailState& state, void (*onItem)()) { RenderNavigatorResize(state, false, true, onItem); }
+void RenderQueueNavigatorResize(RailState& state, void (*onItem)()) { RenderNavigatorResize(state, true, false, onItem); }
 } // namespace Stack::Navigation

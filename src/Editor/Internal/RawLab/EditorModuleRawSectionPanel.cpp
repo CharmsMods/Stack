@@ -1,3 +1,4 @@
+#include "App/WorkspacePanelTab.h"
 #include "Editor/NodeEditors/PhotographicPanelTabs.h"
 #include "Editor/EditorModule.h"
 #include "Utils/HoverTextScope.h"
@@ -68,16 +69,10 @@ void EditorModule::RenderRawWorkspaceSectionPanel(
         } else if (visible) {
             const bool bracketSource=IsBracketingToolActive();
             const auto tabButton=[&](const char* label,int tab) {
-                if (ImGui::GetCursorPosX()>14.f*unit &&
-                    ImGui::GetCursorPosX()+ImGui::CalcTextSize(label).x+16.f*unit>size.x-14.f*unit-(Stack::Editor::IsPhotographicTab(m_ViewSectionTab) ? 26.f*unit : 0.f))
-                    ImGui::NewLine();
-                const bool active=m_ViewSectionTab==tab;
-                if (BareToolIslandButton(label,active) && (!PickingMaskDestination() || Stack::Editor::IsPhotographicTab(tab)))
+                const float reserved=Stack::Editor::IsPhotographicTab(m_ViewSectionTab) ? 26.f*unit : 0.f;
+                if (Stack::Navigation::PanelTab(label,m_ViewSectionTab==tab,size.x,reserved) &&
+                    (!PickingMaskDestination() || Stack::Editor::IsPhotographicTab(tab)))
                     SetViewSectionTab(Stack::Editor::IsPhotographicTab(tab) && m_ViewSectionTab==tab && !PickingMaskDestination() ? 0 : tab);
-                if(active) {
-                    const auto lo=ImGui::GetItemRectMin(),hi=ImGui::GetItemRectMax();
-                    ImGui::GetWindowDrawList()->AddLine({lo.x+6.f*unit,hi.y-unit},{hi.x-6.f*unit,hi.y-unit},ImGui::GetColorU32(ImGuiCol_Text,.75f),1.5f*unit);
-                }
             };
             tabButton(bracketSource ? "Source" : "Interpretation",0);
             ImGui::SameLine(0,8.f*unit);tabButton("Light",Stack::Editor::LightPanelTab);

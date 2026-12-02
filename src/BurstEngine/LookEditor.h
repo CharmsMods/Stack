@@ -15,7 +15,13 @@ public:
     void RequestExport(const std::filesystem::path& manifest) { exportRequest_=manifest; }
     bool Receive(WindowSession&);
     void Hide();
-    void Draw(WindowSession&,WindowRenderer&);
+    bool Draw(WindowSession&,WindowRenderer&); // True when a tone is picked on the preview.
+    void DrawAdjustments();
+    void DrawLookTools();
+    bool BoundTo(std::uint64_t id) const { return projectId_==id; }
+    bool PendingFor(const std::filesystem::path& path) const { return worker_.PendingFor(path); }
+    bool SaveFailedFor(const std::filesystem::path& path) const;
+    void Release(const std::filesystem::path& path);
     bool Busy() const { return worker_.Busy(); }
     bool HasPendingOpen() const { return !opening_.empty(); }
     bool Saving() const { return worker_.Saving(); }
@@ -61,6 +67,7 @@ private:
         LookKind look{};
         std::array<float,97> heights{};
     } graph_;
+    std::optional<LookPoint> hovered_;
     ImVec2 curveGrabOffset_{};
 };
 }
