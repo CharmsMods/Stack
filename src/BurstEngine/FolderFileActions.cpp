@@ -1,5 +1,6 @@
 #include "FolderFileActions.h"
 #include "FolderFileOperations.h"
+#include "WindowExports.h"
 #include "WindowSession.h"
 
 #include <imgui.h>
@@ -35,6 +36,7 @@ FolderFileActions::~FolderFileActions() {
 void FolderFileActions::Clear() {
     catalog_.reset();
     matches_.clear();
+    finishedFileCount_=0;
     paths_.clear();
     pathLabels_.clear();
     destinationLabel_.clear();
@@ -60,10 +62,15 @@ void FolderFileActions::Begin(FolderFileIntent intent,std::vector<fs::path> path
         return;
     }
     const std::set<fs::path,PathLess> selected(paths_.begin(),paths_.end());
+    const std::set<fs::path,PathLess> finished(session.AllOutputs().begin(),session.AllOutputs().end());
+    finishedFileCount_=std::count_if(selected.begin(),selected.end(),[&](const auto& path){return finished.count(path)>0;});
     for(const auto& project:session.Projects()) {
         if(project.lookManifest.empty() || Working(project.phase))continue;
-        const bool sameSources=project.sources.size()==selected.size() &&
-            std::all_of(project.sources.begin(),project.sources.end(),[&](const auto& path){return selected.count(path)>0;});
+        bool sameSources=false;
+        if(project.sources.size()==selected.size()) {
+            const std::set<fs::path,PathLess> sources(project.sources.begin(),project.sources.end());
+            sameSources=std::includes(sources.begin(),sources.end(),selected.begin(),selected.end(),PathLess{});
+        }
         // The folder can also contain exported DNGs. Resolve those by the
         // owning project's output list, never by file extension.
         bool sameOutputs=false;
@@ -140,7 +147,17 @@ std::uint64_t FolderFileActions::Draw(WindowSession& session,bool editorBusy) {
         ImGui::TextWrapped("%s",message_.c_str());
         close=ImGui::Button("Done");
     } else if(intent_==FolderFileIntent::Export) {
-        if(matches_.empty()) {
+        if(matches_.empty() && finishedFileCount_==paths_.size()) {
+            ImGui::TextWrapped("These %zu files are finished exports.",paths_.size());
+            if(ImGui::Button("Open with…"))
+                message_=OpenExportsWith(static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw),paths_);
+            ImGui::SameLine();
+            if(ImGui::Button(paths_.size()==1?"Show in Explorer":"Show first file in Explorer"))
+                message_=RevealExport(paths_.front());
+            if(!message_.empty())ImGui::TextWrapped("%s",message_.c_str());
+        } else if(matches_.empty() && finishedFileCount_!=0) {
+            ImGui::TextWrapped("The selection contains both original captures and finished files. Select a saved merge's captures to choose its export format, or select its finished files.");
+        } else if(matches_.empty()) {
             ImGui::TextWrapped("This selection has no matching saved merge. To export an image from these original captures, drop the set on Merge. Finished files are available in All exports.");
         } else {
             ImGui::TextWrapped("Choose the saved merge to export.");

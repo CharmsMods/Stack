@@ -122,6 +122,7 @@ void WindowSession::OpenLookProject(const LookProject& p) {
     history_->Remember(State(),true);RefreshWorkPhase();
 }
 void WindowSession::OpenLookProject(const fs::path& path) {
+    if(path.empty())return;
     history_->Open(path,selected_);
     ++pendingLookOpens_;
 }

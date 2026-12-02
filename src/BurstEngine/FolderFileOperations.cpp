@@ -160,12 +160,18 @@ FolderFileResult OrganizeFolderCaptures(const FolderMoveRequest& request) {
     }
     for(const auto& path:request.paths)
         if(refs.count(path))throw std::runtime_error("A project or job references "+PathText(path)+". Its location is protected.");
+    // Recheck after inspecting potentially slow project storage.
+    CheckStackInstances();
     if(!request.newFolder)return Recycle(request.paths,stamps);
 
     BrowserFiles::History history;
     const BrowserFiles::Request move{BrowserFiles::Action::MoveImagesToNewFolder,
                                      request.parent,request.paths,*request.newFolder};
-    const auto result=history.Run(move,[&](const fs::path& path,bool){return refs.count(path)!=0;});
+    const auto result=history.Run(move,[&](const fs::path& path,bool) {
+        const auto captured=stamps.find(path);
+        if(captured!=stamps.end())CheckSource(path,captured->second);
+        return refs.count(path)!=0;
+    });
     if(!result.message.empty()) {
         std::string detail=result.message;
         for(const auto& change:result.changes) {
