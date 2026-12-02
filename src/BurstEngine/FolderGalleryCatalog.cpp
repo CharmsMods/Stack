@@ -22,24 +22,28 @@ namespace Stack::BurstEngine {
 namespace fs=std::filesystem;
 namespace {
 
-void ListDirectory(FolderGalleryResult& result,const fs::path& folder,std::vector<fs::path>* children,
+bool ListDirectory(FolderGalleryResult& result,const fs::path& folder,std::vector<fs::path>* children,
                    const std::function<bool()>& canceled) {
-    const auto options=folder==result.root ? fs::directory_options::none : fs::directory_options::skip_permission_denied;
     const auto fileAnchor=fs::file_time_type::clock::now();
     const auto systemAnchor=std::chrono::system_clock::now();
-    for(const auto& entry:fs::directory_iterator(folder,options)){
-        if(canceled())return;
+    std::error_code enumerationError;
+    bool inspected=true;
+    for(fs::directory_iterator it(folder,enumerationError),end;it!=end&&!enumerationError;it.increment(enumerationError)){
+        if(canceled())return false;
+        const auto& entry=*it;
         const auto& path=entry.path();
         std::error_code error;
         if(entry.is_directory(error)){
             if(!children)continue;
             const auto attributes=GetFileAttributesW(path.c_str());
-            if(attributes==INVALID_FILE_ATTRIBUTES || (attributes&FILE_ATTRIBUTE_REPARSE_POINT))continue;
+            if(attributes==INVALID_FILE_ATTRIBUTES){inspected=false;continue;}
+            if(attributes&FILE_ATTRIBUTE_REPARSE_POINT)continue;
             const auto name=RawWorkspace::RawGalleryPathOrderKey(path.filename().u8string());
             if((name=="closet"||name.rfind(".stack-merged-",0)==0)&&Project::IsPhotoCloset(path))continue;
             children->push_back(path);
             continue;
         }
+        if(error){inspected=false;continue;}
         if(!RawWorkspace::IsGalleryRawPath(path)||!entry.is_regular_file(error))continue;
         if(_wcsicmp(path.extension().c_str(),L".dng")==0){
             const auto marker=Project::DngMaster::ReadMetadata(path);
@@ -57,6 +61,9 @@ void ListDirectory(FolderGalleryResult& result,const fs::path& folder,std::vecto
         }
         result.entries.push_back(std::move(item));
     }
+    if(enumerationError && folder==result.root)
+        throw fs::filesystem_error("Could not list folder",folder,enumerationError);
+    return inspected && !enumerationError;
 }
 
 void SortListing(FolderGalleryResult& result){
@@ -124,7 +131,7 @@ private:
     }
     void ReadFolder(FolderGalleryResult& result,bool include,const std::function<bool()>& canceled){
         std::vector<fs::path> children;
-        ListDirectory(result,result.root,include ? &children : nullptr,canceled);
+        bool inspected=ListDirectory(result,result.root,include ? &children : nullptr,canceled);
         if(canceled())return;
         SortListing(result);
         if(!children.empty()){
@@ -132,12 +139,12 @@ private:
             while(!children.empty()){
                 auto next=std::move(children.back());
                 children.pop_back();
-                ListDirectory(result,next,&children,canceled);
+                if(!ListDirectory(result,next,&children,canceled))inspected=false;
                 if(canceled())return;
             }
             SortListing(result);
         }
-        result.allDescendantsListed=include;
+        result.allDescendantsListed=include && inspected;
         if(!result.entries.empty()){
             Publish(result);
             for(auto& item:result.entries){
