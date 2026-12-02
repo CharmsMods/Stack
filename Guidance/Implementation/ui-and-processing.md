@@ -2,6 +2,8 @@
 
 Read when changing controls, views, rendering, processing algorithms, shaders or their performance. Trace the existing request and result path before adding a second path for the same operation.
 
+For Gallery and other UI changes, check frame timings on the affected surface. Report UI submission time separately from frame presentation intervals when assessing refresh-rate performance. Schedule animation frames at display cadence and suspend them when motion settles. Keep hover feedback on the control itself. Add a hover popup only when the user specifically requests one.
+
 ## Give each part the right decisions
 
 | Responsibility | Appropriate work |
