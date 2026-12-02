@@ -119,6 +119,12 @@ void FolderScopePicker::SelectRoot() {
     if(!s.folders.empty() && !s.selected.empty())s.Activate(0);
 }
 
+void FolderScopePicker::RestoreScope(const Path& relativePath) {
+    auto& s=*state_;
+    const auto found=s.indices.find(relativePath);
+    if (found!=s.indices.end()) s.Activate(found->second);
+}
+
 const Path& FolderScopePicker::RelativeFolder() const {return state_->selected;}
 bool FolderScopePicker::Includes(const Path& relativePhotoPath,bool includeSubfolders) const {
     if(relativePhotoPath.empty())return false;

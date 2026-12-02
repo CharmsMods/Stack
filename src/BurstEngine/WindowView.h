@@ -4,6 +4,7 @@
 #include "FolderWorkspace.h"
 #include "GalleryView.h"
 #include "ModelPicker.h"
+#include "MergeSelectionReview.h"
 #include "ReviewPanel.h"
 #include "ThumbnailCache.h"
 #include "WindowRenderer.h"
@@ -30,6 +31,8 @@ public:
     bool NeedsModelRefresh() const { return models_.NeedsStatusRefresh(); }
     const std::vector<std::filesystem::path>& ActionPaths() const { return actionPaths_; }
     void OpenPaths(WindowSession&,std::vector<std::filesystem::path> paths);
+    bool MovingFiles() const { return folder_.MovingFiles(); }
+    void HideGallery() { folder_.Hide(); }
     bool EditorBusy() const {return editor_.Busy();}
     bool EditorSaving() const {return editor_.Saving();}
     bool EditorSaveFailed() const {return editor_.SaveFailed();}
@@ -52,6 +55,7 @@ private:
     std::map<std::uint64_t,ProjectGallery> galleries_;
     ProjectGallery exportGallery_;
     ReviewPanel review_;
+    MergeSelectionReview mergeReview_;
     LookEditor editor_;
     bool showProjectFiles_=false;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> reviewTexture_;

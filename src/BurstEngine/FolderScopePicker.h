@@ -13,6 +13,7 @@ public:
     FolderScopePicker& operator=(FolderScopePicker&&) noexcept;
     void SetCatalog(const FolderGalleryResult&);
     void SelectRoot();
+    void RestoreScope(const std::filesystem::path& relativePath);
     bool Draw(bool includeSubfolders);
     bool Includes(const std::filesystem::path& relativePhotoPath, bool includeSubfolders) const;
     const std::filesystem::path& RelativeFolder() const;

@@ -29,6 +29,9 @@ struct FolderGalleryResult {
     std::uint64_t generation=0;
     std::vector<FolderGalleryEntry> entries;
     std::vector<FolderGalleryFolder> folders;
+    std::vector<std::filesystem::path> lookManifests;
+    std::optional<bool> restoredFilmstrip;
+    std::filesystem::path restoredScope;
     bool complete=false, regularFile=false;
     std::string error;
 };
@@ -41,6 +44,8 @@ public:
     ~FolderGalleryCatalog();
     void SetWake(std::function<void()> wake);
     std::uint64_t Open(std::filesystem::path root);
+    std::uint64_t RestoreLastLocation();
+    void RememberLocation(std::filesystem::path root, std::filesystem::path scope, bool filmstrip);
     void Cancel();
     std::optional<FolderGalleryResult> Take();
 private:

@@ -313,6 +313,7 @@ void WindowHost::HideToTray()
         redraw_ = true;
         return;
     }
+    view_->HideGallery();
     if (GetCapture() == window_)
         ReleaseCapture();
     visible_ = false;
@@ -338,7 +339,7 @@ void WindowHost::Exit()
 }
 void WindowHost::FinishExit()
 {
-    if(session_.Busy() || view_->EditorBusy() || view_->EditorSaving()) return;
+    if(session_.Busy() || view_->EditorBusy() || view_->EditorSaving() || view_->MovingFiles()) return;
     if(view_->EditorSaveFailed() && MessageBoxW(window_,
         L"A look or preset could not be saved. Exit anyway? Choose Cancel to keep Burst open.",
         Title, MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND)!=IDOK) {
@@ -353,6 +354,12 @@ void WindowHost::FinishExit()
 void WindowHost::OnFilesDropped(HDROP drop)
 {
     if (exitPending_) { DragFinish(drop); return; }
+    if (view_->MovingFiles()) {
+        DragFinish(drop);
+        notice_="Finish the current file move, then drop the files again.";
+        redraw_=true;
+        return;
+    }
     try {
         auto paths = DroppedPaths(drop);
         if (!paths.empty()) {
