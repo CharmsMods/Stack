@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <unordered_map>
 
 namespace Stack::BurstEngine {
 
@@ -31,6 +32,9 @@ struct FolderGalleryResult {
     std::uint64_t generation=0;
     std::vector<FolderGalleryEntry> entries;
     std::vector<LookProjectSummary> savedProjects;
+    std::vector<FolderGalleryEntry> denoisedFiles;
+    std::unordered_map<std::filesystem::path,std::size_t> denoisePositions;
+    std::vector<std::vector<std::string>> automaticGroups;
     std::optional<bool> restoredFilmstrip, restoredProperties;
     bool locationOnly=false; // Startup address and view are ready, listing still pending.
     bool allDescendantsListed=false;

@@ -47,8 +47,11 @@ private:
     GalleryView savedGallery_;
     std::map<std::filesystem::path,std::filesystem::path> savedReferences_;
     std::uint64_t savedCatalogRevision_=~std::uint64_t{},savedHistoryRevision_=~std::uint64_t{},savedRevision_=0;
-    std::string savedCount_="0";
-    bool showSaved_=false;
+    std::string savedCount_="0 saved projects";
+    std::array<std::string,2> projectCounts_{"0","0"};
+    ProjectFilter projectFilter_=ProjectFilter::Originals;
+    ProjectFilter lastProjectFilter_=ProjectFilter::Originals;
+    bool ShowingProjects() const { return projectFilter_!=ProjectFilter::Originals; }
     GallerySidebar sidebar_;
     Editor::RawLabInternal::GalleryDetails details_;
     Animation::FrameTween propertiesMotion_;

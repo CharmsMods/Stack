@@ -1,4 +1,5 @@
 #include "GalleryViewState.h"
+#include "Library/LibraryControls.h"
 #include "ThumbnailCache.h"
 #include "FolderGalleryCatalog.h"
 #include "Raw/GalleryDateLabels.h"
@@ -100,13 +101,6 @@ void GalleryView::State::DrawCard(ThumbnailCache& cache, int index, ImVec2 tile,
         const auto* detail=item.sourceFolder.empty() ? (item.finished ? "Output" : "Source") : item.sourceFolder.c_str();
         Caption({{bounds.Min.x + 2.f * unit, y + line}, bounds.Max}, detail, ImGuiCol_TextDisabled);
     }
-    if (!drag.active && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted(item.label.c_str());
-        if (item.group && !item.expandedMember) ImGui::TextDisabled("Double-click to expand");
-        if (catalog) ImGui::TextDisabled("Right-click for actions");
-        ImGui::EndTooltip();
-    }
     ImGui::PopID();
 }
 
@@ -171,7 +165,15 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache,const InspectorLane
     const float unit = ImGui::GetFontSize() / 16.f;
     const float available = std::max(1.f, ImGui::GetContentRegionAvail().y);
     const float desiredTileHeight = 132.f * unit * thumbnailScale;
-    const float railHeight = std::min(available * .5f, desiredTileHeight + 38.f * unit);
+    const float baseHeight=std::min(available*.5f,desiredTileHeight+38.f*unit);
+    const float maxRise=std::max(0.f,available*.66f-baseHeight);
+    const float targetRise=display->maxExpandedSize>1
+        ? std::min(maxRise, float(display->maxExpandedSize-1)*(desiredTileHeight+8.f*unit))
+        : display->hasGroups ? std::min(maxRise,10.f*unit) : 0.f;
+    if(stackRise!=targetRise || stackMotion.Active())
+        stackMotion.Update(stackRise,targetRise,.19f,ImGui::GetTime(),ImGui::GetFrameCount(),LibraryUi::ReducedMotion());
+    const float rise=std::min(maxRise,stackRise);
+    const float railHeight=baseHeight+rise;
     const float previewHeight = std::max(1.f, available - railHeight - ImGui::GetStyle().ItemSpacing.y);
     bool overPreview=false;
     const float width=ImGui::GetContentRegionAvail().x;
@@ -214,16 +216,19 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache,const InspectorLane
         const auto start = ImGui::GetCursorScreenPos();
         const auto size = ImGui::GetContentRegionAvail();
         const float barHeight = std::min(12.f * unit, std::max(1.f, size.y * .15f));
-        const float h = std::max(1.f, std::min(desiredTileHeight, size.y - barHeight - 21.f * unit));
+        const float baseY=start.y+rise;
+        const float h = std::max(1.f, std::min(desiredTileHeight, size.y-rise-barHeight-21.f*unit));
         const ImVec2 tile(h*1.5f,h);
         const float gap = 10.f * unit, stride = tile.x + gap;
-        const auto layout = ComputeFilmstripHorizontalLayout(items.size(), tile.x, gap, size.x);
+        const auto& slots=display->railStarts;
+        const auto layout = ComputeFilmstripHorizontalLayout(slots.size(), tile.x, gap, size.x);
         const float maximum = std::max(0.f, layout.contentWidth - size.x);
         strip.PrepareUniform(maximum, stride);
         const auto last = strip.uniformStops.size() - 1;
         Keys(1, std::max(1, int(size.x / stride)));
-        if (mode == GalleryMode::Filmstrip && reveal && focus >= 0) {
-            stripScroll = std::clamp(EnsureVisible(stripScroll, focus * stride, tile.x, size.x), 0.f, maximum);
+        const bool revealMember=reveal && focus>=0;
+        if (mode == GalleryMode::Filmstrip && revealMember) {
+            stripScroll = std::clamp(EnsureVisible(stripScroll, display->railSlotForItem[focus]*stride, tile.x, size.x), 0.f, maximum);
             strip.glide.Reset(stripScroll);
             reveal = false;
         }
@@ -235,16 +240,24 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache,const InspectorLane
             strip.glide.Reset(stripScroll);
         }
         const float wheel = io.MouseWheelH != 0 ? -io.MouseWheelH : io.MouseWheel;
-        if (maximum > 0 && wheel != 0 && ImGui::IsWindowHovered()) {
+        const float pointerSlot=(io.MousePos.x-start.x-layout.leadingOffset+stripScroll)/stride;
+        const int at=pointerSlot>=0 && pointerSlot<slots.size() ? int(pointerSlot) : -1;
+        const int capacity=std::clamp(1+int(targetRise/std::max(30.f*unit,1.f)),2,12);
+        const bool stackWheel=io.MouseWheelH==0 && io.MouseWheel!=0 && at>=0 && at<int(slots.size()) &&
+            (pointerSlot-at)*stride<tile.x && io.MousePos.y>=start.y && io.MousePos.y<baseY+h &&
+            items[slots[at]].expandedMember && int(items[slots[at]].group->members.size())>capacity && ImGui::IsWindowHovered();
+        if(stackWheel) {
+            int& depth=stackFirstDepth[slots[at]];
+            depth=std::clamp(depth+(wheel>0 ? 1 : -1),0,int(items[slots[at]].group->members.size())-capacity);
+        } else if (maximum > 0 && wheel != 0 && ImGui::IsWindowHovered()) {
             interacted = true;
-            BOOL enabled = TRUE;
-            if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0)) reducedMotion = !enabled;
+            reducedMotion=LibraryUi::ReducedMotion();
             strip.glide.Wheel(wheel, strip.uniformStops, last, ImGui::GetTime(), reducedMotion);
             stripScroll = strip.glide.Position();
         }
         strip.glide.Step(stripScroll, strip.uniformStops, last, ImGui::GetTime(), reducedMotion);
         if (maximum > 0 && size.x > 0) {
-            const float top = start.y + h + 21.f * unit;
+            const float top = baseY + h + 21.f * unit;
             const ImRect rail({start.x, top}, {start.x + size.x, top + barHeight});
             ImS64 offset = ImS64(std::round(stripScroll));
             const auto old = offset;
@@ -257,7 +270,7 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache,const InspectorLane
             }
         }
         const float origin = start.x + layout.leadingOffset - stripScroll;
-        const auto visible = ComputeGalleryVisibleRange(int(items.size()), tile.x, gap, origin, start.x, start.x + size.x, 0);
+        const auto visible = ComputeGalleryVisibleRange(int(slots.size()), tile.x, gap, origin, start.x, start.x + size.x, 0);
         const bool dateLabels=display->catalog &&
             (order==GalleryOrder::TimelineAll || order==GalleryOrder::TimelineOldestFirst);
         if(dateLabels) RawWorkspace::GalleryCalendarRevision();
@@ -268,24 +281,64 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache,const InspectorLane
             return f.captured ? f.captured : f.modified;
         };
         std::string previousDate;
-        if(dateLabels && visible.first>0) previousDate=RawWorkspace::FriendlyGalleryDate(timestamp(visible.first-1)).key;
+        if(dateLabels && visible.first>0) previousDate=RawWorkspace::FriendlyGalleryDate(timestamp(slots[visible.first-1])).key;
         for (int i = visible.first; i < visible.lastExclusive; ++i) {
             const float left=origin+i*stride;
             if(dateLabels) {
-                const auto& date=RawWorkspace::FriendlyGalleryDate(timestamp(i));
+                const auto& date=RawWorkspace::FriendlyGalleryDate(timestamp(slots[i]));
                 if(date.key!=previousDate) {
                     previousDate=date.key;
-                    Caption({{left,start.y+h+unit},{left+tile.x,start.y+h+20.f*unit}},date.label.c_str(),ImGuiCol_TextDisabled);
+                    Caption({{left,baseY+h+unit},{left+tile.x,baseY+h+20.f*unit}},date.label.c_str(),ImGuiCol_TextDisabled);
                 }
             }
-            ImGui::SetCursorScreenPos({left, start.y});
-            DrawCard(cache, i, tile, h, false);
+            const int first=slots[i];
+            const auto& card=items[first];
+            if(card.expandedMember) {
+                const int total=int(card.group->members.size());
+                const int shown=std::min(total,capacity);
+                auto offset=stackFirstDepth.find(first);
+                int depth=offset==stackFirstDepth.end() ? 0 : offset->second;
+                if(revealMember && display->railSlotForItem[focus]==i) {
+                    depth=std::clamp(depth,focus-first-shown+1,focus-first);
+                    depth=std::clamp(depth,0,total-shown);
+                    if(depth || offset!=stackFirstDepth.end()) stackFirstDepth[first]=depth;
+                }
+                const auto layout=RawWorkspace::ComputeRawGalleryFilmstripStackLayout(shown,h,gap,baseY,start.y);
+                for(int row=shown-1;row>=0;--row) {
+                    const float top=baseY-layout.cardStep*row;
+                    const float exposed=row==0 ? h : std::min(h,layout.cardStep);
+                    if(exposed<1.f) continue;
+                    ImGui::PushClipRect({left,top},{left+tile.x,top+exposed},true);
+                    ImGui::SetCursorScreenPos({left,top});
+                    DrawCard(cache,first+depth+row,tile,h,false);
+                    ImGui::PopClipRect();
+                }
+            } else {
+                if(card.group && rise>0.f) {
+                    const int layers=std::min(2,int(card.group->members.size())-1);
+                    auto* draw=ImGui::GetWindowDrawList();
+                    for(int z=layers;z>=1;--z) {
+                        const auto& member=card.group->members[z-1]==card.path ? card.group->members.back() : card.group->members[z-1];
+                        const auto back=cache.Request(member,ThumbnailTier::Tile);
+                        const float inset=3.f*z*unit, offset=std::min(5.f*unit,rise/layers);
+                        const ImVec2 lo{left+inset,baseY-offset*z},hi{left+tile.x-inset,baseY-offset*(z-1)};
+                        draw->AddRectFilled(lo,hi,IM_COL32(76,78,80,255),unit);
+                        if(back.texture) draw->AddImage(back.texture,lo,hi,{0,.2f},{1,.2f+offset/h});
+                        draw->AddLine(lo,{hi.x,lo.y},IM_COL32(185,185,185,145),unit);
+                    }
+                }
+                ImGui::SetCursorScreenPos({left,baseY});
+                DrawCard(cache,first,tile,h,false);
+            }
         }
         if (!overPreview && !ImGui::IsWindowHovered() && hoveredCard>=0) {
             hoveredCard=-1;
             redrawOnce=true;
         }
-        if (drag.active) ProbeInsertionGap({origin,start.y},tile,{stride,tile.y},int(items.size()),int(items.size()));
+        if (drag.active && drag.insertion<0) {
+            ProbeInsertionGap({origin,baseY},tile,{stride,tile.y},int(slots.size()),int(slots.size()));
+            if(drag.insertion>=0) drag.insertion=drag.insertion<int(slots.size()) ? slots[drag.insertion] : int(items.size());
+        }
         ImGui::SetCursorScreenPos(start);
         ImGui::Dummy({std::max(1.f, size.x), std::max(1.f, size.y)});
     } else {

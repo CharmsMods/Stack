@@ -161,11 +161,6 @@ CurveChange LookEditor::DrawGraph(const std::optional<LookPoint>& hovered) {
         draw->AddLine(screen(gx,0),screen(gx,1),muted);
         draw->AddCircle(p,5*scale,ImGui::GetColorU32(ImGuiCol_PlotHistogram),12,2*scale);
     }
-    if(inside) {
-        if(tone)ImGui::SetTooltip("Recovered light %+.2f EV\nRequested adjustment %+.2f EV",SceneEv(x),LiftEv(requested(x)));
-        else if(color)ImGui::SetTooltip("Scene %+.2f EV\nColor retained %.1f%%",SceneEv(x),100*std::clamp(mouseY,0.f,1.f));
-        else ImGui::SetTooltip("Input %.1f%%\nOutput %.1f%%",x*100,100*std::clamp(mouseY,0.f,1.f));
-    }
     auto labels=std::array<const char*,3>{"0%","50%","100%"};
     if(color)labels={"−12 EV","0","+12 EV"};
     if(tone)labels={"Shadows","Midtones","Highlights"};

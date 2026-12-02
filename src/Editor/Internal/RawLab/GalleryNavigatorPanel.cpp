@@ -78,7 +78,7 @@ bool GalleryNavigatorPanel::Button(const char* id, const char* label, Ui::Icon i
 
 GalleryPanelResult GalleryNavigatorPanel::RenderPanel(int category, unsigned visibleCategories,
     const std::array<const char*,3>& counts, ImVec4 surface, std::uint64_t fileTypes,
-    const std::function<void()>& footer, Observer observer) {
+    const std::function<void()>& footer, Observer observer, bool burstProjects) {
     GalleryPanelResult result;
     m_Unit = ImGui::GetFontSize() / 16.f;
     PreparePalette(surface);
@@ -101,21 +101,40 @@ GalleryPanelResult GalleryNavigatorPanel::RenderPanel(int category, unsigned vis
     const float contentHeight = std::max(1.f, ImGui::GetContentRegionAvail().y-footerHeight-12*m_Unit);
     // On short windows only the content scrolls; view controls stay reachable.
     if (ImGui::BeginChild("NavigatorContent", {0, contentHeight}, ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground)) {
+        const float contentWidth=ImGui::GetContentRegionAvail().x;
+        const float linkWidth=26*m_Unit;
+        ImVec2 linkAt{};
         for (int index = 0; index < 3; ++index) {
             if (!(visibleCategories & (1u << index))) continue;
             ImGui::PushID(index);
-            if (Button("##Category", CategoryLabels[index], CategoryIcons[index],
-                    ImVec2(-1, rowHeight), static_cast<int>(category) == index,
+            const bool projectRow=burstProjects && index>0;
+            const char* label=projectRow ? (index==1 ? "Brackets" : "Denoise") : CategoryLabels[index];
+            const auto icon=projectRow ? (index==1 ? Ui::Icon::Bracket : Ui::Icon::Denoise) : CategoryIcons[index];
+            if (Button("##Category", label, icon,
+                    ImVec2(projectRow ? std::max(1.f,contentWidth-linkWidth) : -1.f, rowHeight),
+                    category==index || (projectRow && category==3),
                     counts[index]))
                 result.category = index;
+            if (projectRow && index==1) {
+                const auto end=ImGui::GetItemRectMax();
+                linkAt={end.x,end.y+m_Unit-linkWidth*.5f};
+            }
             ImGui::PopID();
             if (index != 2) Space(2 * m_Unit);
+        }
+        if (burstProjects) {
+            const auto below=ImGui::GetCursorScreenPos();
+            ImGui::SetCursorScreenPos(linkAt);
+            if (ImGui::InvisibleButton("Link Brackets and Denoise", {linkWidth,linkWidth},
+                                       ImGuiButtonFlags_EnableNav)) result.category=3;
+            const auto color=category==3 || ImGui::IsItemHovered() ? m_Buttons.text : m_Secondary;
+            Ui::DrawIcon(Ui::Icon::Chain,{linkAt.x+5*m_Unit,linkAt.y+5*m_Unit},16*m_Unit,ImGui::GetColorU32(color));
+            ImGui::SetCursorScreenPos(below);
         }
         Space((compact ? 10 : 20) * m_Unit);
         if (Button("##ImageTypes", fileTypes == AllGalleryFileTypes ? "Images" : "Images (filtered)",
                 Ui::Icon::Gallery, ImVec2(-1, rowHeight), false, nullptr, ButtonLayout::Sort))
             ImGui::OpenPopup("ImageTypes");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show image formats; projects use their reference image's format");
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * m_Unit, 12 * m_Unit));
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(12 * m_Unit, 7 * m_Unit));
         if (ImGui::BeginPopup("ImageTypes")) {
@@ -151,7 +170,6 @@ GalleryPanelResult GalleryNavigatorPanel::RenderPanel(int category, unsigned vis
         const auto browse=ImGui::GetItemRectMin(),browseMax=ImGui::GetItemRectMax();
         result.browseMinimum={browse.x+10*m_Unit,(browse.y+browseMax.y-17*m_Unit)*.5f};
         result.browseMaximum={result.browseMinimum.x+17*m_Unit,result.browseMinimum.y+17*m_Unit};
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Choose or add a source folder");
         ImGui::PopFont();
     }
     ImGui::EndChild();
@@ -185,15 +203,11 @@ GalleryNavigatorFooterAction GalleryNavigatorPanel::RenderFooter(bool grid, bool
     ImGui::BeginDisabled(!canSort);
     if (Button("##Sort", "View options", Ui::Icon::Sort, ImVec2(sortWidth, 32 * m_Unit), false, nullptr, ButtonLayout::Sort)) result = Action::Sort;
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s",
-        canSort ? sortLabel : "Open a folder and switch to original images to sort them.");
     ImGui::SameLine(0, 4 * m_Unit);
     if (Button("##Properties", "", Ui::Icon::Details, ImVec2(32 * m_Unit, 32 * m_Unit), properties, nullptr, ButtonLayout::Centered)) result = Action::Properties;
     if (observer) observer(GalleryPanelControl::Properties);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Image properties");
     ImGui::SameLine(0, 4 * m_Unit);
     if (Button("##More", "", Ui::Icon::MoreHorizontal, ImVec2(32 * m_Unit, 32 * m_Unit), false, nullptr, ButtonLayout::Centered)) result = Action::More;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("More gallery actions");
     ImGui::PopFont();
     return result;
 }

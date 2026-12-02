@@ -28,6 +28,22 @@ std::shared_ptr<GalleryFilesystemView::State::Node> GalleryFilesystemView::State
     node->branch=hash%6;
     return node;
 }
+void GalleryFilesystemView::State::Order(std::vector<std::shared_ptr<Node>>& items, Sort sort, bool descending) {
+    std::sort(items.begin(), items.end(), [=](const auto& a, const auto& b) {
+        if ((a->kind == Kind::Image) != (b->kind == Kind::Image)) return a->kind != Kind::Image;
+        const auto dateA = sort == Sort::Modified ? a->modified : a->created;
+        const auto dateB = sort == Sort::Modified ? b->modified : b->created;
+        if (sort != Sort::Name && dateA != dateB) return descending ? dateA > dateB : dateA < dateB;
+        return sort == Sort::Name && descending ? a->sortKey > b->sortKey : a->sortKey < b->sortKey;
+    });
+}
+void GalleryFilesystemView::State::ApplyOrder(Sort next, bool reverse) {
+    sort = next;
+    descending = reverse;
+    // The listing worker will republish a sorted snapshot. Preserve the current
+    // rows until it arrives so a large folder cannot stall a menu or navigation.
+    if(directory)directory->error.clear();
+}
 void GalleryFilesystemView::State::Merge(std::vector<std::shared_ptr<Node>>& existing,
     std::vector<std::shared_ptr<Node>> incoming) {
     for(auto& node:incoming)if(const auto found=listings.find(node->key);found!=listings.end()) {
@@ -40,6 +56,7 @@ void GalleryFilesystemView::State::Merge(std::vector<std::shared_ptr<Node>>& exi
             found->second->label=std::move(node->label);found->second->kind=node->kind;
             found->second->sortKey=std::move(node->sortKey);
         }
+        found->second->created=node->created;found->second->modified=node->modified;
         if(node->drive) {
             found->second->drive=true;found->second->capacityKnown=node->capacityKnown;
             found->second->capacityLabel=std::move(node->capacityLabel);
@@ -66,27 +83,39 @@ void GalleryFilesystemView::State::Request(const std::shared_ptr<State>& self,co
     const auto path=node->path;const auto branch=node->branch;const bool inherit=node->kind==Kind::Folder;
     const auto generation=++node->listingGeneration;
     const bool capturesOnly=capturePicker, includeImages=!foldersOnly;
-    if(!Async::TaskSystem::Get().Submit("Listing folders",[self,node,path,branch,inherit,generation,capturesOnly,includeImages] {
+    const auto order=sort;const bool reverse=descending;
+    if(!Async::TaskSystem::Get().Submit("Listing folders",[self,node,path,branch,inherit,generation,capturesOnly,includeImages,order,reverse] {
         if(self->closed.load())return;
         Result result;result.node=node;result.generation=generation;
         try {
-            std::error_code error;
-            std::filesystem::directory_iterator it(path,error),end;
-            while(!error && it!=end && !self->closed.load()) {
-                std::error_code itemError;
-                if(it->is_directory(itemError)) {
-                    auto child=Make(it->path());if(inherit)child->branch=branch;
+            // Windows already returns both timestamps in the directory listing.
+            // Using that data avoids opening each result or issuing a second metadata query.
+            WIN32_FIND_DATAW data{};
+            const auto pattern=path/L"*";
+            struct Listing { HANDLE value; ~Listing(){if(value!=INVALID_HANDLE_VALUE) FindClose(value);} };
+            Listing listing{FindFirstFileExW(pattern.c_str(),FindExInfoBasic,&data,FindExSearchNameMatch,nullptr,0)};
+            DWORD error=ERROR_SUCCESS;
+            if(listing.value==INVALID_HANDLE_VALUE) error=GetLastError();
+            else {
+                const auto stamp=[](FILETIME t){return (std::uint64_t(t.dwHighDateTime)<<32)|t.dwLowDateTime;};
+                do {
+                    if(self->closed.load())return;
+                    if(!wcscmp(data.cFileName,L".") || !wcscmp(data.cFileName,L".."))continue;
+                    auto childPath=path/data.cFileName;
+                    const bool folder=(data.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)!=0;
+                    if(!folder && (!includeImages || !BrowserImagePath(childPath,capturesOnly)))continue;
+                    auto child=Make(childPath,{},folder?Kind::Folder:Kind::Image);
+                    if(folder && inherit)child->branch=branch;
+                    child->created=stamp(data.ftCreationTime);
+                    child->modified=stamp(data.ftLastWriteTime);
                     result.children.push_back(std::move(child));
-                } else if(includeImages && !itemError && BrowserImagePath(it->path(), capturesOnly)) {
-                    result.children.push_back(Make(it->path(),{},Kind::Image));
-                }
-                it.increment(error);
+                } while(FindNextFileW(listing.value,&data));
+                error=GetLastError();
             }
-            if(error)result.error="Folder unavailable or access denied. Right-click to retry.";
-            std::sort(result.children.begin(),result.children.end(),[](const auto& a,const auto& b) {
-                if((a->kind==Kind::Image)!=(b->kind==Kind::Image))return a->kind!=Kind::Image;
-                return a->sortKey<b->sortKey;
-            });
+            if(error!=ERROR_FILE_NOT_FOUND && error!=ERROR_NO_MORE_FILES)
+                result.error="Folder unavailable or access denied. Right-click to retry.";
+            Order(result.children,order,reverse);
+            result.sort=order;result.descending=reverse;
         } catch(const std::exception&) {result.error="Could not read this folder. Right-click to retry.";}
         if(self->closed.load())return;
         self->Publish(std::move(result));
@@ -192,10 +221,14 @@ void GalleryFilesystemView::State::Pump(const std::shared_ptr<State>& self) {
                 if(result.error.empty()) {
                     if (result.node == directory && searchKey.empty()) CancelGridInput(true);
                     Merge(n.children,std::move(result.children));
+                    n.childSort=result.sort;n.childDescending=result.descending;
                     n.folderChildren=std::count_if(n.children.begin(),n.children.end(),[](const auto& child){return child->kind!=Kind::Image;});
                 }
                 n.error=std::move(result.error);n.loaded=true;n.pending=false;
-                if(n.refreshAfterListing){n.refreshAfterListing=false;Request(self,result.node);}
+                if(n.refreshAfterListing || (result.node==directory && n.error.empty() &&
+                    (n.childSort!=sort || n.childDescending!=descending))) {
+                    n.refreshAfterListing=false;Request(self,result.node);
+                }
                 if(result.node==directory && selection &&
                     std::find(n.children.begin(),n.children.end(),selection)==n.children.end())selection.reset();
             }
@@ -233,10 +266,10 @@ void GalleryFilesystemView::State::Pump(const std::shared_ptr<State>& self) {
     };
     append(append,drives,0);
     append(append,extraRoots,0);
-    restoreRow.reset();
+    restoreRow.reset();revealRow=false;
     for(std::size_t index=0;index<rows.size();++index) {
         if(scrollToCurrent && !rows[index].message && rows[index].node->key==currentKey) {
-            restoreRow=static_cast<float>(index);scrollToCurrent=false;break;
+            restoreRow=static_cast<float>(index);scrollToCurrent=false;revealRow=true;break;
         }
         if(rows[index].node==scrollAnchor && rows[index].message==anchorMessage)restoreRow=static_cast<float>(index)+anchorOffset;
     }

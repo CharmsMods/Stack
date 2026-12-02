@@ -222,7 +222,8 @@ int WindowHost::Run(std::vector<std::filesystem::path> paths)
         const bool animate = CanDraw() && view_->NeedsFrame();
         const bool modelProgress = CanDraw() && view_->NeedsModelRefresh();
         const DWORD timeout = CanDraw() && (redraw_ || inputFrames_ != 0) ? 0
-            : animate ? 16 : modelProgress ? 250 : INFINITE;
+            // Present(1) already paces visible animation to this output's refresh.
+            : animate ? (renderer_.Occluded() ? 100 : 0) : modelProgress ? 250 : INFINITE;
         const DWORD result = MsgWaitForMultipleObjectsEx(1, &event, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (result == WAIT_OBJECT_0)
             OnJobUpdate();

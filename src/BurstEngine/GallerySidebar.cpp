@@ -2,10 +2,11 @@
 #include "GalleryViewState.h"
 
 namespace Stack::BurstEngine {
-GalleryCommand GallerySidebar::Draw(GalleryView& gallery,GalleryView& savedView,bool& saved,const char* savedCount,ImVec4 surface) {
+GalleryCommand GallerySidebar::Draw(GalleryView& gallery,GalleryView& savedView,ProjectFilter& filter,const std::array<const char*,2>& projectCounts,ImVec4 surface) {
     using namespace Editor::RawLabInternal;
     using Action=GalleryNavigatorFooterAction;
     auto& s=*gallery.state_;
+    const bool saved=filter!=ProjectFilter::Originals;
     GalleryCommand command=GalleryCommand::None;
     const auto footer=[&] {
         const auto action=panel_.RenderFooter(s.mode==GalleryMode::Grid,s.propertiesOpen,
@@ -40,14 +41,14 @@ GalleryCommand GallerySidebar::Draw(GalleryView& gallery,GalleryView& savedView,
         }
         ImGui::PopStyleVar(2);
     };
-    const std::array<const char*,3> counts{s.display->originalCount.c_str(),savedCount,s.display->bracketCount.c_str()};
-    const auto result=panel_.RenderPanel(saved ? 1 : s.bracketsOnly ? 2 : 0,7,counts,surface,s.fileTypes,footer);
+    const std::array<const char*,3> counts{s.display->originalCount.c_str(),projectCounts[0],projectCounts[1]};
+    const auto result=panel_.RenderPanel(static_cast<int>(filter),7,counts,surface,s.fileTypes,footer,nullptr,true);
+    if(result.browseMaximum.x>result.browseMinimum.x)
+        browseAnchor_={(result.browseMinimum.x+result.browseMaximum.x)*.5f,(result.browseMinimum.y+result.browseMaximum.y)*.5f};
     if(result.browse) command=GalleryCommand::Browse;
-    if(result.category>=0) saved=result.category==1;
-    const bool brackets=result.category<0 ? s.bracketsOnly : result.category==2;
-    if (result.fileTypes || brackets!=s.bracketsOnly) {
-        s.bracketsOnly=brackets;
-        if(result.fileTypes) s.fileTypes=*result.fileTypes;
+    if(result.category>=0) filter=static_cast<ProjectFilter>(result.category);
+    if (result.fileTypes) {
+        s.fileTypes=*result.fileTypes;
         s.ResetInput();
         s.ClearSelection();
         s.hideWhileSorting=true;

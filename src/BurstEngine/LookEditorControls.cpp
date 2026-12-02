@@ -7,9 +7,6 @@
 
 namespace Stack::BurstEngine {
 namespace {
-void Help(const char* text) {
-    if(ImGui::IsItemHovered() && !ImGui::IsItemActive()) ImGui::SetTooltip("%s",text);
-}
 bool Amount(const char* label,float& v,bool signedValue=false,bool autoMidpoint=false) {
     float percent=v*100;
     ImGui::TextUnformatted(label);
@@ -38,7 +35,7 @@ bool LookEditor::DrawControls() {
         if(ImGui::Button("Reset look to automatic") && ResetLookToAutomatic(*document_,frame_->sceneDefaults)) {
             point_=-1;changed=true;
         }
-        Help("Start this look from the scene measurements. Your previous look is saved.");
+
         ImGui::EndDisabled();
         if(document_->beforeReset[static_cast<std::size_t>(s.kind)]) {
             if(ImGui::SmallButton("Restore look before reset") && RestoreLookBeforeReset(*document_)){
@@ -46,43 +43,42 @@ bool LookEditor::DrawControls() {
             }
         }
         changed|=ImGui::Checkbox("Automatic black point",&s.autoBlack);
-        Help("Keeps measured dark surfaces visible. Very weak shadows can fall to black when nearby measurements provide little support.");
+
         if(!s.autoBlack) {
             changed|=Stops("Black point",s.blackPoint,LookMinEv,std::min(1.f,s.whitePoint-.25f));
-            Help("Sets the recovered brightness that renders solid black.");
+
         }
         changed|=Stops("White point",s.whitePoint,s.blackPoint+.25f,LookMaxEv);
-        Help(s.kind==LookKind::ProtectHighlights?"At +12 EV the highlight shoulder stays open. Lower the point to render measured detail white.":
-            "Sets where bright tones reach white. Lower values allow more recovered highlights to turn white.");
+
         if(Stops("Shadow lift",s.shadowLift,-5,5)) {
             s.smartShadowLift=true;changed=true;
         }
-        Help("Brightens or darkens shaded surfaces. Lifting keeps contrast in measured texture and tapers smoothly into the midtones.");
+
         if(Amount("Shadow range",s.shadowRange)) {
             s.smartShadowLift=true;changed=true;
         }
-        Help("Widen the lift into lower midtones.");
+
     }
     if(ImGui::CollapsingHeader("Highlights",ImGuiTreeNodeFlags_DefaultOpen)) {
         changed|=Amount("Highlight compression",s.highlightCompression);
-        Help("Compresses bright tones using the brightness and extent of each region.");
+
         changed|=Amount("Highlight roll-off",s.highlightRollOff);
-        Help("Shapes the transition from bright detail into white.");
+
         changed|=Amount("Highlight region size",s.highlightRegionSize);
-        Help("Choose the scale of bright features to treat.");
+
         changed|=Amount("White core size",s.whiteCoreSize);
-        Help("Expands the bright center within each selected highlight region.");
+
         changed|=Amount("Halo reduction",s.haloReduction,false,true);
-        Help("0% is off. 50% is Auto. Higher values extend the correction.");
+
     }
     if(ImGui::CollapsingHeader("Local contrast",ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::SetNextItemWidth(-1);
         ImGui::Combo("##tone-range",&range_,"All tones\0Shadows\0Midtones\0Highlights\0");
         auto& detail=s.detail[range_];
         changed|=Amount("Broad contrast",detail.broadContrast,true);
-        Help("Separates or softens larger shapes around their regional brightness.");
+
         changed|=Amount("Fine texture",detail.fineTexture,true);
-        Help("Lower to smooth uncertain variation first. Raise to emphasize detail supported by the captures.");
+
     }
     return changed;
 }
@@ -128,7 +124,7 @@ void LookEditor::DrawExport(WindowSession& session) {
     }
     ImGui::Checkbox("Scene-linear DNG",&neutralDng_);
     ImGui::Checkbox("Edited linear DNG",&editedDng_);
-    Help("Bakes this look's lighting and HDR finishing curve into linear RGB for further grading.");
+
     ImGui::TextWrapped("%s",exportFolder_.u8string().c_str());
     if(ImGui::Button("Choose folder…")) {
         try {

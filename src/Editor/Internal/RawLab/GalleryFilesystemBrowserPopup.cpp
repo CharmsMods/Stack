@@ -5,6 +5,25 @@
 #include <algorithm>
 
 namespace Stack::Editor::RawLabInternal {
+namespace {
+// Keep layout and scroll extents at their final size. Only the submitted geometry
+// moves during the short transition, including the clip rectangles of children.
+void TransformPicker(ImGuiWindow* window,ImVec2 anchor,float amount) {
+    const float scale=.015f+.985f*amount;
+    const auto position=[&](ImVec2 p) { return ImVec2(anchor.x+(p.x-anchor.x)*scale,anchor.y+(p.y-anchor.y)*scale); };
+    for(auto& v:window->DrawList->VtxBuffer) {
+        v.pos=position(v.pos);
+        v.col=(v.col & ~IM_COL32_A_MASK) | (ImU32((v.col>>IM_COL32_A_SHIFT)*amount)<<IM_COL32_A_SHIFT);
+    }
+    for(auto& cmd:window->DrawList->CmdBuffer) {
+        auto& clip=cmd.ClipRect;
+        const auto lo=position({clip.x,clip.y}),hi=position({clip.z,clip.w});
+        clip={lo.x,lo.y,hi.x,hi.y};
+    }
+    for(auto* child:window->DC.ChildWindows)
+        if(child->Active && !child->Hidden)TransformPicker(child,anchor,amount);
+}
+}
 void GalleryFilesystemView::OpenView(const std::filesystem::path& current, const std::filesystem::path& indexCache, bool focusSearch) {
     // A fresh session isolates late worker results from a closed picker.
     state_->closed.store(true);
@@ -12,7 +31,9 @@ void GalleryFilesystemView::OpenView(const std::filesystem::path& current, const
     auto index=std::move(state_->searchIndex);
     if(!index)index=std::make_shared<Search::FolderIndex>(indexCache);
     const float tileSize=state_->tileSize;
+    const auto order=state_->sort;const bool descending=state_->descending,list=state_->listView;
     state_=std::make_shared<State>();state_->tileSize=tileSize;
+    state_->sort=order;state_->descending=descending;state_->listView=list;
     state_->capturePicker = bool(capturePreview_);
     state_->focusSearch=focusSearch;
     state_->searchIndex=std::move(index);
@@ -33,13 +54,15 @@ void GalleryFilesystemView::SetSearchWake(std::function<void()> wake) {
 bool GalleryFilesystemView::NeedsFrame() const {
     const auto& s=*state_;
     if (s.foldersOnly && !navigatorVisible_) return false;
-    return openRequested_ || (s.started && !s.closed.load() &&
+    const bool waitingForListing=s.motion.Waiting() && searchWake_ && s.foldersOnly &&
+        (s.directory ? (s.directory->pending && !s.directory->loaded) : s.rootsPending);
+    return openRequested_ || (navigatorVisible_ && (popupMotion_.Active() || s.closeRequested)) || (s.started && !s.closed.load() &&
         (s.ready.load() || ((!s.foldersOnly || !searchWake_) && (s.rootsPending || s.pendingListings)) ||
-         s.treeAnimating || s.motion.Active() || s.searchScheduled || (!searchWake_ && (s.searchPending || s.searchRefreshing))));
+         s.treeAnimating || (s.motion.Active() && !waitingForListing) || s.searchScheduled || (!searchWake_ && (s.searchPending || s.searchRefreshing))));
 }
 const std::filesystem::path& GalleryFilesystemView::Location() const { return state_->current; }
 
-GalleryFilesystemView::Action GalleryFilesystemView::RenderPopup(ImVec2 monitorWorkSize) {
+GalleryFilesystemView::Action GalleryFilesystemView::RenderPopup(ImVec2 monitorWorkSize, ImVec2 browseAnchor) {
     constexpr auto title="##GalleryFolderPicker";
     if(openRequested_) {
         if(navigatorVisible_) navigatorPopupId_=ImGui::GetID(title);
@@ -81,6 +104,15 @@ GalleryFilesystemView::Action GalleryFilesystemView::RenderPopup(ImVec2 monitorW
     if(ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar |
             ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar)) {
         auto& s=*state_;
+        if(s.foldersOnly) {
+            const float target=s.closeRequested ? 0.f : 1.f;
+            if(popupAmount_!=target || popupMotion_.Active())
+                popupMotion_.Update(popupAmount_,target,s.closeRequested ? .18f : .24f,
+                    ImGui::GetTime(),ImGui::GetFrameCount(),LibraryUi::ReducedMotion());
+        }
+        const bool transitioning=s.foldersOnly && (popupAmount_<1.f || s.closeRequested);
+        ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha,1.f);
+        ImGui::BeginDisabled(transitioning);
         s.escapeConsumed = false;
         if(!s.foldersOnly)s.PumpPreviews();
         if (s.capturePicker) {
@@ -89,7 +121,6 @@ GalleryFilesystemView::Action GalleryFilesystemView::RenderPopup(ImVec2 monitorW
             ImGui::TextUnformatted("Browse captures");
             ImGui::SameLine();
             ImGui::TextDisabled("%zu selected", s.pickedIndices.size());
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ctrl-click to toggle items. Shift-click or right-drag to select a range.");
             ImGui::SameLine();
             ImGui::BeginDisabled(s.pickedIndices.empty());
             if (ImGui::Button("Add selection")) {
@@ -106,11 +137,13 @@ GalleryFilesystemView::Action GalleryFilesystemView::RenderPopup(ImVec2 monitorW
                 changed.openFolder=hit ? (imageHit ? hit->path.parent_path() : hit->path) : s.current;
                 s.closeRequested=true;
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip(hit ? "Browse the search result's folder in the gallery" : "Browse this folder in the gallery");
             ImGui::EndDisabled();
             ImGui::Separator();
         }
+        const bool focusAfterOpen=transitioning && !s.closeRequested && s.focusSearch;
+        if(focusAfterOpen)s.focusSearch=false;
         const auto navigate=Render(s.current);
+        if(focusAfterOpen)s.focusSearch=true;
         RenderFileDialogs();
         if(navigate && State::Key(*navigate)!=s.currentKey) {
             const bool outward=!s.current.empty() && *navigate==s.current.parent_path();
@@ -144,7 +177,15 @@ GalleryFilesystemView::Action GalleryFilesystemView::RenderPopup(ImVec2 monitorW
             if(s.capturePicker)changed.picked={*s.openImage};else changed.image=std::move(s.openImage);
             changed.folder.reset();s.closeRequested=true;
         }
-        if(s.closeRequested && !FileOperationBusy()) {
+        ImGui::EndDisabled();
+        ImGui::PopStyleVar();
+        if(transitioning) {
+            if(ImGui::GetTopMostPopupModal()==ImGui::GetCurrentWindow())
+                GImGui->DimBgRatio=std::min(GImGui->DimBgRatio,popupAmount_);
+            if(browseAnchor.x==0.f && browseAnchor.y==0.f) browseAnchor=viewport->WorkPos;
+            TransformPicker(ImGui::GetCurrentWindow(),browseAnchor,popupAmount_);
+        }
+        if(s.closeRequested && !FileOperationBusy() && (!s.foldersOnly || popupAmount_==0.f)) {
             ImGui::CloseCurrentPopup();
             if(s.foldersOnly)HideNavigator();
             else {
@@ -169,7 +210,7 @@ void GalleryFilesystemView::RenderTiles(std::optional<std::filesystem::path>& na
         }
         return;
     }
-    if(s.directory && (!s.directory->loaded || s.directory->pending)) {
+    if(s.directory && !s.directory->loaded) {
         if (!s.motion.HideLiveGrid()) ImGui::TextDisabled("Loading folders...");
         return;
     }
@@ -179,7 +220,8 @@ void GalleryFilesystemView::RenderTiles(std::optional<std::filesystem::path>& na
     if(searching && !s.searchStatus.empty())ImGui::TextWrapped("%s",s.searchStatus.c_str());
     else if(searching && s.searchLimited)ImGui::TextDisabled("Partial results - narrow your search to see more.");
     const auto& tiles=searching?s.searchResults:s.directory?s.directory->children:s.drives;
-    if(!s.directory) {
+    if(!s.directory && !s.foldersOnly) {
+        s.locateReturn=false;
         const float unit=ImGui::GetFontSize()/14.f;
         for(int group=0;group<2;++group) {
             bool heading=false;
@@ -198,7 +240,6 @@ void GalleryFilesystemView::RenderTiles(std::optional<std::filesystem::path>& na
                     RenderFolderCommands(node->path);
                     ImGui::EndPopup();
                 }
-                if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))ImGui::SetTooltip("%s",node->pathLabel.c_str());
                 auto* draw=ImGui::GetWindowDrawList();
                 const auto ink=ImGui::GetColorU32(ImGuiCol_TextDisabled);
                 if(node->kind==State::Kind::Optical) {
@@ -227,7 +268,8 @@ void GalleryFilesystemView::RenderTiles(std::optional<std::filesystem::path>& na
         return;
     }
     if(tiles.empty()) {
-        if (navigate && !s.current.empty() && *navigate == s.current.parent_path())
+        s.locateReturn=false;
+        if (navigate)
             s.motion.Capture(s.gridBounds);
         if (s.motion.HideLiveGrid()) return;
         ImGui::TextWrapped("%s",searching?(s.searchRefreshing?"Indexing images and folders...":"No matching images or folders"):s.directory?(s.foldersOnly?"No subfolders":"No images or subfolders"):
@@ -236,8 +278,8 @@ void GalleryFilesystemView::RenderTiles(std::optional<std::filesystem::path>& na
     }
     const float unit=ImGui::GetFontSize()/14.f;
     const float width=ImGui::GetContentRegionAvail().x;
-    const int columns=std::max(1,static_cast<int>(width/(s.tileSize*unit)));
-    const float tileWidth=width/columns, tileHeight=tileWidth*.78f+30*unit;
+    const int columns=s.listView ? 1 : std::max(1,static_cast<int>(width/(s.tileSize*unit)));
+    const float tileWidth=width/columns, tileHeight=s.listView ? 34*unit : tileWidth*.78f+30*unit;
     if(s.locateReturn) {
         s.locateReturn=false;
         for(std::size_t i=0;i<tiles.size();++i)if(tiles[i]->key==s.returnFolder) {
@@ -255,13 +297,19 @@ void GalleryFilesystemView::RenderTiles(std::optional<std::filesystem::path>& na
         ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
     }
     const auto tileFor = [&](const State::Node& node, ImRect bounds) {
-        auto preview=capturePreview_ ? capturePreview_(node.path, node.kind!=State::Kind::Image)
+        auto preview=s.listView ? Thumbnail{} : capturePreview_ ? capturePreview_(node.path, node.kind!=State::Kind::Image)
             : Thumbnail{static_cast<ImTextureID>(node.texture), node.previewWidth, node.previewHeight};
         return GalleryBrowserMotion::Tile{bounds, node.label.c_str(), preview.texture,
             preview.width, preview.height, node.kind == State::Kind::Image, unit,
-            [](bool image, ImVec2 pos, float size, ImU32 color) {
+            node.drive ? +[](bool, ImVec2 pos,float size,ImU32 color) {
+                auto* draw=ImGui::GetWindowDrawList();
+                const float u=size/16.f;
+                draw->AddRect({pos.x+u,pos.y+3*u},{pos.x+15*u,pos.y+13*u},color,2*u,0,1.25f*u);
+                draw->AddLine({pos.x+2*u,pos.y+9*u},{pos.x+14*u,pos.y+9*u},color,u);
+                draw->AddCircleFilled({pos.x+12*u,pos.y+11*u},u,color);
+            } : +[](bool image, ImVec2 pos, float size, ImU32 color) {
                 LibraryUi::DrawIcon(image ? LibraryUi::Icon::Gallery : LibraryUi::Icon::Folder, pos, size, color);
-            }, std::move(preview.lease)};
+            }, std::move(preview.lease), s.listView};
     };
     ImGuiListClipper clipper;
     clipper.Begin(static_cast<int>((tiles.size()+columns-1)/columns),tileHeight);
@@ -297,10 +345,11 @@ void GalleryFilesystemView::RenderTiles(std::optional<std::filesystem::path>& na
                 : FolderDropTarget(node->path, hovered);
             if (drop) ImGui::GetWindowDrawList()->AddRect(tileBounds.Min, tileBounds.Max,
                 ImGui::GetColorU32(ImGuiCol_HeaderActive), 6*unit, 0, 2*unit);
-            if(!s.movingImages && !s.rightDrag.Active() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-                ImGui::SetTooltip("%s",node->pathLabel.c_str());
-            node->previewFrame=ImGui::GetFrameCount();
-            if (!s.foldersOnly && !s.capturePicker) s.RequestPreview(state_,node);
+
+            if (!s.listView && !s.foldersOnly && !s.capturePicker) {
+                node->previewFrame=ImGui::GetFrameCount();
+                s.RequestPreview(state_,node);
+            }
             s.motion.DrawLiveTile(*ImGui::GetWindowDrawList(), tileFor(*node, tileBounds));
             ImGui::PopID();
         }
@@ -308,8 +357,7 @@ void GalleryFilesystemView::RenderTiles(std::optional<std::filesystem::path>& na
         ImGui::Dummy({width,tileHeight});
     }
     if (hideLiveGrid) ImGui::PopStyleColor(3);
-    if (!LibraryUi::ReducedMotion() && navigate && !s.motion.Active() &&
-        (*navigate == s.current.parent_path() || s.navigationTile.GetWidth() > 0)) {
+    if (navigate && !s.motion.Active() && !LibraryUi::ReducedMotion()) {
         s.motion.Capture(s.gridBounds);
         const int rows = static_cast<int>((tiles.size() + columns - 1) / columns);
         const int first = std::max(0, static_cast<int>((s.gridBounds.Min.y - gridOrigin.y) / tileHeight));

@@ -18,7 +18,7 @@ public:
     void Refresh();
     void SetWake(std::function<void()> wake);
     // No value while idle. An empty path means the user explicitly chose This PC.
-    std::optional<std::filesystem::path> Draw(ImVec2 monitorWorkSize);
+    std::optional<std::filesystem::path> Draw(ImVec2 monitorWorkSize, ImVec2 browseAnchor = {});
     bool NeedsFrame() const;
 private:
     struct View;

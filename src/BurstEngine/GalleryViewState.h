@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GalleryView.h"
+#include "Animation/FrameTween.h"
 #include "Editor/Internal/RawLab/GalleryFileTypeFilter.h"
 #include "GallerySort.h"
 #include "GalleryActionRow.h"
@@ -27,7 +28,8 @@ struct GalleryView::State {
     std::shared_ptr<const GalleryOrderEdit> edit;
     std::string sortError, preferenceWarning;
     std::uint64_t fileTypes = Editor::RawLabInternal::AllGalleryFileTypes;
-    bool propertiesOpen = true, bracketsOnly = false;
+    bool propertiesOpen = true;
+    std::size_t selectedDngOutputs=0;
     int hoveredCard = -1;
     bool includeSubfolders = false;
     float thumbnailScale = 1.f;
@@ -103,6 +105,10 @@ struct GalleryView::State {
     int keysHandledFrame = -1;
     float gridScroll = 0;
     float stripScroll = 0;
+    float stackRise=0;
+    Animation::FrameTween stackMotion;
+    std::unordered_map<int,int> stackFirstDepth; // Only groups scrolled by the user.
+
     Editor::RawLabInternal::GalleryScrollMotion strip;
     std::optional<std::filesystem::path> activated;
 

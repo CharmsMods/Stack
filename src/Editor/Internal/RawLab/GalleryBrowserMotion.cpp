@@ -18,12 +18,22 @@ ImRect Project(const ImRect& rect, const ImRect& surface, const ImRect& destinat
 }
 
 void DrawTile(ImDrawList& draw, const GalleryBrowserMotion::Tile& tile,
-    ImRect bounds, float alpha, bool lightweight) {
+    ImRect bounds, float alpha, bool lightweight,const char* savedLabel=nullptr) {
+    const char* label=savedLabel ? savedLabel : tile.label;
     const float scale = bounds.GetWidth() / tile.bounds.GetWidth();
     if (scale <= 0 || alpha <= 0) return;
     const float unit = tile.unit * scale;
     const auto pos = bounds.Min;
     const auto center = bounds.GetCenter();
+    if (tile.list) {
+        if (tile.drawFallback) tile.drawFallback(tile.image,{pos.x+7*unit,center.y-8*unit},16*unit,
+            ImGui::GetColorU32(ImGuiCol_TextDisabled,alpha));
+        const ImVec2 low{pos.x+32*unit, center.y-ImGui::GetFontSize()*scale*.5f};
+        draw.PushClipRect(bounds.Min,bounds.Max,true);
+        draw.AddText(ImGui::GetFont(), ImGui::GetFontSize()*scale,low,ImGui::GetColorU32(ImGuiCol_Text,alpha),label);
+        draw.PopClipRect();
+        return;
+    }
     const float artWidth = std::max(1.f, bounds.GetWidth() - 18 * unit);
     const float artHeight = std::max(1.f, bounds.GetHeight() - 40 * unit);
     const auto tint = ImGui::GetColorU32(ImVec4(1, 1, 1, alpha));
@@ -41,18 +51,18 @@ void DrawTile(ImDrawList& draw, const GalleryBrowserMotion::Tile& tile,
             {bounds.Max.x - 8*unit, pos.y + 8*unit + artHeight},
             ImGui::GetColorU32(ImGuiCol_FrameBg, alpha), 5 * unit);
     }
-    if (tile.label && *tile.label && scale > .45f) {
+    if (label && *label && scale > .45f) {
         const float y = bounds.Max.y - 22*unit;
         if (lightweight) {
             const auto right = bounds.Max.x - 4*unit;
             draw.PushClipRect({bounds.Min.x, bounds.Min.y}, {right, bounds.Max.y}, true);
             draw.AddText(ImGui::GetFont(), ImGui::GetFontSize() * scale,
-                {pos.x + 8*unit, y}, ImGui::GetColorU32(ImGuiCol_Text, alpha), tile.label);
+                {pos.x + 8*unit, y}, ImGui::GetColorU32(ImGuiCol_Text, alpha), label);
             draw.PopClipRect();
         } else {
             ImGui::RenderTextEllipsis(&draw, {pos.x + 8*unit, y},
                 {bounds.Max.x - 8*unit, bounds.Max.y + 6*unit}, bounds.Max.x - 8*unit,
-                tile.label, nullptr, nullptr);
+                label, nullptr, nullptr);
         }
     }
 }
@@ -70,7 +80,12 @@ void GalleryBrowserMotion::CaptureTile(const Tile& tile) {
 }
 
 void GalleryBrowserMotion::Start(bool outward, ImRect anchor) {
-    if (!outward && !Valid(anchor)) { Stop(); return; }
+    // Tree, shortcut and history navigation may have no tile to zoom through.
+    // Use a gentle page-scale transition for these folder changes.
+    if (!outward && !Valid(anchor) && Valid(savedSurface_)) {
+        anchor=savedSurface_;
+        anchor.Expand(-savedSurface_.GetWidth()*.015f);
+    }
     outward_ = outward;
     anchor_ = anchor;
     active_ = waiting_ = true;
@@ -90,9 +105,8 @@ void GalleryBrowserMotion::Begin(ImRect surface, bool ready, bool reduced) {
     if (waiting_) {
         if (!ready) return;
         if (!Valid(anchor_)) {
-            if (waitedForAnchor_) Stop();
-            waitedForAnchor_ = true;
-            return;
+            if (!waitedForAnchor_) {waitedForAnchor_=true;return;}
+            anchor_=surface_; // Parent is a shortcut, drive, or a filtered-out child.
         }
         waiting_ = false;
         started_ = ImGui::GetTime();
@@ -116,9 +130,8 @@ void GalleryBrowserMotion::DrawSnapshot(ImDrawList& draw, ImRect destination, fl
     if (alpha <= 0 || snapshot_.empty()) return;
     draw.PushClipRect(destination.Min, destination.Max, true);
     for (const auto& saved : snapshot_) {
-        auto tile = saved.tile;
-        tile.label = saved.label.c_str();
-        DrawTile(draw, tile, Project(tile.bounds, savedSurface_, destination), alpha, true);
+        const auto& tile=saved.tile;
+        DrawTile(draw,tile,Project(tile.bounds,savedSurface_,destination),alpha,true,saved.label.c_str());
     }
     draw.PopClipRect();
 }

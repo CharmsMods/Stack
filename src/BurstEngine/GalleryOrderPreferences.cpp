@@ -54,6 +54,8 @@ SavedGalleryOrder Read(const Location& location){
         throw std::runtime_error("Saved folder order could not be read.");
     SavedGalleryOrder result;
     result.mode=grouping.sortMode;
+    if(!grouping.detachedSourceKeys.empty()) result.detached=std::make_shared<const std::unordered_set<std::string>>(
+        grouping.detachedSourceKeys.begin(),grouping.detachedSourceKeys.end());
     if(!grouping.stacks.empty())result.groups=std::make_shared<const std::vector<GalleryKeys>>(std::move(grouping.stacks));
     if(!grouping.manualSourceOrder.empty())
         result.custom=std::make_shared<const GalleryKeys>(std::move(grouping.manualSourceOrder));
@@ -85,6 +87,11 @@ void ApplyGalleryGroupEdit(SavedGalleryOrder& saved, const GalleryOrderEdit& edi
             if (kept.size() > 1) groups->push_back(std::move(kept));
         }
     }
+    auto detached=saved.detached ? std::make_shared<std::unordered_set<std::string>>(*saved.detached)
+                                 : std::make_shared<std::unordered_set<std::string>>();
+    // An authored group or ungroup overrides the automatic suggestion across reloads.
+    detached->insert(affected.begin(),affected.end());
+    saved.detached=std::move(detached);
     if (edit.kind == GalleryOrderEdit::Kind::Group) groups->push_back(std::move(combined));
     saved.groups = std::move(groups);
 }
@@ -100,6 +107,7 @@ SavedGalleryOrder WriteGalleryOrder(const fs::path& root,GalleryOrder mode,const
     RawWorkspace::RawGalleryManualGrouping grouping;
     if(groupingEdit)ApplyGalleryGroupEdit(saved,*groupingEdit);
     if(saved.groups)grouping.stacks=*saved.groups;
+    if(saved.detached) grouping.detachedSourceKeys.assign(saved.detached->begin(),saved.detached->end());
     grouping.sortMode=mode;
     if(custom)grouping.manualSourceOrder=*custom;
     const auto bytes=Json{{"version",1},{"root",location.rootKey},

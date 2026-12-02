@@ -149,7 +149,7 @@ WindowAction WindowView::DrawWorkspace(WindowSession& session,const std::string&
     if (!state.summary.empty()) ImGui::TextDisabled("%s",state.summary.c_str());
     const bool working=IsWorking(state.phase);
     ImGui::TextWrapped("%s",session.Canceling()?"Canceling and cleaning up…":state.status.c_str());
-    if (!state.retryDetail.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s",state.retryDetail.c_str());
+    if (!state.retryDetail.empty()) ImGui::TextWrapped("%s",state.retryDetail.c_str());
     if (session.Busy()) ImGui::TextDisabled("%zu active   %zu queued",session.ActiveCount(),session.QueuedCount());
     if (!working && !state.lookManifest.empty()) {
         if (editor_.Draw(session,renderer)) {

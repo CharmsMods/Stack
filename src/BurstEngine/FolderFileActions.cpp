@@ -169,7 +169,6 @@ std::uint64_t FolderFileActions::Draw(WindowSession& session,bool editorBusy) {
                 const auto& [manifest,label]=matches_[i];
                 ImGui::PushID(static_cast<int>(i));
                 if(ImGui::Selectable(label.c_str())) {exportId=session.ProjectForExport(manifest);close=true;}
-                if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",label.c_str());
                 ImGui::PopID();
             }
         }

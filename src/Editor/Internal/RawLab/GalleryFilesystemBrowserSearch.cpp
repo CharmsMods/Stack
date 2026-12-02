@@ -10,7 +10,9 @@ void GalleryFilesystemView::State::SearchChanged() {
     searchRefreshing=false;searchStatus.clear();
     if((capturePicker || foldersOnly) && searchKey.empty() && searchIndex)searchIndex->Suspend();
     searchScheduled=!searchKey.empty();
-    if(searchScheduled)searchAt=ImGui::GetTime()+.12;
+    // The worker cancels obsolete requests. Coalesce quick keystrokes without
+    // adding a noticeable delay to a warm index hit.
+    if(searchScheduled)searchAt=ImGui::GetTime()+.035;
     resetGridScroll=true;
     if(current.empty()) {
         const auto folded=Key(std::filesystem::u8path(search));
@@ -35,12 +37,17 @@ void GalleryFilesystemView::State::PumpSearch(const std::shared_ptr<State>&) {
     Search::FolderIndex::Result result;
     if(!searchIndex->TryTakeResult(result) || result.request!=searchRequest || searchKey.empty())return;
     std::vector<std::shared_ptr<Node>> found;found.reserve(result.items.size());
-    for(const auto& item:result.items)found.push_back(Make(item.path,{},item.directory?Kind::Folder:Kind::Image));
     // Search-only nodes must not accumulate in the tree's persistent listing map.
     // Keep unchanged hits (and their previews) when the index refreshes.
-    std::unordered_map<std::wstring,std::shared_ptr<Node>> previous;
-    for(const auto& node:searchResults)previous.emplace(node->key,node);
-    for(auto& node:found)if(const auto old=previous.find(node->key);old!=previous.end())node=old->second;
+    std::unordered_map<std::wstring_view,std::shared_ptr<Node>> previous;
+    previous.reserve(searchResults.size());
+    for (const auto& node : searchResults) previous.emplace(node->path.native(), node);
+    for (const auto& item : result.items) {
+        const auto old = previous.find(item.path.native());
+        const auto kind = item.directory ? Kind::Folder : Kind::Image;
+        if (old != previous.end() && old->second->kind == kind) found.push_back(old->second);
+        else found.push_back(Make(item.path, {}, kind));
+    }
     const bool changed = found.size() != searchResults.size() ||
         !std::equal(found.begin(), found.end(), searchResults.begin());
     if (changed) CancelGridInput(true);

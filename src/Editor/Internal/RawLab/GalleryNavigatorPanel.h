@@ -21,7 +21,7 @@ public:
     using Observer = void (*)(GalleryPanelControl);
     GalleryPanelResult RenderPanel(int category, unsigned visibleCategories,
         const std::array<const char*,3>& counts, ImVec4 surface, std::uint64_t fileTypes,
-        const std::function<void()>& footer, Observer observer = nullptr);
+        const std::function<void()>& footer, Observer observer = nullptr, bool burstProjects = false);
     GalleryNavigatorFooterAction RenderFooter(bool grid, bool properties,
         bool canSort, const char* sortLabel, void (*layoutProbe)(bool) = nullptr, Observer observer = nullptr);
 

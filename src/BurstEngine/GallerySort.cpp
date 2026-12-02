@@ -103,18 +103,28 @@ GallerySortResult Build(const GallerySortRequest& request, const std::function<b
     // A scoped folder cannot implicitly select a hidden sibling. Project a
     // stack only when its complete membership is in this catalog scope.
     std::unordered_map<std::string, std::shared_ptr<GalleryManualStack>> byMember;
-    if (request.groups && !request.groups->empty()) {
+    if (request.groups || !request.catalog->automaticGroups.empty()) {
         std::unordered_set<std::string> visible;
         for (const auto& source : sources) visible.insert(source.sourceKey);
-        for (const auto& keys : *request.groups) {
-            if (obsolete()) return {};
-            if (keys.size() < 2 || !std::all_of(keys.begin(), keys.end(), [&](const std::string& key) {
-                return visible.count(key) && !byMember.count(key);
-            })) continue;
-            auto group = std::make_shared<GalleryManualStack>();
-            group->key = keys.front();
+        const auto remember=[&](const GalleryKeys& keys) {
+            if(keys.size()<2) return;
+            auto group=std::make_shared<GalleryManualStack>();
+            group->key=keys.front();
             group->members.reserve(keys.size());
-            for (const auto& key : keys) byMember.emplace(key, group);
+            for(const auto& key:keys) byMember.emplace(key,group);
+        };
+        if(request.groups) for(const auto& keys:*request.groups) {
+            if(obsolete()) return {};
+            if(std::all_of(keys.begin(),keys.end(),[&](const auto& key){return visible.count(key) && !byMember.count(key);}))
+                remember(keys);
+        }
+        for(const auto& keys:request.catalog->automaticGroups) {
+            if(obsolete()) return {};
+            GalleryKeys available;
+            for(const auto& key:keys)
+                if(visible.count(key) && !byMember.count(key) && !(request.detached && request.detached->count(key)))
+                    available.push_back(key);
+            remember(available);
         }
         // Keep the authored cover, but arrange expanded members in the
         // active sort, including explicit custom-order edits between members.
@@ -136,7 +146,6 @@ GallerySortResult Build(const GallerySortRequest& request, const std::function<b
         const auto& file = entries[stack.anchorCatalogIndex];
         const auto found = byMember.find(stack.sourceKeys.front());
         if (found == byMember.end()) {
-            if(request.bracketsOnly) continue;
             display->items.push_back({file.path, file.relativePath.filename().u8string(), false,
                 stack.folderKey.empty() ? rootLabel : std::move(stack.folderKey)});
             display->sourceKeys.push_back(std::move(stack.sourceKeys.front()));
@@ -147,7 +156,6 @@ GallerySortResult Build(const GallerySortRequest& request, const std::function<b
             } else append(request.catalog->root / std::filesystem::u8path(group->key), group, false);
         }
     }
-    display->bracketCount=std::to_string(emitted.size());
     display->Prepare();
     return {std::move(display), custom};
 }
@@ -158,6 +166,12 @@ void GalleryPresentation::Prepare() {
     itemIds.reserve(items.size());
     for (int i = 0; i < int(items.size()); ++i) {
         auto& item = items[i];
+        if(!item.expandedMember || i==0 || items[i-1].group!=item.group) railStarts.push_back(i);
+        railSlotForItem.push_back(int(railStarts.size())-1);
+        if(item.group) {
+            hasGroups=true;
+            if(item.expandedMember) maxExpandedSize=std::max(maxExpandedSize,item.group->members.size());
+        }
         if (item.label.empty()) item.label = item.path.filename().u8string();
         itemIds.push_back(static_cast<unsigned>(std::filesystem::hash_value(item.path)));
         photoCount += item.PhotoCount();
@@ -244,6 +258,7 @@ struct GallerySort::Worker {
                         work->order=preference.mode;
                         work->custom=preference.custom;
                         work->groups=preference.groups;
+                        work->detached=preference.detached;
                         work->edit.reset();
                     }
                     result = Build(*work, [&] { return generation.load() != token; });

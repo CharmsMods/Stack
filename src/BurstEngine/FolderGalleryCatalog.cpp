@@ -1,5 +1,7 @@
 #include "FolderGalleryCatalog.h"
 #include "GalleryLocationPreferences.h"
+#include "FolderGalleryGrouping.h"
+#include "ThumbnailDng.h"
 #include <set>
 #include "Persistence/BracketDngMaster.h"
 #include "Persistence/ManagedAssetPaths.h"
@@ -22,6 +24,17 @@
 namespace Stack::BurstEngine {
 namespace fs=std::filesystem;
 namespace {
+
+void AddDenoiseOutput(FolderGalleryResult& result,const fs::directory_entry& entry) {
+    FolderGalleryEntry item;
+    item.path=entry.path();
+    item.relativePath=item.path.lexically_relative(result.root);
+    std::error_code ec;
+    item.bytes=entry.file_size(ec);
+    if(ec) item.bytes=0;
+    if(result.denoisePositions.emplace(item.path,result.denoisedFiles.size()).second)
+        result.denoisedFiles.push_back(std::move(item));
+}
 
 bool ListDirectory(FolderGalleryResult& result,const fs::path& folder,std::vector<fs::path>* children,
                    const std::function<bool()>& canceled,std::set<fs::path>& projectPaths) {
@@ -48,6 +61,8 @@ bool ListDirectory(FolderGalleryResult& result,const fs::path& folder,std::vecto
                     if(canceled()) return false;
                     if(RawWorkspace::RawGalleryPathOrderKey(sub->path().filename().u8string()).find("_burst_project")!=std::string::npos)
                         projectPaths.insert(sub->path()/L"project.burstproject");
+                    else if(_wcsicmp(sub->path().extension().c_str(),L".dng")==0 && IsSinglePhotoDenoiseDng(sub->path()))
+                        AddDenoiseOutput(result,*sub);
                 }
             }
             if(!children) continue;
@@ -59,6 +74,10 @@ bool ListDirectory(FolderGalleryResult& result,const fs::path& folder,std::vecto
         if(_wcsicmp(path.extension().c_str(),L".burstproject")==0) projectPaths.insert(path);
         if(!RawWorkspace::IsGalleryRawPath(path)||!entry.is_regular_file(error))continue;
         if(_wcsicmp(path.extension().c_str(),L".dng")==0){
+            if(IsSinglePhotoDenoiseDng(path)) {
+                AddDenoiseOutput(result,entry);
+                continue;
+            }
             const auto marker=Project::DngMaster::ReadMetadata(path);
             if(marker.is_object()&&marker.contains("resultId")&&marker["resultId"].is_string())continue;
         }
@@ -170,13 +189,17 @@ private:
             SortListing(result);
         }
         result.allDescendantsListed=include && inspected;
-        if(!result.entries.empty() || !projectPaths.empty()){
+        if(!result.entries.empty() || !projectPaths.empty() || !result.denoisedFiles.empty()){
             Publish(result);
             for(const auto& path:projectPaths) {
                 if(canceled()) return;
                 try { result.savedProjects.emplace_back(ReadLookProjectSummary(path)); }
                 catch(const std::bad_alloc&) { throw; }
                 catch(const std::exception&) { continue; }
+            }
+            for(auto& output:result.denoisedFiles) {
+                if(canceled()) return;
+                ReadHeader(output);
             }
             for(auto& item:result.entries){
                 if(canceled())return;
@@ -185,6 +208,10 @@ private:
                 catch(const std::exception&){
                     // An unreadable camera header leaves this photo in the listing.
                 }
+            }
+            if(result.entries.size()>=2 && !canceled()) {
+                Publish(result); // Headers and saved projects are usable during similarity indexing.
+                result.automaticGroups=BuildFolderGalleryGroups(result,canceled);
             }
         }
     }

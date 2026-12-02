@@ -22,6 +22,7 @@ public:
     void BeginFrame();
     void BeginHdrImage(ImDrawList*);
     void EndHdrImage(ImDrawList*);
+    bool Occluded() const { return occluded_; }
     bool HasHdr() const { return hdr_; }
     SIZE MonitorWorkSize() const { return monitorWorkSize_; }
 
@@ -34,7 +35,7 @@ private:
     HWND window_{};
     HMONITOR monitor_{};
     SIZE monitorWorkSize_{};
-    bool flip_ = false, hdr_ = false;
+    bool flip_ = false, hdr_ = false, occluded_ = false;
     float uiWhite_ = 1;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> uiShader_, photoShader_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> displayParams_;

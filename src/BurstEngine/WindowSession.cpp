@@ -319,6 +319,8 @@ void WindowSession::RecordOutputs(WindowState& project,const std::vector<std::fi
         project.outputFolder=path.parent_path();
         if(std::find(project.outputs.begin(),project.outputs.end(),path)==project.outputs.end()){
             project.outputs.push_back(path);
+            if (!project.denoiseModelSha256.empty() && project.sources.size()==1)
+                denoiseSources_.emplace(path,project.sources.front());
             if(std::find(outputs_.begin(),outputs_.end(),path)==outputs_.end())outputs_.push_back(path);
             ++project.assetsRevision;++assetsRevision_;
         }

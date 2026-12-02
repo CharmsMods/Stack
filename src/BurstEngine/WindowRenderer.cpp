@@ -66,7 +66,9 @@ void WindowRenderer::Present(ImDrawData* drawData, const float* clearColor)
         context_->ClearRenderTargetView(target_.Get(), linear);
     } else context_->ClearRenderTargetView(target_.Get(), clearColor);
     ImGui_ImplDX11_RenderDrawData(drawData);
-    if (FAILED(swapChain_->Present(1, 0)))
+    const auto result = swapChain_->Present(1, 0);
+    occluded_ = result == DXGI_STATUS_OCCLUDED;
+    if (FAILED(result))
         throw std::runtime_error("The Stack Burst renderer lost its drawing surface.");
 }
 

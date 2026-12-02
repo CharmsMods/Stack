@@ -71,7 +71,7 @@ void GalleryView::SetFolderScope(std::filesystem::path scope) {
 void GalleryView::State::RequestSort(bool commit) {
     folderBusy = true;
     sortError.clear();
-    sorter->Request({catalog, scope, order, includeSubfolders, custom, edit, true, commit, expanded, {}, fileTypes, bracketsOnly});
+    sorter->Request({catalog, scope, order, includeSubfolders, custom, edit, true, commit, expanded, {}, fileTypes});
     if(commit)edit.reset(); // The worker now owns this committed edit.
 }
 void GalleryView::UpdateFolder() {
@@ -202,7 +202,6 @@ void GalleryView::State::ViewOptions(float unit,State* savedView) {
         }
         for(const auto& jump:dateJumps) {
             if(ImGui::MenuItem(jump.label.c_str())) { focus=jump.index; reveal=true; }
-            if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",jump.detail.c_str());
         }
         ImGui::EndMenu();
     }

@@ -454,15 +454,11 @@ std::optional<RawGalleryActions::Action> GalleryDetails::RenderEditActions(
         if (Button("Copy", ImGui::GetTime() < m_CopiedUntil ? "Copied" : "Copy edits", 0,
                 actions.copyEnabled, ImVec2(buttonWidth, 36.f * m_Unit)))
             command = RawGalleryActions::Action::CopyEdits;
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("%s", actions.copyEnabled ? m_FocusedName.c_str() : actions.copyReason);
         if (stacked) Space(8.f * m_Unit);
         else ImGui::SameLine(0, 8.f * m_Unit);
     }
     if (Button("Paste", "Paste edits", 1, actions.pasteEnabled, ImVec2(buttonWidth, 36.f * m_Unit)))
         command = RawGalleryActions::Action::PasteEdits;
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("%s", actions.pasteEnabled ? "Apply copied edits to the selection" : actions.pasteReason);
     return command;
 }
 

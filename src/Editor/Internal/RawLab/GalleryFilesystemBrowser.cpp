@@ -56,14 +56,31 @@ void LocationIcon(Kind kind, bool open, ImVec2 pos, float size, ImU32 color) {
         d->AddLine(p(2,9),p(14,9),color,u);d->AddCircleFilled(p(12,11),u,color);
     }
 }
-void PathTooltip(const char* path, const char* status=nullptr) {
-    ImGui::BeginTooltip();
-    const float unit=ImGui::GetFontSize()/14.f;
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+std::max(1.f,
-        std::min(420*unit,ImGui::GetWindowViewport()->WorkSize.x-32*unit)));
-    ImGui::TextUnformatted(path);
-    if(status && *status)ImGui::TextUnformatted(status);
-    ImGui::PopTextWrapPos();ImGui::EndTooltip();
+// Only rows intersecting a scroll edge receive additional ink samples. The
+// blur is local to glyphs/guides, so the transparent tree never paints a band.
+template<class Draw>
+void DrawTreeInk(ImVec2 origin,float height,float unit,const Draw& draw) {
+    const auto* w=ImGui::GetCurrentWindow();
+    float distance=height;
+    const float center=origin.y+height*.5f;
+    const float reach=std::min(28.f*unit,w->InnerClipRect.GetHeight()*.18f);
+    if(w->Scroll.y>0)distance=std::min(distance,center-w->InnerClipRect.Min.y);
+    if(w->Scroll.y<w->ScrollMax.y)distance=std::min(distance,w->InnerClipRect.Max.y-center);
+    if(distance>=reach || reach<=0) { draw(origin);return; }
+    const float t=std::clamp((distance+height*.3f)/(reach+height*.3f),0.f,1.f);
+    const float opacity=t*t*(3.f-2.f*t);
+    if(opacity<=.001f)return;
+    const float spread=(1.f-opacity)*2.8f*unit;
+    const float alpha=ImGui::GetStyle().Alpha*opacity;
+    if(spread>.35f*unit) {
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha,alpha*(1.f-opacity)*.25f);
+        for(ImVec2 delta : {ImVec2{-spread,0},ImVec2{spread,0},ImVec2{0,-spread},ImVec2{0,spread}})
+            draw({origin.x+delta.x,origin.y+delta.y});
+        ImGui::PopStyleVar();
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha,alpha*(spread>.35f*unit ? opacity : 1.f));
+    draw(origin);
+    ImGui::PopStyleVar();
 }
 ImVec4 BranchColor(unsigned index) {
     constexpr ImVec4 colors[]={{.64f,.73f,.91f,1},{.64f,.81f,.73f,1},{.84f,.73f,.57f,1},
@@ -78,7 +95,8 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
     s.hit={};s.dropFolder.clear();s.treeAnimating=false;
     if(!s.motion.Active())s.navigationTile={};
     if(s.current!=current)s.Navigate(current);
-    if(s.directory && !s.directory->loaded && !s.directory->pending && s.directory->error.empty())s.Request(state_,s.directory);
+    if(s.directory && !s.directory->pending && s.directory->error.empty() &&
+        (!s.directory->loaded || s.directory->childSort!=s.sort || s.directory->childDescending!=s.descending))s.Request(state_,s.directory);
     s.Pump(state_);s.PumpSearch(state_);
     std::optional<std::filesystem::path> selected;
     const float unit=ImGui::GetFontSize()/14.f;
@@ -94,23 +112,49 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
     ImGui::BeginDisabled(s.history.empty() || s.historyIndex==0);
     if(NavigationButton("##Back",-1,unit)){s.requestedHistory=s.historyIndex-1;selected=s.history[*s.requestedHistory];}
     ImGui::EndDisabled();
-    if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Back");
     ImGui::SameLine();
     ImGui::BeginDisabled(s.history.empty() || s.historyIndex+1>=s.history.size());
     if(NavigationButton("##Forward",1,unit)){s.requestedHistory=s.historyIndex+1;selected=s.history[*s.requestedHistory];}
     ImGui::EndDisabled();
-    if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Forward");
     ImGui::SameLine();
     ImGui::BeginDisabled(current.empty());
     if(NavigationButton("##Up",0,unit))selected=current==current.root_path()?std::filesystem::path{}:current.parent_path();
     ImGui::EndDisabled();
-    if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Up one folder");
     ImGui::SameLine();
     if(ImGui::Button("##FolderTools",{28*unit,28*unit}))ImGui::OpenPopup("FolderTools");
     const auto toolsMin=ImGui::GetItemRectMin();
     LibraryUi::DrawIcon(LibraryUi::Icon::MoreHorizontal,{toolsMin.x+6*unit,toolsMin.y+6*unit},16*unit,ImGui::GetColorU32(ImGuiCol_Text));
-    if(ImGui::IsItemHovered())ImGui::SetTooltip("Folder actions and history");
     if(ImGui::BeginPopup("FolderTools")) {
+        if (ImGui::BeginMenu("Sort",s.searchKey.empty() && s.directory)) {
+            const auto apply=[&](State::Sort order,bool descending) {
+                if(order==s.sort && descending==s.descending)return;
+                s.motion.Stop();
+                s.ApplyOrder(order,descending);
+                s.Request(state_,s.directory);
+            };
+            const auto choice=[&](const char* label,State::Sort order) {
+                if(ImGui::MenuItem(label,nullptr,s.sort==order))apply(order,order!=State::Sort::Name);
+            };
+            choice("Name",State::Sort::Name);
+            choice("Date created",State::Sort::Created);
+            choice("Date modified",State::Sort::Modified);
+            ImGui::Separator();
+            if(ImGui::MenuItem("Ascending",nullptr,!s.descending))apply(s.sort,false);
+            if(ImGui::MenuItem("Descending",nullptr,s.descending))apply(s.sort,true);
+            ImGui::EndMenu();
+        }
+        if(ImGui::BeginMenu("View",!s.foldersOnly || s.searchKey.empty())) {
+            const auto view=[&](const char* name,bool list) {
+                if(ImGui::MenuItem(name,nullptr,s.listView==list) && s.listView!=list) {
+                    s.motion.Stop();s.listView=list;s.resetGridScroll=true;
+                    if(s.directory)s.directory->gridScroll=0;
+                }
+            };
+            view("List",true);
+            view("Grid",false);
+            ImGui::EndMenu();
+        }
+        ImGui::Separator();
         if (!s.foldersOnly && !s.capturePicker) { RenderFileHistory(); ImGui::Separator(); }
         if(ImGui::MenuItem("Show current folder",nullptr,false,!current.empty())) {
             s.filter[0]=0;s.FilterChanged();s.revealRequested=true;s.scrollToCurrent=true;
@@ -136,8 +180,7 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
         }
         const char* hint=current.empty() ? "Search drives" : s.foldersOnly ? "Search folders" : "Search images and folders";
         if(ImGui::InputTextWithHint("##SearchFolders",hint,s.search,sizeof(s.search)))s.SearchChanged();
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",current.empty()?"Filter drives by name or letter":
-            s.foldersOnly?"Find a folder here or in a subfolder":"Search names in this folder and all subfolders. Small spelling mistakes are tolerated. Ctrl-scroll resizes thumbnails.");
+
     };
     ImGui::SameLine();
     if(compact)searchField(-1);
@@ -153,13 +196,11 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
             else s.addressError="Enter an absolute folder path.";
         } catch(const std::exception&) {s.addressError="This folder path is invalid.";}
     }
-    if(ImGui::IsItemEdited() && !submittedPath)s.addressError="Press Enter to navigate to this path.";
-    if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))PathTooltip(s.address,s.addressError.c_str());
+    if(ImGui::IsItemEdited() && !submittedPath)s.addressError.clear();
     ImGui::SameLine();
     if(ImGui::Button("##Ancestors",{28*unit,ImGui::GetFrameHeight()}))ImGui::OpenPopup("Ancestors");
     const auto low=ImGui::GetItemRectMin();
     LibraryUi::DrawIcon(LibraryUi::Icon::ChevronDown,{low.x+8*unit,low.y+(ImGui::GetFrameHeight()-12*unit)*.5f},12*unit,ImGui::GetColorU32(ImGuiCol_Text));
-    if(ImGui::IsItemHovered())ImGui::SetTooltip("Location and parent folders");
     const float ancestryWidth=std::min(420*unit,ImGui::GetWindowViewport()->WorkSize.x-32*unit);
     ImGui::SetNextWindowSizeConstraints({std::max(1.f,ancestryWidth),0},{std::max(1.f,ancestryWidth),ImGui::GetWindowViewport()->WorkSize.y*.7f});
     if(ImGui::BeginPopup("Ancestors")) {
@@ -177,7 +218,6 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
             LibraryUi::DrawIcon(LibraryUi::Icon::Folder,{pos.x+6*unit+inset,pos.y+6*unit},14*unit,ImGui::GetColorU32(ImGuiCol_TextDisabled));
             ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(),{pos.x+28*unit+inset,pos.y+6*unit},
                 {pos.x+width-6*unit,pos.y+28*unit},pos.x+width-6*unit,s.ancestorLabels[index].c_str(),nullptr,nullptr);
-            if(ImGui::IsItemHovered())PathTooltip(s.ancestors[index].u8string().c_str());
             ImGui::PopID();
         }
         ImGui::EndPopup();
@@ -195,11 +235,10 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
     const auto closeColor=ImGui::GetColorU32(ImGuiCol_Text);
     closeDraw->AddLine({closeMin.x+9*unit,closeMin.y+9*unit},{closeMin.x+19*unit,closeMin.y+19*unit},closeColor,1.5f*unit);
     closeDraw->AddLine({closeMin.x+19*unit,closeMin.y+9*unit},{closeMin.x+9*unit,closeMin.y+19*unit},closeColor,1.5f*unit);
-    if(ImGui::IsItemHovered())ImGui::SetTooltip("Close folder browser");
+    if(!s.addressError.empty())ImGui::TextWrapped("%s",s.addressError.c_str());
     if(s.showFilter) {
         ImGui::SetNextItemWidth(-1);
         if(ImGui::InputTextWithHint("##FilterFolders","Filter loaded folders",s.filter,sizeof(s.filter)))s.FilterChanged();
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("Filters folder names already loaded in this tree. Clear to restore your expanded branches.");
     }
     if(compact && s.directory && !s.directory->error.empty()) {
         ImGui::TextWrapped("%s",s.directory->error.c_str());
@@ -217,7 +256,7 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
     const float rowHeight=32*unit;
     const float bodyHeight=std::max(1.f,ImGui::GetContentRegionAvail().y);
     const float treeWidth=compact ? 0.f : std::min(260*unit,ImGui::GetContentRegionAvail().x*.30f);
-    if(ImGui::BeginChild("BrowserLocations",{treeWidth,bodyHeight},false,ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar)) {
+    if(ImGui::BeginChild("BrowserLocations",{treeWidth,bodyHeight},false,ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         // In compact windows the location menu still contains all shortcuts.
         if(!compact || bodyHeight>=9*rowHeight) {
         for(const auto& shortcut:s.shortcuts) {
@@ -239,8 +278,20 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
         LocationIcon(State::Kind::Desktop,false,{pcPos.x+8*unit,pcPos.y+8*unit},16*unit,ImGui::GetColorU32(ImGuiCol_TextDisabled));
         ImGui::GetWindowDrawList()->AddText({pcPos.x+34*unit,pcPos.y+8*unit},ImGui::GetColorU32(ImGuiCol_Text),"This PC");
         }
-        if(s.restoreRow){ImGui::SetNextWindowScroll({-1,*s.restoreRow*rowHeight});s.restoreRow.reset();}
-    if(ImGui::BeginChild("ComputerFolders",{0,0},false,ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar)) {
+        if(s.restoreRow) {
+            if(!s.treeScroll.active || s.revealRow) {
+                const float target=*s.restoreRow*rowHeight;
+                if(std::abs(target-s.treeScroll.value)>1.f) {
+                    s.treeScroll.target=target;s.treeScroll.active=true;
+                }
+            }
+            s.restoreRow.reset();
+        }
+        PrepareBrowserScroll(s.treeScroll,reduced);
+    if(ImGui::BeginChild("ComputerFolders",{0,0},false,ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        if(!s.treeScroll.active)s.treeScroll.value=ImGui::GetScrollY();
+        BrowserWheel(s.treeScroll,rowHeight,reduced);
+        s.treeAnimating|=s.treeScroll.active;
         s.visibleFirst=static_cast<int>(std::max(0.f,ImGui::GetScrollY()/rowHeight));
         s.visibleLast=static_cast<int>((ImGui::GetScrollY()+ImGui::GetWindowHeight())/rowHeight);
         const auto anchorIndex=static_cast<std::size_t>(s.visibleFirst);
@@ -258,11 +309,12 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
             if(row.message) {
                 const char* text=node.pending?"Loading folders...":node.error.empty()?"No subfolders":"Folder unavailable";
                 ImGui::Dummy({width,rowHeight});
-                ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(),{origin.x+indent+8*unit,origin.y+8*unit},
-                    {origin.x+width-6*unit,origin.y+rowHeight},origin.x+width-6*unit,text,nullptr,nullptr);
-                ImGui::PopStyleColor();
-                if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",node.error.empty()?text:node.error.c_str());
+                DrawTreeInk(origin,rowHeight,unit,[&](ImVec2 at) {
+                    ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                    ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(),{at.x+indent+8*unit,at.y+8*unit},
+                        {at.x+width-6*unit,at.y+rowHeight},at.x+width-6*unit,text,nullptr,nullptr);
+                    ImGui::PopStyleColor();
+                });
                 if(!s.rightDrag.Active() && ImGui::BeginPopupContextItem("Retry")) {
                     if(ImGui::MenuItem("Retry listing"))s.Request(state_,row.node);
                     ImGui::EndPopup();
@@ -290,7 +342,6 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
                 if(expandable && ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {node.expanded=true;s.dirty=true;if(!node.loaded)s.Request(state_,row.node);}
                 if(ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {node.expanded=false;s.dirty=true;s.revealRequested=false;s.scrollToCurrent=false;}
             }
-            const bool tooltip=ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal);
             if(!s.foldersOnly && !s.capturePicker && !s.rightDrag.Active() && ImGui::BeginPopupContextItem("FolderOptions")) {
                 if(ImGui::MenuItem("Open folder"))selected=node.path;
                 if(ImGui::MenuItem("Refresh folders",nullptr,false,!node.pending))s.Request(state_,row.node);
@@ -301,27 +352,37 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
             auto* draw=ImGui::GetWindowDrawList();
             const bool expanded=node.expanded || !s.filterKey.empty();
             const float target=expanded?1.f:0.f,hoverTarget=hovered?1.f:0.f;
-            if(node.reveal!=target || node.disclosureMotion.Active())node.disclosureMotion.Update(node.reveal,target,.14f,ImGui::GetTime(),ImGui::GetFrameCount(),reduced);
-            if(node.hover!=hoverTarget || node.hoverMotion.Active())node.hoverMotion.Update(node.hover,hoverTarget,.12f,ImGui::GetTime(),ImGui::GetFrameCount(),reduced);
-            const auto textColor=ImGui::GetStyleColorVec4(ImGuiCol_Text);
-            ImVec4 backing=textColor;backing.w*=active?.12f:.055f*node.hover;
-            if(backing.w>0)draw->AddRectFilled({origin.x+1*unit,origin.y+1*unit},{origin.x+width-1*unit,origin.y+rowHeight-1*unit},ImGui::GetColorU32(backing),4*unit);
-            s.treeAnimating |= node.disclosureMotion.Active() || node.hoverMotion.Active();
-            const auto tint=s.colors?Header::Blend(textColor,BranchColor(node.branch),.5f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
-            if(active)draw->AddRectFilled({origin.x,origin.y+9*unit},{origin.x+2*unit,origin.y+23*unit},ImGui::GetColorU32(textColor),unit);
-            if(row.depth>0) {
-                ImVec4 guide=tint;guide.w*=.22f;
-                draw->AddLine({origin.x+indent-7*unit,origin.y},{origin.x+indent-7*unit,origin.y+rowHeight},ImGui::GetColorU32(guide),unit);
+            const float emphasis=active?1.f:0.f;
+            if(node.motion || node.reveal!=target || node.hover!=hoverTarget || node.emphasis!=emphasis) {
+                if(!node.motion)node.motion=std::make_unique<State::Node::InkMotion>();
+                auto& m=*node.motion;
+                const auto now=ImGui::GetTime();
+                const auto frame=ImGui::GetFrameCount();
+                m.disclosure.Update(node.reveal,target,.14f,now,frame,reduced);
+                m.hover.Update(node.hover,hoverTarget,.12f,now,frame,reduced);
+                m.emphasis.Update(node.emphasis,emphasis,.16f,now,frame,reduced);
+                if(m.disclosure.Active() || m.hover.Active() || m.emphasis.Active())s.treeAnimating=true;
+                else node.motion.reset();
             }
-            const ImVec2 arrow{origin.x+indent+6*unit,origin.y+12*unit};
-            if(expandable)draw->AddTriangleFilled({arrow.x,arrow.y+2*node.reveal*unit},
-                {arrow.x+8*node.reveal*unit,arrow.y+(8-6*node.reveal)*unit},
-                {arrow.x+(5-node.reveal)*unit,arrow.y+(4+3*node.reveal)*unit},ImGui::GetColorU32(ImGuiCol_TextDisabled));
-            LocationIcon(node.kind,expanded,{origin.x+indent+24*unit,origin.y+8*unit},16*unit,ImGui::GetColorU32(tint));
-            const float textLeft=origin.x+indent+48*unit;
-            ImGui::RenderTextEllipsis(draw,{textLeft,origin.y+(rowHeight-ImGui::GetFontSize())*.5f},
-                {origin.x+width-6*unit,origin.y+rowHeight},origin.x+width-6*unit,node.label.c_str(),nullptr,nullptr);
-            if(tooltip)PathTooltip(node.path.u8string().c_str(),node.pending?"Loading folders...":node.error.c_str());
+            const auto textColor=ImGui::GetStyleColorVec4(ImGuiCol_Text);
+            ImVec4 backing=textColor;backing.w*=std::max(.12f*node.emphasis,.055f*node.hover);
+            if(backing.w>0)draw->AddRectFilled({origin.x+1*unit,origin.y+1*unit},{origin.x+width-1*unit,origin.y+rowHeight-1*unit},ImGui::GetColorU32(backing),4*unit);
+            const auto tint=s.colors?Header::Blend(textColor,BranchColor(node.branch),.5f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+            DrawTreeInk(origin,rowHeight,unit,[&](ImVec2 at) {
+                if(node.emphasis>0)draw->AddRectFilled({at.x,at.y+9*unit},{at.x+2*unit,at.y+23*unit},ImGui::GetColorU32(ImGuiCol_Text,node.emphasis),unit);
+                if(row.depth>0) {
+                    ImVec4 guide=tint;guide.w*=.22f;
+                    draw->AddLine({at.x+indent-7*unit,at.y},{at.x+indent-7*unit,at.y+rowHeight},ImGui::GetColorU32(guide),unit);
+                }
+                const ImVec2 arrow{at.x+indent+6*unit,at.y+12*unit};
+                if(expandable)draw->AddTriangleFilled({arrow.x,arrow.y+2*node.reveal*unit},
+                    {arrow.x+8*node.reveal*unit,arrow.y+(8-6*node.reveal)*unit},
+                    {arrow.x+(5-node.reveal)*unit,arrow.y+(4+3*node.reveal)*unit},ImGui::GetColorU32(ImGuiCol_TextDisabled));
+                LocationIcon(node.kind,expanded,{at.x+indent+24*unit,at.y+8*unit},16*unit,ImGui::GetColorU32(tint));
+                const float textLeft=at.x+indent+48*unit;
+                ImGui::RenderTextEllipsis(draw,{textLeft,at.y+(rowHeight-ImGui::GetFontSize())*.5f},
+                    {at.x+width-6*unit,at.y+rowHeight},at.x+width-6*unit,node.label.c_str(),nullptr,nullptr);
+            });
             ImGui::PopID();
         }
         RenderGalleryBrowserScroll(unit);
@@ -339,15 +400,18 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
     ImGui::SameLine(0,10*unit);
     if (selected) { s.motion.Stop(); s.navigationTile = {}; }
     if (FileOperationBusy()) selected.reset();
-    if(s.resetGridScroll){ImGui::SetNextWindowScroll({0,s.directory?s.directory->gridScroll:0});s.resetGridScroll=false;}
-    if(ImGui::BeginChild("FolderTiles",{0,bodyHeight},false,ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar)) {
+    if(s.resetGridScroll){s.gridScroll.active=false;ImGui::SetNextWindowScroll({0,s.directory?s.directory->gridScroll:0});s.resetGridScroll=false;}
+    else PrepareBrowserScroll(s.gridScroll,reduced);
+    if(ImGui::BeginChild("FolderTiles",{0,bodyHeight},false,ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        BrowserWheel(s.gridScroll,rowHeight,reduced);
+        s.treeAnimating|=s.gridScroll.active;
         if(ImGui::IsWindowHovered() && ImGui::GetIO().KeyCtrl) {
             ImGui::SetKeyOwner(ImGuiKey_MouseWheelY,ImGui::GetCurrentWindow()->ID);
             const float wheel=ImGui::GetIO().MouseWheel;
             if(wheel!=0){s.motion.Stop();s.tileSize=std::clamp(s.tileSize*std::pow(1.12f,wheel),96.f,360.f); }
         }
         s.gridBounds=ImGui::GetCurrentWindow()->InnerClipRect;
-        s.motion.Begin(s.gridBounds,!s.locateReturn && ((!s.directory && !s.rootsPending) || (s.directory && s.directory->loaded && !s.directory->pending)),LibraryUi::ReducedMotion());
+        s.motion.Begin(s.gridBounds,!s.locateReturn && ((!s.directory && !s.rootsPending) || (s.directory && s.directory->loaded)),LibraryUi::ReducedMotion());
         if(s.directory && !s.directory->error.empty())s.motion.Stop();
         auto* gridDraw = ImGui::GetWindowDrawList();
         s.motion.DrawUnder(*gridDraw);

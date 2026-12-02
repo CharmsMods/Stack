@@ -119,7 +119,9 @@ void FolderIndex::Impl::Query() {
                 if(!prefix.empty() && entry.relativeKey.compare(0,prefix.size(),prefix)!=0)continue;
                 if(!entry.directory && !allowed.empty()) {
                     const auto dot=entry.name.rfind(L'.');
-                    if(dot==std::wstring::npos || std::find(allowed.begin(),allowed.end(),entry.name.substr(dot))==allowed.end())continue;
+                    if(dot==std::wstring::npos)continue;
+                    const auto extension = std::wstring_view(entry.name).substr(dot);
+                    if(std::find(allowed.begin(),allowed.end(),extension)==allowed.end())continue;
                 }
                 const int score=Detail::MatchName(entry.name,entry.prepared,text,prepared);
                 if(score>=0)matches.push_back({score,&entry});
@@ -133,6 +135,10 @@ void FolderIndex::Impl::Query() {
             });
             result.partial|=matches.size()>count;
             for(std::size_t i=0;i<count;++i)result.items.push_back({data->root/matches[i].entry->relative,matches[i].entry->directory});
+        }
+        else if (busy) {
+            Detail::PreviewIndexedNames(result, scopeKey, Detail::PathKey(cache), text, allowed, directories,
+                                        [&] { return !stopping.load() && querySerial.load() == id; });
         }
         Result previous;
         std::function<void()> notify;

@@ -16,10 +16,13 @@ struct GalleryPresentation {
     std::vector<unsigned> itemIds;
     std::unordered_map<std::filesystem::path, int> positions;
     GalleryKeys sourceKeys;
+    std::vector<int> railStarts,railSlotForItem;
+    std::size_t maxExpandedSize=1;
+    bool hasGroups=false;
     std::size_t photoCount = 0;
     std::shared_ptr<const FolderGalleryResult> catalog;
     std::unordered_map<std::filesystem::path,std::size_t> catalogPositions;
-    std::string originalCount, bracketCount;
+    std::string originalCount;
     int lastOutput = -1;
     int outputCount = 0;
     void Prepare();
@@ -46,7 +49,7 @@ struct GallerySortRequest {
     std::shared_ptr<const std::unordered_set<std::string>> expanded;
     std::shared_ptr<const std::vector<GalleryKeys>> groups;
     std::uint64_t fileTypes=~std::uint64_t{};
-    bool bracketsOnly=false;
+    std::shared_ptr<const std::unordered_set<std::string>> detached;
 };
 
 struct GallerySortResult {

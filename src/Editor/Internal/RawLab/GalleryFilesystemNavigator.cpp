@@ -8,6 +8,8 @@ void GalleryFilesystemView::OpenNavigator(const std::filesystem::path& current,
                                          const std::filesystem::path& indexCache, bool focusSearch) {
     auto& s=*state_;
     if(!navigatorVisible_) {
+        popupAmount_=0.f;
+        popupMotion_.Reset(0.f);
         navigatorVisible_=true;
         openRequested_=true;
         s.closeRequested=false;
@@ -43,6 +45,7 @@ void GalleryFilesystemView::HideNavigator() {
     }
     navigatorPopupId_=0;
     state_->motion.Stop();
+    state_->treeScroll.active=state_->gridScroll.active=false;
     state_->CancelGridInput(false);
     SetSearchWake(searchWake_);
     if(state_->searchIndex)state_->searchIndex->Suspend();
@@ -81,7 +84,6 @@ std::optional<std::filesystem::path> GalleryFilesystemView::RenderFolderMatches(
                 const float right=pos.x+ImGui::GetContentRegionAvail().x;
                 ImGui::PushID(i);
                 if(ImGui::Selectable("##FolderMatch",false,0,{0,height}))selected=node.path;
-                if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))ImGui::SetTooltip("%s",node.pathLabel.c_str());
                 const auto muted=ImGui::GetColorU32(ImGuiCol_TextDisabled);
                 LibraryUi::DrawIcon(LibraryUi::Icon::Folder,{pos.x+4*unit,pos.y+9*unit},16*unit,muted);
                 auto* draw=ImGui::GetWindowDrawList();

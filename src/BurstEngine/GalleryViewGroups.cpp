@@ -4,15 +4,23 @@
 
 namespace Stack::BurstEngine {
 
+namespace {
+bool IsDngOutput(const GalleryItem& item) {
+    return item.finished && _wcsicmp(item.path.extension().c_str(),L".dng")==0;
+}
+}
+bool GalleryView::SelectionAcceptsLooks() const { return state_->selectedDngOutputs==0; }
+
 void GalleryView::State::IndexSelection(const GalleryPresentation& view) {
     selected.clear();
+    selectedDngOutputs=0;
     partialCounts.clear();
     for (auto it = selectedSources.begin(); it != selectedSources.end();) {
         const auto found = view.positions.find(*it);
         if (found == view.positions.end()) it = selectedSources.erase(it);
         else {
             const int index = found->second;
-            selected.insert(index);
+            if(selected.insert(index).second && IsDngOutput(view.items[index])) ++selectedDngOutputs;
             if (view.items[index].PhotoCount() > 1) ++partialCounts[index];
             ++it;
         }
@@ -25,6 +33,7 @@ void GalleryView::State::IndexSelection(const GalleryPresentation& view) {
 
 void GalleryView::State::ClearSelection() {
     selected.clear();
+    selectedDngOutputs=0;
     selectedSources.clear();
     partialCounts.clear();
 }
@@ -32,8 +41,9 @@ void GalleryView::State::ClearSelection() {
 void GalleryView::State::SelectCard(int index, bool on) {
     const auto& item = display->items[index];
     partialCounts.erase(index);
-    if (on) selected.insert(index);
-    else selected.erase(index);
+    if (on) {
+        if (selected.insert(index).second && IsDngOutput(item)) ++selectedDngOutputs;
+    } else if (selected.erase(index) && IsDngOutput(item)) --selectedDngOutputs;
     const auto apply = [&](const auto& path) {
         if (on) selectedSources.insert(path);
         else selectedSources.erase(path);

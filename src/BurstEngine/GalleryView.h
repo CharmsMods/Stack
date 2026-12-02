@@ -86,6 +86,7 @@ public:
     const GalleryItem* InspectedItem() const;
     bool MatchesFileType(const std::filesystem::path&) const;
     int Position(const std::filesystem::path&) const;
+    bool SelectionAcceptsLooks() const;
     bool PropertiesOpen() const;
     void SetPropertiesOpen(bool open);
     const FolderGalleryEntry* InspectorEntry() const;

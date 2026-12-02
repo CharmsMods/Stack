@@ -3,7 +3,29 @@
 #include <algorithm>
 
 namespace Stack::Editor::RawLabInternal {
-// Draw after content. Neither the edge fades nor the thumb participates in layout.
+// Smooth programmatic reveals and wheel steps on the same timeline. A new
+// wheel event extends the destination from the last outstanding request.
+template<class Motion>
+inline void PrepareBrowserScroll(Motion& motion,bool reduced) {
+    if(!motion.active)return;
+    motion.tween.Update(motion.value,motion.target,.18f,ImGui::GetTime(),ImGui::GetFrameCount(),reduced);
+    ImGui::SetNextWindowScroll({-1,motion.value});
+    motion.active=motion.tween.Active();
+}
+template<class Motion>
+inline void BrowserWheel(Motion& motion,float rowHeight,bool reduced) {
+    auto* window=ImGui::GetCurrentWindow();
+    if(!ImGui::IsWindowHovered() || ImGui::GetIO().KeyCtrl)return;
+    ImGui::SetKeyOwner(ImGuiKey_MouseWheelY,window->ID);
+    const float wheel=ImGui::GetIO().MouseWheel;
+    if(!wheel || window->ScrollMax.y<=0)return;
+    if(!motion.active)motion.value=motion.target=window->Scroll.y;
+    motion.target=std::clamp(motion.target-wheel*std::min(rowHeight*3.f,window->InnerRect.GetHeight()*.67f),
+        0.f,window->ScrollMax.y);
+    motion.active=true;
+    if(reduced){ImGui::SetScrollY(motion.target);motion.active=false;}
+}
+// Draw after content. The overlay thumb does not participate in layout.
 inline void RenderGalleryBrowserScroll(float unit) {
     auto* window=ImGui::GetCurrentWindow();
     if(window->SkipItems || window->ScrollMax.y<=0)return;
@@ -14,14 +36,6 @@ inline void RenderGalleryBrowserScroll(float unit) {
     if(storage->GetFloat(scrollKey,-1)!=window->Scroll.y) {
         storage->SetFloat(scrollKey,window->Scroll.y);storage->SetFloat(timeKey,now);
     }
-    auto color=ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
-    const ImU32 opaque=ImGui::GetColorU32(color);
-    color.w=0;const ImU32 clear=ImGui::GetColorU32(color);
-    const float fade=std::min(16*unit,bounds.GetHeight()*.1f);
-    if(window->Scroll.y>0)window->DrawList->AddRectFilledMultiColor(bounds.Min,
-        {bounds.Max.x,bounds.Min.y+fade},opaque,opaque,clear,clear);
-    if(window->Scroll.y<window->ScrollMax.y)window->DrawList->AddRectFilledMultiColor(
-        {bounds.Min.x,bounds.Max.y-fade},bounds.Max,clear,clear,opaque,opaque);
     const ImGuiID id=window->GetID("BrowserOverlayScrollbar");
     const ImRect rail({bounds.Max.x-10*unit,bounds.Min.y+6*unit},{bounds.Max.x-2*unit,bounds.Max.y-6*unit});
     const bool hover=ImGui::IsWindowHovered() && rail.Contains(ImGui::GetIO().MousePos);

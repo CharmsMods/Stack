@@ -5,7 +5,7 @@
 namespace Stack::LibraryUi {
 
 enum class Icon { Gallery, Projects, Bracket, Sort, View, More, Details,
-    Folder, OpenFolder, Filmstrip, SavedEdits, AllFolders, MoreHorizontal, ChevronDown };
+    Folder, OpenFolder, Filmstrip, SavedEdits, AllFolders, MoreHorizontal, ChevronDown, Denoise, Chain };
 
 struct ViewSwitchMotion {
     float leading = -1.0f;

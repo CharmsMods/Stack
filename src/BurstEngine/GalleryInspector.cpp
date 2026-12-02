@@ -23,12 +23,16 @@ struct FolderWorkspace::InspectorSource {
 };
 
 void FolderWorkspace::DrawProperties(ThumbnailCache& thumbnails,LookEditor& editor) {
-    const auto& view=showSaved_ ? savedGallery_ : gallery_;
+    const auto& view=ShowingProjects() ? savedGallery_ : gallery_;
     const auto* item=view.InspectedItem();
     const FolderGalleryEntry* file=nullptr;
-    if (showSaved_ && item) {
+    if (ShowingProjects() && item) {
         const auto ref=savedReferences_.find(item->path);
         if(ref!=savedReferences_.end()) file=gallery_.SourceEntry(ref->second);
+        if(!file && snapshot_) {
+            const auto it=snapshot_->denoisePositions.find(item->path);
+            if(it!=snapshot_->denoisePositions.end()) file=&snapshot_->denoisedFiles[it->second];
+        }
     } else file=gallery_.InspectorEntry();
     if(!file) inspector_.reset();
     else if (!inspector_ || inspector_->source.absolutePath!=file->path ||
@@ -62,11 +66,11 @@ void FolderWorkspace::DrawProperties(ThumbnailCache& thumbnails,LookEditor& edit
     actions.locationVisible=gallery_.Mode()==GalleryMode::Filmstrip || actions.selectionCount>0;
     actions.locationEnabled=location!=nullptr;
     actions.pasteReason="Burst look presets apply to a merged project in Look tools.";
-    if(showSaved_) {
+    if(ShowingProjects()) {
         actions.projectName=item ? item->label.c_str() : nullptr;
         actions.copyVisible=true;
-        actions.copyEnabled=actions.selectionCount==1 && !editor.GalleryEditBusy();
-        actions.pasteEnabled=actions.selectionCount!=0 && editor.HasCopiedLook() && !editor.GalleryEditBusy();
+        actions.copyEnabled=actions.focusedPath && _wcsicmp(actions.focusedPath->extension().c_str(),L".burstproject")==0 && actions.selectionCount==1 && !editor.GalleryEditBusy();
+        actions.pasteEnabled=view.SelectionAcceptsLooks() && actions.selectionCount!=0 && editor.HasCopiedLook() && !editor.GalleryEditBusy();
         actions.copyReason="Select one saved Burst project to copy its active look.";
         actions.pasteReason="Copy a saved Burst project’s edits, then select the destination projects.";
     }
@@ -75,11 +79,11 @@ void FolderWorkspace::DrawProperties(ThumbnailCache& thumbnails,LookEditor& edit
     if(photo.texture && photo.width>0 && photo.height>0) {
         preview=[&photo](const ImVec2& size) { DrawFitted(photo,size); };
     }
-    const auto original=showSaved_ && file ? thumbnails.Request(file->path,ThumbnailTier::Tile) : ThumbnailView{};
-    if(showSaved_ && item && photo.texture && original.texture) {
+    const auto original=ShowingProjects() && file ? thumbnails.Request(file->path,ThumbnailTier::Tile) : ThumbnailView{};
+    if(ShowingProjects() && item && file && item->path!=file->path && photo.texture && original.texture) {
         actions.comparison=[&](const ImVec2& size) {
             const float height=std::max(1.f,size.y*.5f-ImGui::GetTextLineHeightWithSpacing());
-            ImGui::TextDisabled("Merged");
+            ImGui::TextDisabled(_wcsicmp(item->path.extension().c_str(),L".dng")==0 ? "Denoised" : "Merged");
             DrawFitted(photo,{size.x,height});
             ImGui::TextDisabled("Original");
             DrawFitted(original,{size.x,height});
@@ -87,7 +91,7 @@ void FolderWorkspace::DrawProperties(ThumbnailCache& thumbnails,LookEditor& edit
     }
     const std::filesystem::path empty;
     auto command=details_.Render(inspector_ ? &inspector_->source : nullptr,
-        inspector_ ? inspector_->metadata : nullptr,showSaved_ && item ? item->path : empty,actions,ImGui::GetStyleColorVec4(ImGuiCol_WindowBg),preview);
+        inspector_ ? inspector_->metadata : nullptr,ShowingProjects() && item ? item->path : empty,actions,ImGui::GetStyleColorVec4(ImGuiCol_WindowBg),preview);
     if(command==RawGalleryActions::Action::CopyEdits && actions.copyEnabled && actions.focusedPath)
         editor.CopyGalleryLook(*actions.focusedPath);
     if(command==RawGalleryActions::Action::PasteEdits && actions.pasteEnabled)

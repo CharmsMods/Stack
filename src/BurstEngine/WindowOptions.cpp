@@ -88,16 +88,10 @@ std::optional<BatchOptions> DrawMergeOptions(const BatchOptions& options)
     ImGui::Separator();
     ImGui::TextDisabled("Reconstruction");
     DrawSwitch("Search for extra detail", autoResolution);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Look for repeatable detail and choose a supported output resolution. Off merges at native Bayer resolution.");
     static constexpr const char* smoothingLabels[]{"Off","Super-resolution only","All bracket results","Adapt to measured noise"};
     ImGui::Combo("Burst smoothing",&smoothing,smoothingLabels,4);
     DrawSwitch("Estimate clipped highlight color", estimateColor);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Use nearby color for highlights clipped in every exposure. Off fades them toward white.");
     DrawSwitch("AI-assisted alignment", aiAlignment);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Experimental. Requires the optional alignment model.");
     if (previousFormats==formats && previousLocation==besideOriginals && previousSmoothing==smoothing &&
         previousEstimate==estimateColor && options.autoResolution==autoResolution && options.aiAlignment==aiAlignment)
         return {};

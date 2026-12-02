@@ -56,6 +56,16 @@ void DrawIconShape(Icon icon, ImVec2 origin, float size, ImU32 color) {
         line(2, 13, 12, 18); line(12, 18, 22, 13);
         line(2, 18, 12, 23); line(12, 23, 22, 18);
         break;
+    case Icon::Denoise:
+        draw->AddRect(p(3,4),p(21,20),color,2.f*s,0,1.65f*s);
+        for (auto dot : {p(7,8),p(7,13),p(10,10),p(10,16)}) draw->AddCircleFilled(dot,1.f*s,color,8);
+        line(13,13,15,15); line(15,15,19,10);
+        break;
+    case Icon::Chain:
+        draw->AddBezierCubic(p(10,8),p(18,-4),p(29,7),p(16,15),color,2.f*s,12);
+        draw->AddBezierCubic(p(14,16),p(6,28),p(-5,17),p(8,9),color,2.f*s,12);
+        line(8,16,16,8);
+        break;
     case Icon::Bracket:
         draw->AddRect(p(8, 3), p(21, 16), color, 2.f * s, 0, 1.65f * s);
         line(5, 7, 5, 19); line(5, 19, 17, 19);
@@ -115,7 +125,6 @@ bool GalleryCenteredButton(const char* id, const char* label, Icon icon, ImVec2 
     const float width=hi.x-lo.x;
     const float labelWidth=*label ? ImGui::CalcTextSize(label).x : 0.f;
     const bool showLabel=*label && labelWidth+41*unit<=width;
-    if (!showLabel && *label && ImGui::IsItemHovered()) ImGui::SetTooltip("%s",label);
     const float iconLeft=lo.x+(width-(showLabel ? labelWidth+25*unit : 17*unit))*.5f;
     DrawIcon(icon,{iconLeft,(lo.y+hi.y-17*unit)*.5f},17*unit,ImGui::GetColorU32(colors.text));
     if (showLabel) {
@@ -182,7 +191,6 @@ bool IconButton(const char* label, Icon icon, bool selected, bool enabled) {
             ImVec2((minimum.x + maximum.x) * .5f, maximum.y - 2.f * unit),
             1.4f * unit, ImGui::GetColorU32(tint), 12);
     }
-    if (hovered) ImGui::SetTooltip("%s", label);
     ImGui::PopID();
     return pressed;
 }

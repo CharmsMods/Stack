@@ -128,6 +128,15 @@ bool ReadRows(std::ifstream& input, bool littleEndian, const Raster& raster, int
 }
 }
 
+bool IsSinglePhotoDenoiseDng(const std::filesystem::path& path) {
+    Reader reader(path);
+    if(!reader.Valid()) return false;
+    for(const auto& entry:reader.ReadEntries(reader.FirstIfd()))
+        if(entry.tag==270 && entry.type==2 && entry.count<=2048)
+            return reader.StringValue(entry).rfind("Stack Burst single-photo denoise.",0)==0;
+    return false;
+}
+
 ThumbnailDngResult ReadExportedDngThumbnail(const std::filesystem::path& path, int edge,
     std::vector<unsigned char>& rgba, int& width, int& height, const std::function<bool()>& canceled) {
     using Result=ThumbnailDngResult;
@@ -141,7 +150,10 @@ ThumbnailDngResult ReadExportedDngThumbnail(const std::filesystem::path& path, i
     const auto* software=find(305);
     const auto* description=find(270);
     if(!software || software->count>160 || reader.StringValue(*software).rfind("StackBurst ",0)!=0 ||
-        !description || description->count>256 || reader.StringValue(*description).rfind("Stack burst ",0)!=0)
+        !description || description->count>2048)
+        return Result::NotApplicable;
+    const auto text=reader.StringValue(*description);
+    if(text.rfind("Stack burst ",0)!=0 && text.rfind("Stack Burst single-photo denoise.",0)!=0)
         return Result::NotApplicable;
     const auto values=[&](unsigned tag, std::size_t maximum) {
         const auto* entry=find(tag);

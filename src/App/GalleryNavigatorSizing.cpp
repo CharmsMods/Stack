@@ -126,7 +126,6 @@ void RenderNavigatorResize(RailState& state, bool queue, bool editor, void (*onI
         auto ink=ImGui::GetStyleColorVec4(ImGuiCol_Text);ink.w*=hot?.85f:.5f;
         draw->AddLine({origin.x+width*.5f,origin.y+height*.3f},
             {origin.x+width*.5f,origin.y+height*.7f},ImGui::GetColorU32(ink),2*s);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag to resize; drag left to close");
     }
     if (ImGui::GetCurrentContext()->OpenPopupStack.empty())
         ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());

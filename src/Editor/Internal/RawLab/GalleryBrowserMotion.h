@@ -21,6 +21,7 @@ public:
         float unit;
         void (*drawFallback)(bool image, ImVec2 origin, float size, ImU32 color) = nullptr;
         std::shared_ptr<void> textureLease;
+        bool list=false;
     };
 
     void Capture(ImRect surface);
@@ -30,6 +31,7 @@ public:
     void Anchor(ImRect tile) { anchor_ = tile; }
     bool Active() const { return active_; }
     bool Outward() const { return outward_; }
+    bool Waiting() const { return active_ && waiting_; }
     bool HideLiveGrid() const { return active_ && (waiting_ || !outward_); }
     void Begin(ImRect surface, bool ready, bool reduced);
     void DrawUnder(ImDrawList&) const;

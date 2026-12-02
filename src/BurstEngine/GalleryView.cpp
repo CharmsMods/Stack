@@ -27,6 +27,7 @@ void GalleryView::State::Adopt(std::shared_ptr<const GalleryPresentation> next) 
         const auto found = next->positions.find(display->items[index].path);
         return found == next->positions.end() ? -1 : found->second;
     };
+    stackFirstDepth.clear();
     ++presentationRevision;
     dateJumpsReady=false;
     hoveredCard=-1;
@@ -113,7 +114,7 @@ const FolderGalleryEntry* GalleryView::SourceEntry(const std::filesystem::path& 
 }
 bool GalleryView::Animating() const {
     return state_->focusNext || state_->reveal || state_->redrawOnce || state_->row.Animating() || state_->drag.settling ||
-        (state_->mode == GalleryMode::Filmstrip && state_->strip.glide.Active());
+        (state_->mode == GalleryMode::Filmstrip && (state_->strip.glide.Active() || state_->stackMotion.Active()));
 }
 bool GalleryView::SettlingDrop() const { return state_->drag.settling; }
 
@@ -140,7 +141,7 @@ void GalleryView::State::Select(int index, bool extend, bool toggle) {
 void GalleryView::State::Activate(int index) {
     const auto& items = display->items;
     if (index < 0 || index >= int(items.size())) return;
-    if (items[index].group && !items[index].expandedMember) { ToggleGroup(index); return; }
+    if (items[index].group && (!items[index].expandedMember || mode==GalleryMode::Filmstrip)) { ToggleGroup(index); return; }
     if (items[index].finished) {
         activated = items[index].path;
     } else {
@@ -230,7 +231,6 @@ std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache, co
         else {
             const char* message=emptyMessage ? emptyMessage : "No images in this folder.";
             if (s.folderBusy) message="Organizing images…";
-            else if (s.catalog && s.bracketsOnly) message="No complete brackets match this view.";
             else if (s.catalog && s.fileTypes!=Editor::RawLabInternal::AllGalleryFileTypes)
                 message="No photos match the selected image formats.";
             ImGui::TextDisabled("%s",message);

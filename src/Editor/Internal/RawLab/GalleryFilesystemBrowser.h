@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <imgui.h>
+#include "Animation/FrameTween.h"
 
 namespace Stack::Editor::RawLabInternal {
 // The listing, search and navigation surface is shared by both applications.
@@ -24,7 +25,7 @@ public:
     using ThumbnailProvider = std::function<Thumbnail(const std::filesystem::path&, bool folder)>;
     GalleryFilesystemView();
     virtual ~GalleryFilesystemView();
-    Action RenderPopup(ImVec2 monitorWorkSize = {});
+    Action RenderPopup(ImVec2 monitorWorkSize = {}, ImVec2 browseAnchor = {});
     bool NeedsFrame() const;
     const std::filesystem::path& Location() const;
 
@@ -57,6 +58,8 @@ private:
     std::function<void()> searchWake_;
     bool openRequested_ = false;
     bool navigatorVisible_ = false;
+    Animation::FrameTween popupMotion_;
+    float popupAmount_=0.f;
     ImGuiID navigatorPopupId_=0;
 };
 

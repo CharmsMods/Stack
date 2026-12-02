@@ -22,6 +22,10 @@ std::wstring Fold(std::wstring value);
 std::wstring PathKey(const std::filesystem::path& path);
 bool Within(const std::wstring& path,const std::wstring& root);
 std::shared_ptr<Snapshot> Load(const std::filesystem::path& cache,const std::filesystem::path& root);
+void PreviewIndexedNames(FolderIndex::Result& result, const std::wstring& scopeKey,
+                         const std::wstring& cacheKey, const std::wstring& name,
+                         const std::vector<std::wstring>& extensions, bool directories,
+                         const std::function<bool()>& current);
 void Save(const std::filesystem::path& cache,const Snapshot& snapshot);
 }
 

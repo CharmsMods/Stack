@@ -8,6 +8,7 @@ struct SavedGalleryOrder {
     std::shared_ptr<const GalleryKeys> custom;
     std::string warning;
     std::shared_ptr<const std::vector<GalleryKeys>> groups;
+    std::shared_ptr<const std::unordered_set<std::string>> detached;
 };
 using GalleryOrderChange=std::function<std::shared_ptr<const GalleryKeys>(std::shared_ptr<const GalleryKeys>)>;
 

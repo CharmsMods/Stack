@@ -16,6 +16,7 @@ namespace Stack::Editor::RawLabInternal {
 // the UI thread changes expansion, history, selection or animation state.
 struct GalleryFilesystemView::State {
     enum class Kind { Folder, Desktop, Downloads, Pictures, Drive, Removable, Network, Optical, Image };
+    enum class Sort { Name, Created, Modified };
     struct Node {
         std::filesystem::path path;
         std::wstring key, sortKey;
@@ -24,9 +25,13 @@ struct GalleryFilesystemView::State {
         std::size_t folderChildren=0;
         Kind kind=Kind::Folder;
         unsigned branch=0;
+        std::uint64_t created=0, modified=0;
+        Sort childSort=Sort::Name;
+        bool childDescending=false;
         bool expanded=false, loaded=false, pending=false, refreshAfterListing=false, matches=true;
-        float reveal=0, hover=0;
-        Animation::FrameTween disclosureMotion, hoverMotion;
+        float reveal=0, hover=0, emphasis=0;
+        struct InkMotion { Animation::FrameTween disclosure, hover, emphasis; };
+        std::unique_ptr<InkMotion> motion;
         unsigned texture=0;
         int previewWidth=0, previewHeight=0, previewFrame=-1;
         bool previewRequested=false;
@@ -36,7 +41,7 @@ struct GalleryFilesystemView::State {
         float usedFraction=0;
         std::string capacityLabel;
     };
-    struct Result { std::shared_ptr<Node> node; std::vector<std::shared_ptr<Node>> children; std::string error; std::uint64_t generation=0; };
+    struct Result { std::shared_ptr<Node> node; std::vector<std::shared_ptr<Node>> children; std::string error; std::uint64_t generation=0; Sort sort=Sort::Name; bool descending=false; };
     struct Row { std::shared_ptr<Node> node; int depth; bool message=false; };
     std::vector<std::shared_ptr<Node>> roots;
     std::vector<std::shared_ptr<Node>> drives, shortcuts;
@@ -96,6 +101,15 @@ struct GalleryFilesystemView::State {
     bool publishNavigation=false, closeRequested=false, refreshRequested=false;
     std::optional<std::filesystem::path> openImage;
     float tileSize=156.f;
+    Sort sort=Sort::Name;
+    bool descending=false, listView=false;
+    struct ScrollMotion {
+        float value=0, target=0;
+        Animation::FrameTween tween;
+        bool active=false;
+    } treeScroll, gridScroll;
+    void ApplyOrder(Sort next, bool newestFirst);
+    static void Order(std::vector<std::shared_ptr<Node>>& items, Sort sort, bool descending);
     GalleryBrowserMotion motion;
     ImRect gridBounds{},navigationTile{};
     std::wstring returnFolder;
@@ -116,7 +130,7 @@ struct GalleryFilesystemView::State {
     std::shared_ptr<Node> scrollAnchor;
     float anchorOffset=0;
     int visibleFirst=0, visibleLast=-1;
-    bool anchorMessage=false;
+    bool anchorMessage=false, revealRow=false;
     std::optional<float> restoreRow;
     static std::wstring Key(const std::filesystem::path& path);
     static std::shared_ptr<Node> Make(const std::filesystem::path& path,const std::string& name={},Kind kind=Kind::Folder);

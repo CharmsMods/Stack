@@ -84,6 +84,7 @@ public:
     HANDLE UpdateEvent() const { return updateEvent_.Get(); }
     const WindowState& State() const;
     const std::vector<WindowState>& Projects() const { return projects_; }
+    const auto& DenoiseSourcesByOutput() const { return denoiseSources_; }
     const auto& ClosedLooks() const { return closedLooks_; }
     const std::string& HistoryError() const { return historyError_; }
     std::uint64_t SelectedId() const { return selected_; }
@@ -133,6 +134,7 @@ private:
         }
     };
     std::map<std::filesystem::path,LookProjectSummary,ManifestLess> closedLooks_;
+    std::map<std::filesystem::path,std::filesystem::path,ManifestLess> denoiseSources_;
     std::string historyError_;
     std::map<std::uint64_t,Record> records_;
     std::deque<std::uint64_t> pendingMergeReviews_;

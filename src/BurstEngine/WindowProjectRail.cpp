@@ -34,7 +34,6 @@ bool RailButton(const char* label, Navigation::Glyph glyph, bool selected, float
     const auto center = box.GetCenter();
     Navigation::DrawGlyph(draw, glyph, {center.x - icon * .5f, center.y - icon * .5f},
         icon, ImGui::GetColorU32(palette.text));
-    if (hover) ImGui::SetTooltip("%s", label);
     return click;
 }
 }
@@ -127,8 +126,6 @@ RailAction ProjectRail::Draw(WindowSession& session, ThumbnailCache& thumbnails,
                         ? ImGuiCol_PlotLinesHovered : ImGuiCol_TextDisabled);
                     draw->AddCircleFilled({hi.x-3*scale,lo.y+3*scale},2.f*scale,ink);
                 }
-                if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled))
-                    ImGui::SetTooltip("%s\n%s",project.name.c_str(),project.closing?"Closing project…":project.status.c_str());
                 if(!project.closing) {
                     const bool busy=ImGui::IsPopupOpen("ProjectActions") && session.ProjectWorking(project.id);
                     const auto command=Navigation::DrawProjectMenu(project.name.c_str(),false,false,
