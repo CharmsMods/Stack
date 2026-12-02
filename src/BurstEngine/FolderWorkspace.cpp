@@ -1,5 +1,6 @@
 #include "FolderWorkspace.h"
 #include "ModelPicker.h"
+#include "LookEditor.h"
 #include "Raw/RawGalleryInputPolicy.h"
 #include "WindowSession.h"
 #include <imgui.h>
@@ -47,13 +48,14 @@ void FolderWorkspace::OpenContainingFolder(const std::vector<std::filesystem::pa
 void FolderWorkspace::ShowExplorer() { openExplorer_=true; }
 void FolderWorkspace::Hide() {
     gallery_.CancelInteraction();
+    savedGallery_.CancelInteraction();
     openExplorer_=false;
     sidebarCommand_=GalleryCommand::None;
     commandSources_.clear();
     explorer_.Close();
 }
 bool FolderWorkspace::Animating() const {
-    return openExplorer_ || sidebarCommand_!=GalleryCommand::None || propertiesMotion_.Active() || propertiesAmount_!=(gallery_.PropertiesOpen() ? 1.f : 0.f) || (explorer_.IsOpen() && explorer_.NeedsFrame()) || gallery_.Animating();
+    return openExplorer_ || sidebarCommand_!=GalleryCommand::None || propertiesMotion_.Active() || propertiesAmount_!=(gallery_.PropertiesOpen() ? 1.f : 0.f) || (explorer_.IsOpen() && explorer_.NeedsFrame()) || (showSaved_ ? savedGallery_ : gallery_).Animating();
 }
 void FolderWorkspace::Restore() {
     restoring_=true;
@@ -131,8 +133,12 @@ std::optional<std::filesystem::path> FolderWorkspace::Update() {
 }
 
 FolderAction FolderWorkspace::DrawGallery(WindowSession& session, ThumbnailCache& thumbnails, ModelPicker& models,
-                                          const std::string& notice) {
-    const auto initialMode=gallery_.Mode();
+                                          const std::string& notice,LookEditor& editor) {
+    gallery_.UpdateFolder();
+    RefreshSavedGallery(session);
+    auto& visible=showSaved_ ? savedGallery_ : gallery_;
+    if(showSaved_ && visible.Mode()!=gallery_.Mode()) visible.SetMode(gallery_.Mode());
+    const auto initialMode=visible.Mode();
 
     const float footer=ImGui::GetTextLineHeightWithSpacing();
     const auto space=ImGui::GetContentRegionAvail();
@@ -144,25 +150,39 @@ FolderAction FolderWorkspace::DrawGallery(WindowSession& session, ThumbnailCache
     const float detailsWidth=fullWidth*propertiesAmount_;
     const float gutter=gallery_.Mode()==GalleryMode::Grid ? std::clamp(space.x*.025f,12.f*unit,36.f*unit)*propertiesAmount_ : 0.f;
     const float height=std::max(1.f,space.y-footer);
-    if (ImGui::BeginChild("##source-gallery",{std::max(1.f,space.x-detailsWidth-gutter),height},ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar)) {
-        const char* emptyMessage=snapshot_ ? "No original RAW captures in this folder." : restoring_ || !pendingPath_.empty() ?
-            "Opening folder…" : "Choose a folder in Explorer to see its captures.";
-        gallery_.Draw(thumbnails,emptyMessage);
-    }
-    ImGui::EndChild();
-    if(detailsWidth>.5f) {
-        ImGui::SameLine(0,gutter);
-        if(ImGui::BeginChild("PropertiesClip",{detailsWidth,height},ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar)) {
-            if(ImGui::BeginChild("Properties",{fullWidth,height},ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar)) {
+    const auto drawInspector=[&](float laneHeight) {
+        if(ImGui::BeginChild("PropertiesClip",{detailsWidth,laneHeight},ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar)) {
+            if(ImGui::BeginChild("Properties",{fullWidth,laneHeight},ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar)) {
                 ImGui::BeginDisabled(target==0.f);
-                DrawProperties(thumbnails);
+                DrawProperties(thumbnails,editor);
                 ImGui::EndDisabled();
             }
             ImGui::EndChild();
         }
         ImGui::EndChild();
+    };
+    const bool filmstrip=visible.Mode()==GalleryMode::Filmstrip && visible.VisibleCount()>0;
+    const float bodyWidth=filmstrip ? space.x : std::max(1.f,space.x-detailsWidth-gutter);
+    std::optional<std::filesystem::path> opened;
+    if (ImGui::BeginChild("##source-gallery",{bodyWidth,height},ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar)) {
+        const char* emptyMessage=showSaved_ ? "No saved Burst projects for this folder." :
+            snapshot_ ? "No original RAW captures in this folder." : restoring_ || !pendingPath_.empty() ?
+            "Opening folder…" : "Choose a folder in Browse to see its captures.";
+        const GalleryView::InspectorLane lane{detailsWidth,gutter,drawInspector};
+        opened=visible.Draw(thumbnails,emptyMessage,filmstrip ? &lane : nullptr);
     }
-    if (initialMode!=gallery_.Mode()) {
+    ImGui::EndChild();
+    if(!filmstrip && detailsWidth>.5f) {
+        ImGui::SameLine(0,gutter);
+        drawInspector(height);
+    }
+    if (opened && showSaved_) {
+        const auto id=session.ProjectForExport(*opened);
+        if(id) { session.SelectProject(id); return FolderAction::ShowProject; }
+        editor.Open(*opened);
+    }
+    if (initialMode!=visible.Mode()) {
+        if(showSaved_) gallery_.SetMode(visible.Mode());
         modeChosen_=true;
         catalog_.RememberMode(gallery_.Mode()==GalleryMode::Filmstrip);
     }
@@ -184,13 +204,15 @@ FolderAction FolderWorkspace::DrawGallery(WindowSession& session, ThumbnailCache
         default: break; // Group is handled within Gallery.
         }
     }
-    ImGui::TextDisabled("%zu selected",gallery_.SelectedCount());
+    ImGui::TextDisabled("%zu selected",visible.SelectedCount());
     ImGui::SameLine();
     if (!notice.empty()) ImGui::TextUnformatted(notice.c_str());
     else if (snapshot_ && !snapshot_->error.empty()) ImGui::TextUnformatted(snapshot_->error.c_str());
     else if (!message_.empty()) ImGui::TextUnformatted(message_.c_str());
     else if (recentMerge_ && session.SelectedId()==recentMerge_)
         ImGui::TextDisabled("%zu captures  ·  %s",session.State().sources.size(),session.State().status.c_str());
+    else if(showSaved_ && !editor.GalleryEditStatus().empty()) ImGui::TextUnformatted(editor.GalleryEditStatus().c_str());
+    else if(showSaved_) ImGui::TextDisabled("%s saved projects",savedCount_.c_str());
     else if (snapshot_ && !snapshot_->complete)
         ImGui::TextDisabled("%zu captures  ·  Reading folder…",gallery_.VisibleCount());
     else if (snapshot_) ImGui::TextDisabled("%zu captures   ·   %s",
@@ -206,10 +228,10 @@ FolderAction FolderWorkspace::DrawGallery(WindowSession& session, ThumbnailCache
     return models.DrawDenoise(session) ? FolderAction::ShowProject : FolderAction::None;
 }
 
-void FolderWorkspace::DrawSidebar(ImVec4 surface) {
+bool FolderWorkspace::DrawSidebar(ImVec4 surface) {
     const bool subfolders=gallery_.IncludeSubfolders();
     const bool properties=gallery_.PropertiesOpen();
-    const auto command=sidebar_.Draw(gallery_,surface);
+    const auto command=sidebar_.Draw(gallery_,savedGallery_,showSaved_,savedCount_.c_str(),surface);
     if(command==GalleryCommand::Browse) ShowExplorer();
     else if(command==GalleryCommand::Refresh && snapshot_) {
         explorer_.Refresh();
@@ -227,10 +249,11 @@ void FolderWorkspace::DrawSidebar(ImVec4 surface) {
         catalog_.RememberMode(gallery_.Mode()==GalleryMode::Filmstrip);
     }
     if(snapshot_ && subfolders!=gallery_.IncludeSubfolders()) Reload(snapshot_->root);
+    return command==GalleryCommand::Settings;
 }
 
 FolderAction FolderWorkspace::Draw(WindowSession& session, ThumbnailCache& thumbnails, ModelPicker& models,
-                                   const std::string& notice, bool editorBusy, SIZE monitorWorkSize) {
+                                   const std::string& notice, LookEditor& editor, SIZE monitorWorkSize) {
     const bool focusSearch=!ImGui::GetIO().WantTextInput &&
         !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel) &&
         ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_F,ImGuiInputFlags_RouteGlobal);
@@ -246,9 +269,9 @@ FolderAction FolderWorkspace::Draw(WindowSession& session, ThumbnailCache& thumb
     }
     FolderAction action=FolderAction::None;
     if (ImGui::BeginChild("##folder-contents",{0,0},ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar)) {
-        action=DrawGallery(session,thumbnails,models,notice);
+        action=DrawGallery(session,thumbnails,models,notice,editor);
         if (!gallery_.SettlingDrop()) {
-            if (const auto id=files_.Draw(session,editorBusy)) {
+            if (const auto id=files_.Draw(session,editor.Busy() || editor.Saving() || editor.HasPendingOpen())) {
                 session.SelectProject(id);
                 action=FolderAction::ExportProject;
             }

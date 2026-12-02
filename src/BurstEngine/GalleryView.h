@@ -11,6 +11,7 @@
 
 namespace Stack::BurstEngine {
 struct FolderGalleryEntry;
+struct GalleryItem;
 class GallerySidebar;
 
 class ThumbnailCache;
@@ -72,9 +73,19 @@ public:
     std::optional<GalleryActionEvent> TakeAction();
     void CancelInteraction();
 
+    struct InspectorLane {
+        float width=0, gutter=0;
+        std::function<void(float)> draw;
+    };
     // Fills the current region. An activated finished file is returned for
     // the window to reveal. Source activation opens the fitted preview here.
-    std::optional<std::filesystem::path> Draw(ThumbnailCache& thumbnails, const char* emptyMessage = nullptr);
+    std::optional<std::filesystem::path> Draw(ThumbnailCache& thumbnails, const char* emptyMessage = nullptr,
+                                              const InspectorLane* lane = nullptr);
+    std::uint64_t PresentationRevision() const;
+    const FolderGalleryEntry* SourceEntry(const std::filesystem::path&) const;
+    const GalleryItem* InspectedItem() const;
+    bool MatchesFileType(const std::filesystem::path&) const;
+    int Position(const std::filesystem::path&) const;
     bool PropertiesOpen() const;
     void SetPropertiesOpen(bool open);
     const FolderGalleryEntry* InspectorEntry() const;

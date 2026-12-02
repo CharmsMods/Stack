@@ -110,6 +110,36 @@ LookSettings DeserializeLookSettings(const Json& j,LookKind kind) {
     p.hdrCurve=DecodeCurve(j.at("hdr"));p.colorCurve=DecodeCurve(j.at("color"));
     NormalizeLook(p);return p;
 }
+namespace {
+void ReadProjectPaths(LookProjectSummary& p,const Json& j,bool collected) {
+    for(const auto& entry:j.at("sources")){
+        fs::path source;
+        if(collected){
+            const auto leaf=TextPath(entry.at("copy").get<std::string>());
+            if(leaf.empty()||leaf.has_root_name()||leaf!=leaf.filename()||leaf==L".."||leaf==L".")
+                throw std::runtime_error("Invalid collected original filename.");
+            source=p.manifest.parent_path()/L"Originals"/leaf;
+        }else source=TextPath(entry.at("path").get<std::string>());
+        if(!source.is_absolute())throw std::runtime_error("Invalid Burst capture reference.");
+        p.sources.push_back(std::move(source));
+    }
+    if(p.sources.empty())throw std::runtime_error("Missing Burst capture list.");
+    if(j.contains("outputs")){
+        if(!j.at("outputs").is_array())throw std::runtime_error("Invalid Burst output list.");
+        for(const auto& value:j.at("outputs"))p.outputs.push_back(TextPath(value.get<std::string>()));
+    }
+}
+}
+LookProjectSummary ReadLookProjectSummary(const fs::path& path) {
+    LookProjectSummary p;
+    p.manifest=fs::absolute(path).lexically_normal();
+    const auto j=LookProjectInternal::ReadManifest(p.manifest);
+    p.name=j.at("name");
+    p.width=j.at("width");p.height=j.at("height");
+    if(p.name.empty() || !p.width || !p.height) throw std::runtime_error("Incomplete Burst project.");
+    ReadProjectPaths(p,j,j.value("collected",false));
+    return p;
+}
 LookProject OpenLookProject(const fs::path& path) {
     LookProject p;p.manifest=fs::absolute(path).lexically_normal();
     auto j=LookProjectInternal::ReadManifest(p.manifest);
@@ -141,22 +171,7 @@ LookProject OpenLookProject(const fs::path& path) {
         if(previous.contains("protect"))p.beforeReset[1]=DeserializeLookSettings(previous.at("protect"),LookKind::ProtectHighlights);
     }
     p.collected=j.value("collected",false);
-    for(const auto& entry:j.at("sources")){
-        fs::path source;
-        if(p.collected){
-            const auto leaf=TextPath(entry.at("copy").get<std::string>());
-            if(leaf.empty()||leaf.has_root_name()||leaf!=leaf.filename()||leaf==L".."||leaf==L".")
-                throw std::runtime_error("Invalid collected original filename.");
-            source=p.manifest.parent_path()/L"Originals"/leaf;
-        }else source=TextPath(entry.at("path").get<std::string>());
-        if(!source.is_absolute())throw std::runtime_error("Invalid Burst capture reference.");
-        p.sources.push_back(std::move(source));
-    }
-    if(p.sources.empty())throw std::runtime_error("Missing Burst capture list.");
-    if(j.contains("outputs")){
-        if(!j.at("outputs").is_array())throw std::runtime_error("Invalid Burst output list.");
-        for(const auto& value:j.at("outputs"))p.outputs.push_back(TextPath(value.get<std::string>()));
-    }
+    ReadProjectPaths(p,j,p.collected);
     return p;
 }
 bool ResetLookToAutomatic(LookProject& p,const LookSettings& sceneDefaults) {

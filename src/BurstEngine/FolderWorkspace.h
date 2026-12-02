@@ -13,11 +13,13 @@
 #endif
 #include <windows.h>
 #include <utility>
+#include <map>
 
 namespace Stack::BurstEngine {
 class WindowSession;
 class ThumbnailCache;
 class ModelPicker;
+class LookEditor;
 enum class FolderAction { None, ShowProject, ExportProject };
 
 class FolderWorkspace {
@@ -26,7 +28,7 @@ public:
     void Open(std::filesystem::path path, bool fromExplorer=false);
     void OpenContainingFolder(const std::vector<std::filesystem::path>& paths);
     void ShowExplorer();
-    void DrawSidebar(ImVec4 surface);
+    bool DrawSidebar(ImVec4 surface);
     const BatchOptions& MergeOptions() const { return mergeOptions_; }
     void SetMergeOptions(BatchOptions options) { mergeOptions_=std::move(options); }
     void Restore();
@@ -35,12 +37,18 @@ public:
     bool HasFileDialog() const { return files_.Open(); }
     bool SettlingDrop() const { return gallery_.SettlingDrop(); }
     std::optional<std::filesystem::path> Update();
-    FolderAction Draw(WindowSession&, ThumbnailCache&, ModelPicker&, const std::string& notice, bool editorBusy,
+    FolderAction Draw(WindowSession&, ThumbnailCache&, ModelPicker&, const std::string& notice, LookEditor& editor,
                       SIZE monitorWorkSize);
     bool Animating() const;
 
 private:
-    void DrawProperties(ThumbnailCache&);
+    void DrawProperties(ThumbnailCache&,LookEditor&);
+    void RefreshSavedGallery(const WindowSession&);
+    GalleryView savedGallery_;
+    std::map<std::filesystem::path,std::filesystem::path> savedReferences_;
+    std::uint64_t savedCatalogRevision_=~std::uint64_t{},savedHistoryRevision_=~std::uint64_t{},savedRevision_=0;
+    std::string savedCount_="0";
+    bool showSaved_=false;
     GallerySidebar sidebar_;
     Editor::RawLabInternal::GalleryDetails details_;
     Animation::FrameTween propertiesMotion_;
@@ -52,7 +60,7 @@ private:
     std::vector<std::filesystem::path> commandSources_;
     void Reload(const std::filesystem::path& path);
     void Merge(WindowSession&, std::vector<std::filesystem::path>);
-    FolderAction DrawGallery(WindowSession&, ThumbnailCache&, ModelPicker&, const std::string& notice);
+    FolderAction DrawGallery(WindowSession&, ThumbnailCache&, ModelPicker&, const std::string& notice,LookEditor&);
     std::uint64_t generation_=0, recentMerge_=0;
     bool restoring_=false, modeChosen_=false, rememberFolder_=false;
     bool openExplorer_=false, syncExplorer_=true, fromExplorer_=false;

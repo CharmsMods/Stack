@@ -48,7 +48,7 @@ bool Decode(const Path& path, int edge, bool rawFallback, Decoded& out,
         if(RawWorkspace::DecodeRasterThumbnail(folder/L"cover.jpg",edge,out.rgba,out.width,out.height)) return true;
         // Older projects have no small merged cover. Prefer an embedded capture
         // thumbnail and leave full sensor decoding to the exports gallery.
-        const auto project=OpenLookProject(path);
+        const auto project=ReadLookProjectSummary(path);
         if(project.sources.empty() || canceled()) return false;
         return Decode(project.sources[project.sources.size()/2],edge,false,out,canceled);
     }

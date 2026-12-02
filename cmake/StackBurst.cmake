@@ -40,6 +40,8 @@ set(STACK_BURST_SOURCE_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Editor/Internal/RawLab/GalleryNavigatorPanel.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Editor/Internal/RawLab/RawLabGalleryDetails.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/GalleryInspector.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/GalleryLookEdits.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/GallerySavedProjects.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/GallerySidebar.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/GalleryView.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/GalleryViewDrag.cpp"

@@ -136,7 +136,7 @@ void GalleryView::State::MoveSelection(std::size_t insertion, const std::vector<
     edit = std::move(move);
     RequestSort(true);
 }
-void GalleryView::State::ViewOptions(float unit) {
+void GalleryView::State::ViewOptions(float unit,State* savedView) {
     const auto viewport = ImGui::GetWindowViewport()->WorkSize;
     const auto width = std::max(1.f, std::min(290.f * unit, viewport.x - 24.f * unit));
     ImGui::SetNextWindowSizeConstraints({width,0},{width,std::max(1.f,viewport.y-24.f*unit)});
@@ -184,7 +184,7 @@ void GalleryView::State::ViewOptions(float unit) {
         gridChanged = true;
     ImGui::Checkbox("Image properties",&propertiesOpen);
     ImGui::TextDisabled("Dates use your computer’s local calendar.");
-    if ((order==Mode::TimelineAll || order==Mode::TimelineOldestFirst) && !display->items.empty() &&
+    if (!savedView && (order==Mode::TimelineAll || order==Mode::TimelineOldestFirst) && !display->items.empty() &&
         ImGui::BeginMenu("Jump to date")) {
         const auto revision=RawWorkspace::GalleryCalendarRevision();
         if (!dateJumpsReady || revision!=calendarRevision) {
@@ -207,7 +207,8 @@ void GalleryView::State::ViewOptions(float unit) {
         ImGui::EndMenu();
     }
     if (ImGui::Button("Jump to start")) {
-        if (!display->items.empty()) { focus=0; reveal=true; }
+        auto& view=savedView ? *savedView : *this;
+        if (!view.display->items.empty()) { view.focus=0; view.reveal=true; }
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();

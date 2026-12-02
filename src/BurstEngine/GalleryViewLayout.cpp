@@ -1,5 +1,8 @@
 #include "GalleryViewState.h"
 #include "ThumbnailCache.h"
+#include "FolderGalleryCatalog.h"
+#include "Raw/GalleryDateLabels.h"
+#include "Raw/RawGallerySimilarity.h"
 #include "Editor/Internal/RawLab/RawLabGalleryGridSubmission.h"
 #include "Editor/Internal/RawLab/RawLabUiSupport.h"
 #include "Utils/RawGallerySelectionVisuals.h"
@@ -81,8 +84,10 @@ void GalleryView::State::DrawCard(ThumbnailCache& cache, int index, ImVec2 tile,
             std::snprintf(caption, sizeof(caption), "%zu of %zu selected", partial->second, item.group->members.size());
         else std::snprintf(caption, sizeof(caption), item.expandedMember ? "In group of %zu" : "Group of %zu",
             item.group->members.size());
-        const ImVec2 pos(bounds.Min.x + 4.f*unit, bounds.Min.y + 4.f*unit);
+        if (!labels && partial==partialCounts.end())
+            std::snprintf(caption,sizeof(caption),"%zu",item.group->members.size());
         const auto size = ImGui::CalcTextSize(caption);
+        const ImVec2 pos(labels ? bounds.Min.x+4.f*unit : bounds.Max.x-size.x-12.f*unit,bounds.Min.y+4.f*unit);
         auto* draw = ImGui::GetWindowDrawList();
         draw->AddRectFilled(pos, {pos.x + size.x + 8.f*unit, pos.y + size.y + 4.f*unit},
             IM_COL32(15,16,20,220), 3.f*unit);
@@ -161,15 +166,17 @@ void GalleryView::State::DrawGrid(ThumbnailCache& cache) {
     ImGui::EndChild();
 }
 
-void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache) {
+void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache,const InspectorLane* lane) {
     const auto& items = display->items;
     const float unit = ImGui::GetFontSize() / 16.f;
     const float available = std::max(1.f, ImGui::GetContentRegionAvail().y);
-    const float desiredTileHeight = kRawLabFilmstripTileHeight * unit * thumbnailScale;
-    const float railHeight = std::min(available * .5f, desiredTileHeight + 20.f * unit);
+    const float desiredTileHeight = 132.f * unit * thumbnailScale;
+    const float railHeight = std::min(available * .5f, desiredTileHeight + 38.f * unit);
     const float previewHeight = std::max(1.f, available - railHeight - ImGui::GetStyle().ItemSpacing.y);
     bool overPreview=false;
-    if (ImGui::BeginChild("Photo preview", {0, previewHeight}, ImGuiChildFlags_None,
+    const float width=ImGui::GetContentRegionAvail().x;
+    const float imageWidth=std::max(1.f,width-(lane ? lane->width+lane->gutter : 0.f));
+    if (ImGui::BeginChild("Photo preview", {imageWidth, previewHeight}, ImGuiChildFlags_None,
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs)) {
         const ImVec2 size = ImGui::GetContentRegionAvail();
         // Keep the preceding preview while a rail press can still become a drag.
@@ -177,9 +184,7 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache) {
         const int hero = drag.pressed >= 0 ? drag.previousFocus : hoveredCard>=0 ? hoveredCard : focus;
         if (hero >= 0 && size.x > 0 && size.y > 0) {
             const auto& item = items[hero];
-            const float captionHeight = ImGui::GetTextLineHeightWithSpacing();
-            const auto start = ImGui::GetCursorScreenPos();
-            ImGui::InvisibleButton("##preview", {size.x, std::max(1.f, size.y - captionHeight)});
+            ImGui::InvisibleButton("##preview",size);
             const ImRect area(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
             auto texture = cache.Request(item.path, ThumbnailTier::Preview);
             if (!texture.texture) texture = cache.Request(item.path, ThumbnailTier::Tile);
@@ -193,12 +198,14 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache) {
             } else if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 Activate(hero);
             }
-            Caption({{start.x, area.Max.y + 2.f * unit}, {start.x + size.x, start.y + size.y}},
-                item.label.c_str(), ImGuiCol_Text);
             Keys(1, std::max(1, int(size.x / ((124.f * thumbnailScale + 10.f) * unit))));
         }
     }
     ImGui::EndChild();
+    if (lane && lane->width>.5f) {
+        ImGui::SameLine(0,lane->gutter);
+        lane->draw(previewHeight);
+    }
     if (mode != GalleryMode::Filmstrip) return;
     if (focusNext) { ImGui::SetNextWindowFocus(); focusNext = false; }
     if (ImGui::BeginChild("Filmstrip", {0, 0}, ImGuiChildFlags_None,
@@ -207,8 +214,8 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache) {
         const auto start = ImGui::GetCursorScreenPos();
         const auto size = ImGui::GetContentRegionAvail();
         const float barHeight = std::min(12.f * unit, std::max(1.f, size.y * .15f));
-        const float h = std::max(1.f, std::min(desiredTileHeight, size.y - barHeight - 3.f * unit));
-        const ImVec2 tile(h * (124.f / kRawLabFilmstripTileHeight), h);
+        const float h = std::max(1.f, std::min(desiredTileHeight, size.y - barHeight - 21.f * unit));
+        const ImVec2 tile(h*1.5f,h);
         const float gap = 10.f * unit, stride = tile.x + gap;
         const auto layout = ComputeFilmstripHorizontalLayout(items.size(), tile.x, gap, size.x);
         const float maximum = std::max(0.f, layout.contentWidth - size.x);
@@ -237,7 +244,7 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache) {
         }
         strip.glide.Step(stripScroll, strip.uniformStops, last, ImGui::GetTime(), reducedMotion);
         if (maximum > 0 && size.x > 0) {
-            const float top = start.y + h + 3.f * unit;
+            const float top = start.y + h + 21.f * unit;
             const ImRect rail({start.x, top}, {start.x + size.x, top + barHeight});
             ImS64 offset = ImS64(std::round(stripScroll));
             const auto old = offset;
@@ -251,8 +258,27 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache) {
         }
         const float origin = start.x + layout.leadingOffset - stripScroll;
         const auto visible = ComputeGalleryVisibleRange(int(items.size()), tile.x, gap, origin, start.x, start.x + size.x, 0);
+        const bool dateLabels=display->catalog &&
+            (order==GalleryOrder::TimelineAll || order==GalleryOrder::TimelineOldestFirst);
+        if(dateLabels) RawWorkspace::GalleryCalendarRevision();
+        const auto timestamp=[&](int index) {
+            const auto it=display->catalogPositions.find(items[index].path);
+            if(it==display->catalogPositions.end()) return std::int64_t{0};
+            const auto& f=display->catalog->entries[it->second];
+            return f.captured ? f.captured : f.modified;
+        };
+        std::string previousDate;
+        if(dateLabels && visible.first>0) previousDate=RawWorkspace::FriendlyGalleryDate(timestamp(visible.first-1)).key;
         for (int i = visible.first; i < visible.lastExclusive; ++i) {
-            ImGui::SetCursorScreenPos({origin + i * stride, start.y});
+            const float left=origin+i*stride;
+            if(dateLabels) {
+                const auto& date=RawWorkspace::FriendlyGalleryDate(timestamp(i));
+                if(date.key!=previousDate) {
+                    previousDate=date.key;
+                    Caption({{left,start.y+h+unit},{left+tile.x,start.y+h+20.f*unit}},date.label.c_str(),ImGuiCol_TextDisabled);
+                }
+            }
+            ImGui::SetCursorScreenPos({left, start.y});
             DrawCard(cache, i, tile, h, false);
         }
         if (!overPreview && !ImGui::IsWindowHovered() && hoveredCard>=0) {

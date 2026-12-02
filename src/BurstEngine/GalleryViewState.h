@@ -64,6 +64,7 @@ struct GalleryView::State {
         std::set<int> baseline;
         std::unordered_set<std::filesystem::path> baselineSources;
     } marquee;
+    std::uint64_t presentationRevision=0;
     int lastFrame = -1, menuIndex = -1;
     std::filesystem::path pendingSourceFocus;
     bool PointerBusy() const {return drag.pressed >= 0 || drag.active || marquee.pressed;}
@@ -110,7 +111,7 @@ struct GalleryView::State {
     void Order(GalleryOrder target);
     void RequestSort(bool commit=false);
     void MoveSelection(std::size_t insertion, const std::vector<std::filesystem::path>& paths);
-    void ViewOptions(float unit);
+    void ViewOptions(float unit,State* savedView);
     bool CustomOrder() const;
     float DragScroll(float pointer, float minimum, float maximum, float unit);
     void Select(int index, bool extend, bool toggle);
@@ -118,7 +119,7 @@ struct GalleryView::State {
     void SetMode(GalleryMode target);
     void Keys(int columns, int page);
     void DrawGrid(ThumbnailCache&);
-    void DrawFilmstrip(ThumbnailCache&);
+    void DrawFilmstrip(ThumbnailCache&, const InspectorLane*);
     void DrawCard(ThumbnailCache&, int index, ImVec2 tile, float imageHeight, bool labels);
 };
 

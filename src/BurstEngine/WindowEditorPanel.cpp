@@ -108,7 +108,7 @@ void WindowView::DrawPanel(WindowSession& session,ID3D11Device* device) {
             const auto tab=[&](const char* label,EditorTab id,bool active) {
                 if (Navigation::PanelTab(label,active,panel.panelSize.x)) editorTab_=id;
             };
-            if (gallery) {
+            if (gallery && !galleryControls_) {
                 if(Navigation::PanelTab("Gallery",galleryControls_,panel.panelSize.x)) galleryControls_=true;
                 ImGui::SameLine(0,8.f*unit);
             }
@@ -118,7 +118,7 @@ void WindowView::DrawPanel(WindowSession& session,ID3D11Device* device) {
             }
             const bool merge=gallery || !hadLook_ || editorTab_==EditorTab::Merge;
             if (gallery) {
-                if(Navigation::PanelTab("Merge settings",!galleryControls_,panel.panelSize.x)) galleryControls_=false;
+                if(!galleryControls_ && Navigation::PanelTab("Merge settings",!galleryControls_,panel.panelSize.x)) galleryControls_=false;
             } else tab("Merge settings",EditorTab::Merge,merge);
             if (hadLook_) {
                 ImGui::SameLine(0,8.f*unit);
@@ -126,7 +126,7 @@ void WindowView::DrawPanel(WindowSession& session,ID3D11Device* device) {
             }
             ImGui::Spacing();
             if (gallery && galleryControls_) {
-                folder_.DrawSidebar(tint);
+                if(folder_.DrawSidebar(tint)) { galleryControls_=false; animating_=true; }
                 animating_|=folder_.Animating();
             } else {
                 const auto active=gallery || !hadLook_ ? EditorTab::Merge : editorTab_;

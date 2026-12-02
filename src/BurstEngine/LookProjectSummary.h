@@ -11,4 +11,5 @@ struct LookProjectSummary {
     std::vector<std::filesystem::path> sources,outputs;
     unsigned width=0,height=0;
 };
+LookProjectSummary ReadLookProjectSummary(const std::filesystem::path& manifest);
 }

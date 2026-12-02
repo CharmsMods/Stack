@@ -156,6 +156,7 @@ void WindowSession::ReceiveLookHistory() {
                 for(const auto& path:saved.outputs)if(outputs.insert(path).second)outputs_.push_back(path);
                 if(!open.count(saved.manifest))closedLooks_.try_emplace(saved.manifest,std::move(saved));
             }
+            ++assetsRevision_;
             continue;
         }
         const bool activate=selected_==update.selection;

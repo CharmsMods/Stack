@@ -27,6 +27,7 @@ void GalleryView::State::Adopt(std::shared_ptr<const GalleryPresentation> next) 
         const auto found = next->positions.find(display->items[index].path);
         return found == next->positions.end() ? -1 : found->second;
     };
+    ++presentationRevision;
     dateJumpsReady=false;
     hoveredCard=-1;
     IndexSelection(*next);
@@ -85,10 +86,29 @@ const std::filesystem::path* GalleryView::FocusedPath() const {
     return &s.display->items[i].path;
 }
 const FolderGalleryEntry* GalleryView::InspectorEntry() const {
+    const auto* item=InspectedItem();
+    return item ? SourceEntry(item->path) : nullptr;
+}
+std::uint64_t GalleryView::PresentationRevision() const { return state_->presentationRevision; }
+bool GalleryView::MatchesFileType(const std::filesystem::path& path) const {
+    return Editor::RawLabInternal::GalleryFileTypeMatches(path.u8string(),state_->fileTypes);
+}
+int GalleryView::Position(const std::filesystem::path& path) const {
+    const auto& index=state_->display->positions;
+    const auto found=index.find(path);
+    return found==index.end() ? -1 : found->second;
+}
+const GalleryItem* GalleryView::InspectedItem() const {
     const auto& s=*state_;
-    const auto* path=s.hoveredCard>=0 ? &s.display->items[s.hoveredCard].path : FocusedPath();
-    if (!path || !s.display->catalog) return nullptr;
-    const auto found=s.display->catalogPositions.find(*path);
+    if (s.hoveredCard>=0) return &s.display->items[s.hoveredCard];
+    const auto* path=FocusedPath();
+    const int index=path ? Position(*path) : -1;
+    return index<0 ? nullptr : &s.display->items[index];
+}
+const FolderGalleryEntry* GalleryView::SourceEntry(const std::filesystem::path& path) const {
+    const auto& s=*state_;
+    if(!s.display->catalog) return nullptr;
+    const auto found=s.display->catalogPositions.find(path);
     return found==s.display->catalogPositions.end() ? nullptr : &s.display->catalog->entries[found->second];
 }
 bool GalleryView::Animating() const {
@@ -194,7 +214,7 @@ std::optional<std::filesystem::path> GalleryView::DrawOutputs(ThumbnailCache& ca
     return std::exchange(s.activated,std::nullopt);
 }
 
-std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache, const char* emptyMessage) {
+std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache, const char* emptyMessage,const InspectorLane* lane) {
     auto& s = *state_;
     if (s.lastFrame != ImGui::GetFrameCount() - 1) s.ResetInput();
     s.lastFrame = ImGui::GetFrameCount();
@@ -221,7 +241,7 @@ std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache, co
         const auto height = ImGui::GetContentRegionAvail().y;
         ImGui::BeginDisabled(s.folderBusy && !s.PointerBusy());
         if (s.mode == GalleryMode::Grid) s.DrawGrid(cache);
-        else s.DrawFilmstrip(cache);
+        else s.DrawFilmstrip(cache,lane);
         ImGui::EndDisabled();
         if (s.catalog) {
             s.FinishDrag({canvas.x, canvas.y + std::min(8.f*unit, std::max(0.f,height-64.f*unit))}, available);

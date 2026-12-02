@@ -90,7 +90,7 @@ void Glyph(ImDrawList* draw, int glyph, ImVec2 origin, float unit, ImU32 color) 
 } // namespace
 
 void GalleryDetails::Prepare(const RawWorkspace::SourceRecord* source,
-    const std::shared_ptr<const Raw::RawMetadata>& metadata, const std::filesystem::path& project) {
+    const std::shared_ptr<const Raw::RawMetadata>& metadata, const std::filesystem::path& project,const char* projectName) {
     const std::filesystem::path empty;
     const auto& path = source ? source->absolutePath : empty;
     const std::string_view name = source ? std::string_view(source->fileName) : std::string_view();
@@ -98,7 +98,7 @@ void GalleryDetails::Prepare(const RawWorkspace::SourceRecord* source,
     const auto bytes = source ? source->fileSizeBytes : 0;
     const auto modified = source ? source->modifiedTimeTicks : 0;
     if (m_Prepared && m_SourcePath == path && m_ProjectPath == project && m_SourceName == name &&
-        m_Extension == extension && m_FileBytes == bytes && m_Modified == modified && m_Metadata == metadata) return;
+        m_Extension == extension && m_FileBytes == bytes && m_Modified == modified && m_Metadata == metadata && (!projectName || m_Name==projectName)) return;
     m_Prepared = true;
     m_LayoutDirty = true;
     m_SourcePath = path;
@@ -108,7 +108,7 @@ void GalleryDetails::Prepare(const RawWorkspace::SourceRecord* source,
     m_FileBytes = bytes;
     m_Modified = modified;
     m_Metadata = metadata;
-    m_Name = project.empty() ? m_SourceName : project.filename().u8string();
+    m_Name = projectName ? projectName : project.empty() ? m_SourceName : project.filename().u8string();
     m_Dimensions.clear();
     m_Camera = "Unavailable";
     m_Lens = "Unavailable";
@@ -285,7 +285,7 @@ std::optional<RawGalleryActions::Action> GalleryDetails::Render(
     const RawWorkspace::SourceRecord* source, const std::shared_ptr<const Raw::RawMetadata>& metadata,
     const std::filesystem::path& displayedProject, const GalleryInspectorActions& actions,
     ImVec4 workspaceColor, const std::function<void(const ImVec2&)>& thumbnail) {
-    Prepare(source, metadata, displayedProject);
+    Prepare(source, metadata, displayedProject,actions.projectName);
     PreparePalette(workspaceColor);
     // Stack's embedded font is authored at 16 px. Explicit native line slots
     // and font roles scale together rather than inheriting HTML line metrics.

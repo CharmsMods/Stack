@@ -1,5 +1,6 @@
 #include "FolderGalleryCatalog.h"
 #include "GalleryLocationPreferences.h"
+#include <set>
 #include "Persistence/BracketDngMaster.h"
 #include "Persistence/ManagedAssetPaths.h"
 #include "Raw/RawGalleryInputPolicy.h"
@@ -23,7 +24,7 @@ namespace fs=std::filesystem;
 namespace {
 
 bool ListDirectory(FolderGalleryResult& result,const fs::path& folder,std::vector<fs::path>* children,
-                   const std::function<bool()>& canceled) {
+                   const std::function<bool()>& canceled,std::set<fs::path>& projectPaths) {
     const auto fileAnchor=fs::file_time_type::clock::now();
     const auto systemAnchor=std::chrono::system_clock::now();
     std::error_code enumerationError;
@@ -34,16 +35,28 @@ bool ListDirectory(FolderGalleryResult& result,const fs::path& folder,std::vecto
         const auto& path=entry.path();
         std::error_code error;
         if(entry.is_directory(error)){
-            if(!children)continue;
             const auto attributes=GetFileAttributesW(path.c_str());
             if(attributes==INVALID_FILE_ATTRIBUTES){inspected=false;continue;}
             if(attributes&FILE_ATTRIBUTE_REPARSE_POINT)continue;
             const auto name=RawWorkspace::RawGalleryPathOrderKey(path.filename().u8string());
+            if(name.find("_burst_project")!=std::string::npos)
+                projectPaths.insert(path/L"project.burstproject");
+            else if(name.rfind("stack burst",0)==0 && !children) {
+                // The default merge location has one directory per saved set.
+                std::error_code ec;
+                for(fs::directory_iterator sub(path,ec),end;sub!=end && !ec;sub.increment(ec)) {
+                    if(canceled()) return false;
+                    if(RawWorkspace::RawGalleryPathOrderKey(sub->path().filename().u8string()).find("_burst_project")!=std::string::npos)
+                        projectPaths.insert(sub->path()/L"project.burstproject");
+                }
+            }
+            if(!children) continue;
             if((name=="closet"||name.rfind(".stack-merged-",0)==0)&&Project::IsPhotoCloset(path))continue;
             children->push_back(path);
             continue;
         }
         if(error){inspected=false;continue;}
+        if(_wcsicmp(path.extension().c_str(),L".burstproject")==0) projectPaths.insert(path);
         if(!RawWorkspace::IsGalleryRawPath(path)||!entry.is_regular_file(error))continue;
         if(_wcsicmp(path.extension().c_str(),L".dng")==0){
             const auto marker=Project::DngMaster::ReadMetadata(path);
@@ -142,7 +155,8 @@ private:
     }
     void ReadFolder(FolderGalleryResult& result,bool include,const std::function<bool()>& canceled){
         std::vector<fs::path> children;
-        bool inspected=ListDirectory(result,result.root,include ? &children : nullptr,canceled);
+        std::set<fs::path> projectPaths;
+        bool inspected=ListDirectory(result,result.root,include ? &children : nullptr,canceled,projectPaths);
         if(canceled())return;
         SortListing(result);
         if(!children.empty()){
@@ -150,14 +164,20 @@ private:
             while(!children.empty()){
                 auto next=std::move(children.back());
                 children.pop_back();
-                if(!ListDirectory(result,next,&children,canceled))inspected=false;
+                if(!ListDirectory(result,next,&children,canceled,projectPaths))inspected=false;
                 if(canceled())return;
             }
             SortListing(result);
         }
         result.allDescendantsListed=include && inspected;
-        if(!result.entries.empty()){
+        if(!result.entries.empty() || !projectPaths.empty()){
             Publish(result);
+            for(const auto& path:projectPaths) {
+                if(canceled()) return;
+                try { result.savedProjects.emplace_back(ReadLookProjectSummary(path)); }
+                catch(const std::bad_alloc&) { throw; }
+                catch(const std::exception&) { continue; }
+            }
             for(auto& item:result.entries){
                 if(canceled())return;
                 try{ReadHeader(item);}

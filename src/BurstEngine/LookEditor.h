@@ -2,6 +2,7 @@
 #include "LookPreview.h"
 #include "WindowRenderer.h"
 #include <imgui.h>
+#include <set>
 
 namespace Stack::BurstEngine {
 class WindowSession;
@@ -15,16 +16,21 @@ public:
     void RequestExport(const std::filesystem::path& manifest) { exportRequest_=manifest; }
     bool Receive(WindowSession&);
     void Hide();
+    bool GalleryEditBusy() const { return !galleryPending_.empty() || worker_.Busy(); }
+    bool HasCopiedLook() const { return copiedLook_.has_value(); }
+    void CopyGalleryLook(const std::filesystem::path&);
+    void PasteGalleryLook(const std::vector<std::filesystem::path>&);
+    const std::string& GalleryEditStatus() const { return galleryEditStatus_; }
     bool Draw(WindowSession&,WindowRenderer&); // True when a tone is picked on the preview.
     void DrawAdjustments();
     void DrawLookTools();
     bool BoundTo(std::uint64_t id) const { return projectId_==id; }
-    bool PendingFor(const std::filesystem::path& path) const { return worker_.PendingFor(path); }
+    bool PendingFor(const std::filesystem::path& path) const { return worker_.PendingFor(path) || galleryPending_.count(path); }
     bool SaveFailedFor(const std::filesystem::path& path) const;
     void Release(const std::filesystem::path& path);
     bool Busy() const { return worker_.Busy(); }
     bool HasPendingOpen() const { return !opening_.empty(); }
-    bool Saving() const { return worker_.Saving(); }
+    bool Saving() const { return worker_.Saving() || !galleryPending_.empty(); }
     bool SaveFailed() const { return !saveErrors_.empty() || !presetErrors_.empty(); }
     void CancelOperation() { worker_.CancelOperation(); }
     const std::string& OpenError() const { return openError_; }
@@ -42,6 +48,13 @@ private:
     LookSettings& Settings() { return document_->looks[static_cast<unsigned>(document_->active)]; }
     const LookSettings& Settings() const { return document_->looks[static_cast<unsigned>(document_->active)]; }
     LookCurve& Curve();
+    struct GalleryEdit { std::filesystem::path path; std::optional<LookSettings> paste; };
+    std::map<std::uint64_t, GalleryEdit> galleryRequests_;
+    std::set<std::filesystem::path> galleryPending_;
+    std::optional<LookSettings> copiedLook_;
+    std::string galleryEditStatus_;
+    void RequestGalleryEdit(const std::filesystem::path&,std::optional<LookSettings>);
+    void ApplyGalleryEdit(const GalleryEdit&, LookProject&);
     LookPreview worker_;
     // Small project recipes only. At most one image and its evidence stay resident.
     std::map<std::filesystem::path,std::shared_ptr<LookProject>> docs_;

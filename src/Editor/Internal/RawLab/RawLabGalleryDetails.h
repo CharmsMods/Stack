@@ -17,6 +17,7 @@ namespace Stack::Editor::RawLabInternal {
 struct GalleryInspectorActions {
     std::size_t selectionCount = 0;
     const std::filesystem::path* focusedPath = nullptr;
+    const char* projectName = nullptr;
     bool copyVisible = false;
     bool copyEnabled = false;
     bool pasteEnabled = false;
@@ -42,7 +43,7 @@ public:
 private:
     void Prepare(const RawWorkspace::SourceRecord* source,
         const std::shared_ptr<const Raw::RawMetadata>& metadata,
-        const std::filesystem::path& project);
+        const std::filesystem::path& project,const char* projectName);
     void PreparePalette(ImVec4 workspace);
     void PrepareLayout(float width, bool thumbnail);
     std::optional<RawGalleryActions::Action> RenderMetadata(

@@ -128,7 +128,7 @@ WindowAction WindowView::DrawWorkspace(WindowSession& session,const std::string&
     if (page_==BurstPage::Folder) {
         editor_.Hide();
         const auto result=folder_.Draw(session,thumbnails_,models_,notice,
-            editor_.Busy() || editor_.Saving() || editor_.HasPendingOpen(),renderer.MonitorWorkSize());
+            editor_,renderer.MonitorWorkSize());
         if (result!=FolderAction::None) {
             if (result==FolderAction::ExportProject) editor_.RequestExport(session.State().lookManifest);
             page_=BurstPage::Project;

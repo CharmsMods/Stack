@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LookProjectSummary.h"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -29,6 +30,7 @@ struct FolderGalleryResult {
     std::filesystem::path root;
     std::uint64_t generation=0;
     std::vector<FolderGalleryEntry> entries;
+    std::vector<LookProjectSummary> savedProjects;
     std::optional<bool> restoredFilmstrip, restoredProperties;
     bool locationOnly=false; // Startup address and view are ready, listing still pending.
     bool allDescendantsListed=false;

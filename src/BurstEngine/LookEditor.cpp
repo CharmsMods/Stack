@@ -57,6 +57,17 @@ bool LookEditor::Receive(WindowSession& session) {
     bool selected=false;
     for(auto& event:worker_.Receive()) {
         if(event.action==LookEvent::Action::Loaded) {
+            auto edit=galleryRequests_.find(event.id);
+            if(edit!=galleryRequests_.end()) {
+                galleryPending_.erase(edit->second.path);
+                if(event.failed) galleryEditStatus_=event.message;
+                else {
+                    auto doc=docs_.find(event.document->manifest);
+                    ApplyGalleryEdit(edit->second,doc==docs_.end() ? *event.document : *doc->second);
+                }
+                galleryRequests_.erase(edit);
+                continue;
+            }
             const bool external=event.id && event.id==externalToken_;
             if((event.id && !external) || (!external && event.path!=manifest_)) continue;
             if(event.failed) {
@@ -89,7 +100,7 @@ bool LookEditor::Receive(WindowSession& session) {
             continue;
         }
         if(event.action==LookEvent::Action::Save) {
-            if(event.failed) saveErrors_[event.path]=std::move(event.message);
+            if(event.failed) { galleryEditStatus_=event.message;saveErrors_[event.path]=std::move(event.message); }
             else saveErrors_.erase(event.path);
             continue;
         }
