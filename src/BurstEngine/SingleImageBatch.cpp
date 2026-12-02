@@ -39,6 +39,8 @@ SingleImageInspection InspectSingleImage(const std::filesystem::path& source,
     // The decoder can retain sensor margins even when the finished DNG is smaller.
     result.requiredBytes = EstimateSingleRawDenoiseBytes(std::max(meta.rawWidth, meta.visibleWidth),
         std::max(meta.rawHeight, meta.visibleHeight), recipe);
+    if (const auto* model=OnlineDenoise::FindOnlineModel(recipe.modelSha256))
+        result.usesDirectMl=model->provider==OnlineDenoise::ModelProvider::DirectML;
     return result;
 }
 

@@ -4,6 +4,8 @@
 #include "GpuContext.h"
 #include "Protocol.h"
 #include "Raw/MultiFrameDenoise/MemoryPolicy.h"
+#include "QueueCapacity.h"
+#include "Renderer/GpuMemoryBudget.h"
 #include <algorithm>
 #include <chrono>
 #include <charconv>
@@ -13,7 +15,25 @@
 #include <string_view>
 
 namespace Stack::BurstEngine {
+namespace {
+GpuContext& BatchGpu() {
+    // One GL owner for resource queries and all processing lanes.
+    static GpuContext gpu;
+    return gpu;
+}
+}
 namespace BatchInternal {
+Raw::RawGpuMemoryBudgetInput QueryProcessingGpuMemory() {
+    Raw::RawGpuMemoryBudgetInput memory;
+    if (auto execute=BatchGpu().Executor()) {
+        std::string error;
+        execute([&](std::string&) {
+            memory=Renderer::QueryGpuMemoryBudget();
+            return true;
+        },error);
+    }
+    return memory;
+}
 namespace {
 std::uint64_t CudaRetryBudget(std::string_view message,std::uint64_t attempted) {
     constexpr std::uint64_t MiB=1024ull*1024;
@@ -170,7 +190,7 @@ BatchResult RunBatch(const SelectionResult& plan,const BatchOptions& options,
         TemporaryWork work;
         // GLFW initialization and teardown are process-wide. Each merge owns
         // its buffers; GPU tasks are dispatched on the same GL owner thread.
-        static GpuContext gpu;
+        auto& gpu=BatchGpu();
         auto folders = resources.folders ? resources.folders : std::make_shared<BatchOutputFolders>();
         for(std::size_t index=0;index<plan.bursts.size();++index){
             if(canceled()){batch.canceled=true;break;}
@@ -197,9 +217,12 @@ BatchResult RunBatch(const SelectionResult& plan,const BatchOptions& options,
                 if(resources.memoryBudgetBytes){
                     if(memory.totalPhysicalBytes&&!memory.availablePhysicalBytes)budget.budgetBytes=0;
                     if(memory.commitLimitKnown)budget.budgetBytes=std::min(budget.budgetBytes,memory.availableCommitBytes);
-                    if(budget.budgetBytes<512ull*1024*1024){
-                        BatchFailure pressure{set.name,"Less than 512 MiB is available for burst processing."};
-                        pressure.waitingForMemory=true;pressure.preflightPressure=true;pressure.requiredBudget=512ull*1024*1024;
+                    if(resources.minimumMemoryBytes)
+                        budget.budgetBytes=std::min(budget.budgetBytes,QueueCapacity::HostBytes(memory,0));
+                    const auto required=std::max(512*QueueCapacity::MiB,resources.minimumMemoryBytes);
+                    if(budget.budgetBytes<required){
+                        BatchFailure pressure{set.name,"Available memory changed before the merge could start."};
+                        pressure.waitingForMemory=true;pressure.preflightPressure=true;pressure.requiredBudget=required;
                         pressure.attemptedBudget=budget.budgetBytes;
                         batch.failures.push_back(std::move(pressure));continue;
                     }
@@ -224,6 +247,9 @@ BatchResult RunBatch(const SelectionResult& plan,const BatchOptions& options,
                 if(options.autoResolution)request.recipe.reconstruction=Raw::Bracketing::ReconstructionMode::Adaptive;
                 request.memoryBudgetBytes=budget.budgetBytes;request.automaticMemoryBudget=!resources.memoryBudgetBytes;
                 request.workerCount=Raw::Bracketing::ResolveBracketingWorkerCount(budget.budgetBytes,resources.workerLimit);
+                if(resources.minimumMemoryBytes && budget.budgetBytes<resources.memoryBudgetBytes)
+                    while(request.workerCount>1 && EstimateBatchReservation(set,options,request.workerCount)>budget.budgetBytes)
+                        --request.workerCount;
                 request.preferGpuCombining=options.preferGpuCombining;
                 request.cacheDirectory=work.path/std::to_wstring(index);request.removeCacheOnRelease=true;
                 request.shouldCancel=canceled;request.executeOpenGlTask=gpu.Executor();

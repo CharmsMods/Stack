@@ -1,4 +1,6 @@
 #include "ProjectQueue.h"
+#include "BatchInternal.h"
+#include "QueueCapacity.h"
 #include "SingleImageBatch.h"
 #include "Raw/MultiFrameDenoise/MemoryPolicy.h"
 #include "Raw/RawGalleryInputPolicy.h"
@@ -16,8 +18,7 @@
 namespace Stack::BurstEngine {
 namespace {
 using Clock=std::chrono::steady_clock;
-constexpr std::uint64_t MiB=1024*1024;
-constexpr std::uint64_t MaxJobBudget=256ull*1024*MiB; // Manual MFD budget ceiling.
+using QueueCapacity::MiB;
 constexpr unsigned MaxLanes=2;
 
 struct Job {
@@ -26,33 +27,32 @@ struct Job {
     std::optional<SingleImageInspection> singleImage;
     std::vector<std::filesystem::path> saved;
     std::vector<std::uint64_t> workerBudgets;
-    std::uint64_t minimumBudget=0;
+    std::uint64_t minimumBudget=0,graphicsReservation=0;
+    unsigned cpuReservation=0;
     double lastFraction=0;
     Clock::time_point lastProgress{};
     Clock::time_point nextAttempt{};
-    bool soloRetry=false,exclusiveInFlight=false,graphicsRetry=false;
-    std::string lastWait;
+    bool soloRetry=false,exclusiveInFlight=false,graphicsRetry=false,graphicsDenoise=false;
+    std::string lastWait,admissionError;
     explicit Job(ProjectTask value):task(std::move(value)) {}
 };
 bool IsCanceled(const Job& job) {return job.task.cancel->load(std::memory_order_relaxed);}
 
 bool FitsMaximumBudget(std::uint64_t required) {
-    if(required>MaxJobBudget)return false;
-    auto ideal=Raw::Mfd::QueryPhysicalMemorySnapshot();
-    if(ideal.totalPhysicalBytes){ideal.availablePhysicalBytes=ideal.totalPhysicalBytes;ideal.valid=true;}
-    return required<=Raw::Mfd::ResolveMfdProcessingMemoryBudget(0,ideal).budgetBytes;
+    return required<=QueueCapacity::MaximumHostBytes(Raw::Mfd::QueryPhysicalMemorySnapshot());
 }
 
-std::uint64_t ChooseWorkerPool(Job& job,std::uint64_t available) {
+std::uint64_t ChooseWorkerPool(Job& job,std::uint64_t available,unsigned cpuWorkers) {
     if(job.workerBudgets.empty()){
         const unsigned hardware=std::max(1u,std::thread::hardware_concurrency());
         const auto cpuLimit=std::max(1u,(hardware-1)/MaxLanes);
-        const auto preferred=Raw::Bracketing::ResolveBracketingWorkerCount(MaxJobBudget,cpuLimit);
+        const auto preferred=Raw::Bracketing::ResolveBracketingWorkerCount(QueueCapacity::MaxJobBytes,cpuLimit);
         const auto& set=job.task.plan->bursts.front();
         job.workerBudgets.reserve(preferred);
         for(unsigned workers=1;workers<=preferred;++workers){
             const auto bytes=EstimateBatchReservation(set,job.task.options,workers);
-            job.workerBudgets.push_back(std::max(512*MiB,bytes));
+            const auto floor=job.task.options.aiAlignment ? 2048*MiB : 512*MiB;
+            job.workerBudgets.push_back(std::max(floor,bytes));
         }
     }
     // Per-worker storage increases the estimate monotonically. Pick the
@@ -60,7 +60,7 @@ std::uint64_t ChooseWorkerPool(Job& job,std::uint64_t available) {
     // the single-worker requirement even if a concurrent merge must wait.
     const auto firstTooLarge=std::upper_bound(job.workerBudgets.begin(),job.workerBudgets.end(),available);
     const auto count=static_cast<std::uint32_t>(firstTooLarge-job.workerBudgets.begin());
-    job.resources.workerLimit=std::max(1u,count);
+    job.resources.workerLimit=std::max(1u,std::min(cpuWorkers,count));
     return job.workerBudgets[job.resources.workerLimit-1];
 }
 
@@ -174,60 +174,104 @@ private:
         while(!stopping_){
             if(pending_.empty()){condition_.wait(lock);continue;}
             const auto memory=Raw::Mfd::QueryPhysicalMemorySnapshot();
-            const auto budget=Raw::Mfd::ResolveMfdProcessingMemoryBudget(0,memory);
-            auto safe=budget.budgetBytes;
-            if(memory.totalPhysicalBytes&&!memory.availablePhysicalBytes)safe=0;
-            if(memory.commitLimitKnown)safe=std::min(safe,memory.availableCommitBytes);
-            std::uint64_t reserved=0;
-            bool exclusive=false,denoiseLaneInUse=false;
+            std::uint64_t reserved=0,graphicsReserved=0;
+            unsigned cpuReserved=0;
+            bool exclusive=false,denoiseLaneInUse=false,deviceDenoise=false;
             for(const auto& active:running_){
                 reserved+=active->resources.memoryBudgetBytes;
+                graphicsReserved+=active->graphicsReservation;
+                cpuReserved+=active->cpuReservation;
                 exclusive|=active->exclusiveInFlight;
                 denoiseLaneInUse|=bool(active->task.denoiseRecipe);
+                deviceDenoise|=active->graphicsDenoise;
             }
-            const auto available=std::min(MaxJobBudget,safe>reserved?safe-reserved:0);
+            const auto available=QueueCapacity::HostBytes(memory,reserved);
+            const auto maximum=QueueCapacity::MaximumHostBytes(memory);
+            const auto cpu=cpu_.Sample();
+            const auto laneLimit=std::max(1u,(cpu.processors-1)/MaxLanes);
+            const auto cpuWorkers=std::min(laneLimit,cpu.AvailableWorkers(cpuReserved));
+            bool refreshGraphics=false;
             for(auto it=pending_.begin();it!=pending_.end();++it){
                 auto job=*it;
-                if(!IsCanceled(*job)&&exclusive){
+                if(IsCanceled(*job)){
+                    pending_.erase(it);running_.push_back(job);return job;
+                }
+                const bool merge=bool(job->task.plan);
+                const bool inspection=bool(job->task.denoiseRecipe) && !job->singleImage;
+                job->graphicsDenoise=job->singleImage && job->singleImage->usesDirectMl;
+                // Original selection analysis, including optional discovery,
+                // inspects one capture at a time before dimensions are known.
+                std::uint64_t need=inspection ? 64*MiB : 512*MiB;
+                if(merge)need=ChooseWorkerPool(*job,available,cpuWorkers);
+                else if(job->singleImage)need=job->singleImage->requiredBytes;
+                const auto minimum=std::max(job->minimumBudget,merge ? job->workerBudgets.front() : need);
+                if(minimum>maximum){
+                    job->admissionError="The estimated minimum processing memory is "+std::to_string(minimum/MiB)+
+                        " MiB. This system can budget at most "+std::to_string(maximum/MiB)+" MiB for one job.";
+                    pending_.erase(it);running_.push_back(job);return job;
+                }
+                if(available<minimum){
+                    if (!memory.valid || !memory.commitLimitKnown)
+                        WaitStatus(*job,WindowPhase::WaitingForMemory,"Waiting for Windows memory information");
+                    else WaitBudget(*job,merge?"Merge":job->singleImage?"Denoise":"Reading captures",minimum,available);
+                    continue;
+                }
+                if(exclusive){
                     WaitStatus(*job,WindowPhase::Queued,"Queued behind a processing retry");
                     continue;
                 }
-                // One model host handles these projects serially. Leave their
-                // queued rows asleep while the other lane can run burst jobs.
-                if(!IsCanceled(*job)&&job->task.denoiseRecipe&&denoiseLaneInUse)continue;
-                if(!IsCanceled(*job)&&!job->task.plan&&!job->task.denoiseRecipe){
-                    // Analysis decodes one full RAW at a time. Account for
-                    // that work when another lane is processing a burst.
-                    if(available<512*MiB){
-                        WaitBudget(*job,"Reading captures",512*MiB,available);
-                        continue;
-                    }
-                    job->resources.memoryBudgetBytes=512*MiB;
+                if(job->soloRetry && !running_.empty()){
+                    WaitStatus(*job,WindowPhase::Queued,"Retry queued until other jobs finish");
+                    continue;
                 }
-                if(!IsCanceled(*job)&&(job->task.plan||job->singleImage)){
-                    const bool solo=running_.empty();
-                    const auto need=job->singleImage ? job->singleImage->requiredBytes : ChooseWorkerPool(*job,available);
-                    // The estimator is conservative. When alone the engine may
-                    // succeed using tiles at less than its projected peak.
-                    if(job->soloRetry&&!solo){
-                        WaitStatus(*job,WindowPhase::WaitingForMemory,"Retrying after other processing finishes");
-                        continue;
-                    }
-                    const auto minimum=std::max(job->minimumBudget,solo&&!job->singleImage?512*MiB:need);
-                    if(available<minimum){
-                        WaitBudget(*job,job->singleImage?"Denoise":solo?"Merge":"Concurrent merge",minimum,available);
-                        continue;
-                    }
-                    if(Clock::now()<job->nextAttempt)continue;
-                    job->resources.memoryBudgetBytes=job->soloRetry?available:std::min(need,available);
-                    job->exclusiveInFlight=job->soloRetry;
-                    job->resources.folders=job->task.folders;
+                if(job->task.denoiseRecipe&&denoiseLaneInUse)continue;
+                if(Clock::now()<job->nextAttempt)continue;
+                if(!cpuWorkers){
+                    WaitStatus(*job,WindowPhase::Queued,cpu.sampling ? "Checking available CPU time" : "Queued for available CPU time");
+                    continue;
                 }
+                const auto reservation=job->soloRetry ? available : std::max(need,minimum);
+                job->graphicsReservation=0;
+                if((merge && deviceDenoise) || (job->graphicsDenoise && graphicsReserved)){
+                    WaitStatus(*job,WindowPhase::Queued,"Queued for the graphics processor");
+                    continue;
+                }
+                if(merge){
+                    if(Clock::now()-graphicsSampled_>std::chrono::milliseconds(750)){
+                        refreshGraphics=!readingGraphics_;
+                        if(refreshGraphics)break;
+                        continue;
+                    }
+                    const auto gpu=QueueCapacity::Graphics(graphics_,reservation,graphicsReserved);
+                    if(!gpu.fits){
+                        WaitStatus(*job,WindowPhase::Queued,graphics_.queryAvailable ?
+                            "Queued for graphics memory" : "Queued for the active graphics job");
+                        continue;
+                    }
+                    job->graphicsReservation=gpu.reservation;
+                }
+                job->cpuReservation=merge ? job->resources.workerLimit : 1;
+                job->resources.memoryBudgetBytes=reservation;
+                job->resources.minimumMemoryBytes=merge ? minimum : 0;
+                job->exclusiveInFlight=job->soloRetry;
+                job->resources.folders=job->task.folders;
                 pending_.erase(it);running_.push_back(job);job->lastWait.clear();return job;
+            }
+            if(refreshGraphics){
+                // Device creation or an in-flight GL dispatch can take time.
+                // Submit, cancel and shutdown retain access to the queue lock.
+                readingGraphics_=true;
+                lock.unlock();
+                Raw::RawGpuMemoryBudgetInput sample;
+                try {sample=BatchInternal::QueryProcessingGpuMemory();} catch(const std::exception&) {}
+                lock.lock();
+                graphics_=sample;graphicsSampled_=Clock::now();readingGraphics_=false;
+                condition_.notify_all();
+                continue; // Check pending identities, reservations and RAM again.
             }
             // Only blocked queues poll host headroom. Submission, cancellation,
             // another lane retiring, and application shutdown wake immediately.
-            condition_.wait_for(lock,std::chrono::seconds(2));
+            condition_.wait_for(lock,cpu.sampling ? std::chrono::milliseconds(200) : std::chrono::milliseconds(2000));
         }
         return {};
     }
@@ -285,6 +329,7 @@ private:
             auto result=std::make_unique<SelectionResult>();
             try{
                 if(!IsCanceled(job)){
+                    if(!job.admissionError.empty())throw std::runtime_error(job.admissionError);
                     Status(job,WindowPhase::Analyzing,job.task.intent==SelectionIntent::MergeAsOne?
                         "Checking selected captures":"Identifying capture sets");
                     *result=Analyze(job,[&](auto done,auto total,const std::string& detail){
@@ -297,6 +342,7 @@ private:
             auto result=std::make_unique<BatchResult>();
             try{
                 if(!IsCanceled(job)){
+                    if(!job.admissionError.empty())throw std::runtime_error(job.admissionError);
                     if(job.task.denoiseRecipe&&!job.singleImage){
                         Status(job,WindowPhase::Analyzing,"Reading RAW dimensions");
                         job.singleImage=InspectSingleImage(job.task.paths.at(0),*job.task.denoiseRecipe);
@@ -342,6 +388,10 @@ private:
         }
     }
     HANDLE event_;
+    QueueCapacity::CpuMonitor cpu_;
+    Raw::RawGpuMemoryBudgetInput graphics_;
+    Clock::time_point graphicsSampled_{};
+    bool readingGraphics_=false;
     std::mutex mutex_,mailMutex_,progressMutex_;
     std::condition_variable condition_;
     std::deque<std::shared_ptr<Job>> pending_;

@@ -69,6 +69,9 @@ private:
 struct BatchExecutionResources {
     std::uint64_t memoryBudgetBytes = 0;
     std::uint32_t workerLimit = 0;
+    // Queue's one-worker estimate. A fresh preflight can downsize the pool or
+    // yield to the queue if physical memory or commit fell after admission.
+    std::uint64_t minimumMemoryBytes = 0;
     std::filesystem::path outputFolder;
     // Set by the standalone queue after a merge committed and a subsequent
     // output hit memory pressure. Reuse the same project for the retry.

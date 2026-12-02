@@ -10,6 +10,7 @@ struct SingleImageInspection {
     std::filesystem::path source;
     unsigned width = 0, height = 0;
     std::uint64_t requiredBytes = 0;
+    bool usesDirectMl = false;
 };
 
 RawRecipe::RawRgbDenoiseRecipe SingleImageModelRecipe(std::string_view modelSha256);
