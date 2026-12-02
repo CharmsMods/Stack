@@ -42,10 +42,14 @@ bool WindowRenderer::PrepareHdrShaders() {
         SUCCEEDED(device_->CreateBuffer(&buffer,nullptr,&displayParams_));
 }
 void WindowRenderer::DisplayChanged(bool force) {
-    if (!window_ || !flip_) return;
+    if (!window_) return;
     auto current=MonitorFromWindow(window_,MONITOR_DEFAULTTONEAREST);
     if (!force && current==monitor_) return;
     monitor_=current;
+    MONITORINFO info{sizeof(info)};
+    if (GetMonitorInfoW(current,&info))
+        monitorWorkSize_={info.rcWork.right-info.rcWork.left, info.rcWork.bottom-info.rcWork.top};
+    if (!flip_) return;
     Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return;
     const auto display=Hdr::ReadDisplay(window_,factory.Get());

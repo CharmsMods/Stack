@@ -24,7 +24,7 @@ public:
     using ThumbnailProvider = std::function<Thumbnail(const std::filesystem::path&, bool folder)>;
     GalleryFilesystemView();
     virtual ~GalleryFilesystemView();
-    Action RenderPopup();
+    Action RenderPopup(ImVec2 monitorWorkSize = {});
     bool NeedsFrame() const;
     const std::filesystem::path& Location() const;
 
@@ -35,7 +35,6 @@ protected:
     bool NavigatorOpen() const { return navigatorVisible_; }
     void NavigateTo(const std::filesystem::path& current);
     void RefreshLocation();
-    std::optional<std::filesystem::path> RenderNavigator();
     void SetSearchWake(std::function<void()> wake);
     void SetCapturePicker(ThumbnailProvider provider) { capturePreview_ = std::move(provider); }
     virtual bool FileOperationBusy() const { return false; }
@@ -58,7 +57,7 @@ private:
     std::function<void()> searchWake_;
     bool openRequested_ = false;
     bool navigatorVisible_ = false;
-    ImVec2 popupSize_{};
+    ImGuiID navigatorPopupId_=0;
 };
 
 class GalleryFilesystemBrowser final : public GalleryFilesystemView {

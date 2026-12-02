@@ -44,9 +44,10 @@ void FolderWorkspace::OpenContainingFolder(const std::vector<std::filesystem::pa
     })) message_="Opened the first photo’s folder. Other folders are available in Explorer.";
 }
 
-void FolderWorkspace::ShowExplorer() { explorerVisible_=true; }
+void FolderWorkspace::ShowExplorer() { openExplorer_=true; }
 void FolderWorkspace::Hide() {
     gallery_.CancelInteraction();
+    openExplorer_=false;
     explorer_.Close();
 }
 bool FolderWorkspace::Animating() const {
@@ -64,7 +65,12 @@ void FolderWorkspace::Merge(WindowSession& session, std::vector<std::filesystem:
         recentMerge_=0;
         return;
     }
-    session.MergeSelection(std::move(paths));
+    if (mergeOptions_.formats.empty()) {
+        message_="Choose an output format in Merge settings, then drop the photos on Merge.";
+        recentMerge_=0;
+        return;
+    }
+    session.MergeSelection(std::move(paths),mergeOptions_);
     recentMerge_=session.SelectedId();
     message_.clear();
 }
@@ -114,15 +120,6 @@ std::optional<std::filesystem::path> FolderWorkspace::Update() {
         rememberFolder_=false;
     }
     return {};
-}
-
-void FolderWorkspace::DrawExplorer() {
-    if (!explorer_.IsOpen())
-        explorer_.Open(snapshot_ ? snapshot_->root : pendingPath_);
-    if (auto folder=explorer_.Draw()) {
-        if (folder->empty()) syncExplorer_=false;
-        else Open(std::move(*folder),true);
-    }
 }
 
 FolderAction FolderWorkspace::DrawGallery(WindowSession& session, ThumbnailCache& thumbnails, ModelPicker& models,
@@ -178,17 +175,13 @@ FolderAction FolderWorkspace::DrawGallery(WindowSession& session, ThumbnailCache
 }
 
 FolderAction FolderWorkspace::Draw(WindowSession& session, ThumbnailCache& thumbnails, ModelPicker& models,
-                                   const std::string& notice, bool editorBusy) {
+                                   const std::string& notice, bool editorBusy, SIZE monitorWorkSize) {
     const bool focusSearch=!ImGui::GetIO().WantTextInput &&
         !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel) &&
         ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_F,ImGuiInputFlags_RouteGlobal);
-    if (ImGui::Button(explorerVisible_ ? "Hide Explorer" : "Show Explorer")) {
-        explorerVisible_=!explorerVisible_;
-        if (!explorerVisible_) explorer_.Close();
-    }
-    if (focusSearch) {
-        ShowExplorer();
-        explorer_.Open(snapshot_ ? snapshot_->root : pendingPath_,true);
+    if (ImGui::Button("Explorer…") || openExplorer_ || focusSearch) {
+        openExplorer_=false;
+        explorer_.Open(snapshot_ ? snapshot_->root : pendingPath_,focusSearch);
     }
     if (snapshot_) {
         ImGui::SameLine();
@@ -202,16 +195,11 @@ FolderAction FolderWorkspace::Draw(WindowSession& session, ThumbnailCache& thumb
         ImGui::TextDisabled("%s",folderLabel_.c_str());
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",folderLabel_.c_str());
     }
-    if (explorerVisible_) {
-        const auto available=ImGui::GetContentRegionAvail();
-        const auto unit=ImGui::GetFontSize()/16.f;
-        const bool beside=available.x>=650.f*unit;
-        const ImVec2 size=beside ? ImVec2(std::clamp(available.x*.30f,230.f*unit,300.f*unit),0) :
-            ImVec2(0,std::max(1.f,std::min(200.f*unit,available.y*.34f)));
-        if (ImGui::BeginChild("##folder-navigator",size,ImGuiChildFlags_Borders,ImGuiWindowFlags_NoScrollbar))
-            DrawExplorer();
-        ImGui::EndChild();
-        if (beside) ImGui::SameLine();
+    if (explorer_.IsOpen()) {
+        if (auto folder=explorer_.Draw({float(monitorWorkSize.cx),float(monitorWorkSize.cy)})) {
+            if (folder->empty()) syncExplorer_=false;
+            else Open(std::move(*folder),true);
+        }
     }
     FolderAction action=FolderAction::None;
     if (ImGui::BeginChild("##folder-contents",{0,0},ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar)) {

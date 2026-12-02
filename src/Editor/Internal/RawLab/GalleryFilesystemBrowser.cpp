@@ -83,6 +83,7 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
     std::optional<std::filesystem::path> selected;
     const float unit=ImGui::GetFontSize()/14.f;
     const bool reduced=LibraryUi::ReducedMotion();
+    const bool compact=s.foldersOnly && ImGui::GetContentRegionAvail().x<650*unit;
     // GLFW/ImGui button indices 3 and 4 are the standard mouse Back/Forward buttons.
     if(ImGui::IsWindowHovered(s.foldersOnly ? ImGuiHoveredFlags_ChildWindows : ImGuiHoveredFlags_RootAndChildWindows)) {
         if(ImGui::IsMouseClicked(3) && s.historyIndex>0) {s.requestedHistory=s.historyIndex-1;selected=s.history[*s.requestedHistory];}
@@ -139,9 +140,9 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
             s.foldersOnly?"Find a folder here or in a subfolder":"Search names in this folder and all subfolders. Small spelling mistakes are tolerated. Ctrl-scroll resizes thumbnails.");
     };
     ImGui::SameLine();
-    if(s.foldersOnly)searchField(-1);
+    if(compact)searchField(-1);
     const float searchWidth=std::clamp(ImGui::GetContentRegionAvail().x*.28f,130*unit,250*unit);
-    const float addressWidth=s.foldersOnly ? std::max(1.f,ImGui::GetContentRegionAvail().x-34*unit) :
+    const float addressWidth=compact ? std::max(1.f,ImGui::GetContentRegionAvail().x-68*unit) :
         std::max(1.f,ImGui::GetContentRegionAvail().x-74*unit-searchWidth);
     ImGui::SetNextItemWidth(addressWidth);
     const bool submittedPath=ImGui::InputTextWithHint("##FolderPath","This PC",s.address,sizeof(s.address),ImGuiInputTextFlags_EnterReturnsTrue);
@@ -181,30 +182,32 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
         }
         ImGui::EndPopup();
     }
-    if(!s.foldersOnly) {
+    if(!compact) {
         ImGui::SameLine();
         searchField(searchWidth);
-        ImGui::SameLine();
-        ImGui::BeginDisabled(FileOperationBusy());
-        if(ImGui::Button("##CloseBrowser",{28*unit,28*unit}))s.closeRequested=true;
-        ImGui::EndDisabled();
-        const auto closeMin=ImGui::GetItemRectMin();
-        auto* closeDraw=ImGui::GetWindowDrawList();
-        const auto closeColor=ImGui::GetColorU32(ImGuiCol_Text);
-        closeDraw->AddLine({closeMin.x+9*unit,closeMin.y+9*unit},{closeMin.x+19*unit,closeMin.y+19*unit},closeColor,1.5f*unit);
-        closeDraw->AddLine({closeMin.x+19*unit,closeMin.y+9*unit},{closeMin.x+9*unit,closeMin.y+19*unit},closeColor,1.5f*unit);
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("Close folder browser");
     }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(FileOperationBusy());
+    if(ImGui::Button("##CloseBrowser",{28*unit,28*unit}))s.closeRequested=true;
+    ImGui::EndDisabled();
+    const auto closeMin=ImGui::GetItemRectMin();
+    auto* closeDraw=ImGui::GetWindowDrawList();
+    const auto closeColor=ImGui::GetColorU32(ImGuiCol_Text);
+    closeDraw->AddLine({closeMin.x+9*unit,closeMin.y+9*unit},{closeMin.x+19*unit,closeMin.y+19*unit},closeColor,1.5f*unit);
+    closeDraw->AddLine({closeMin.x+19*unit,closeMin.y+9*unit},{closeMin.x+9*unit,closeMin.y+19*unit},closeColor,1.5f*unit);
+    if(ImGui::IsItemHovered())ImGui::SetTooltip("Close folder browser");
     if(s.showFilter) {
         ImGui::SetNextItemWidth(-1);
         if(ImGui::InputTextWithHint("##FilterFolders","Filter loaded folders",s.filter,sizeof(s.filter)))s.FilterChanged();
         if(ImGui::IsItemHovered())ImGui::SetTooltip("Filters folder names already loaded in this tree. Clear to restore your expanded branches.");
     }
-    if(s.foldersOnly && s.directory && !s.directory->error.empty()) {
+    if(compact && s.directory && !s.directory->error.empty()) {
         ImGui::TextWrapped("%s",s.directory->error.c_str());
         if(ImGui::SmallButton("Retry listing")) {RefreshLocation();s.refreshRequested=true;}
     }
     if(s.foldersOnly && !s.searchKey.empty()) {
+        if (s.motion.Active())s.motion.Stop();
+        s.gridBounds={};
         if(auto match=RenderFolderMatches())selected=std::move(match);
         ImGui::PopStyleVar(2);
         return selected;
@@ -213,10 +216,10 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{0,0});
     const float rowHeight=32*unit;
     const float bodyHeight=std::max(1.f,ImGui::GetContentRegionAvail().y);
-    const float treeWidth=s.foldersOnly ? 0.f : std::min(260*unit,ImGui::GetContentRegionAvail().x*.30f);
+    const float treeWidth=compact ? 0.f : std::min(260*unit,ImGui::GetContentRegionAvail().x*.30f);
     if(ImGui::BeginChild("BrowserLocations",{treeWidth,bodyHeight},false,ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar)) {
-        // In short inline panels the location menu still contains all shortcuts.
-        if(!s.foldersOnly || bodyHeight>=9*rowHeight) {
+        // In compact windows the location menu still contains all shortcuts.
+        if(!compact || bodyHeight>=9*rowHeight) {
         for(const auto& shortcut:s.shortcuts) {
             ImGui::PushID(shortcut.get());const auto pos=ImGui::GetCursorScreenPos();
             if(ImGui::Selectable("##Shortcut",s.currentKey==shortcut->key,0,{0,rowHeight}))selected=shortcut->path;
@@ -327,7 +330,9 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
     ImGui::EndChild();
     }
     ImGui::EndChild();
-    if(s.foldersOnly) {
+    if(compact) {
+        if (s.motion.Active())s.motion.Stop();
+        s.gridBounds={};
         ImGui::PopStyleVar(3);
         return selected;
     }
@@ -350,8 +355,10 @@ std::optional<std::filesystem::path> GalleryFilesystemView::Render(const std::fi
         ImGui::BeginDisabled(s.motion.Active() || FileOperationBusy());
         RenderTiles(selected);
         ImGui::EndDisabled();
-        if (!s.motion.Active() && !selected) FinishGridInput();
-        else s.CancelGridInput(false);
+        if (!s.foldersOnly) {
+            if (!s.motion.Active() && !selected) FinishGridInput();
+            else s.CancelGridInput(false);
+        }
         ImGui::PopStyleVar();
         s.motion.DrawOver(*gridDraw);
         if(s.directory)s.directory->gridScroll=ImGui::GetScrollY();

@@ -23,7 +23,6 @@ struct BrowserPicker::View : Editor::RawLabInternal::GalleryFilesystemView {
     using GalleryFilesystemView::NavigatorOpen;
     using GalleryFilesystemView::NavigateTo;
     using GalleryFilesystemView::RefreshLocation;
-    using GalleryFilesystemView::RenderNavigator;
     using GalleryFilesystemView::SetSearchWake;
 };
 BrowserPicker::BrowserPicker() : view_(std::make_unique<View>()) {}
@@ -37,6 +36,8 @@ bool BrowserPicker::IsOpen() const { return view_->NavigatorOpen(); }
 void BrowserPicker::SyncLocation(const std::filesystem::path& folder) { view_->NavigateTo(folder); }
 void BrowserPicker::Refresh() { view_->RefreshLocation(); }
 void BrowserPicker::SetWake(std::function<void()> wake) {view_->SetSearchWake(std::move(wake));}
-std::optional<std::filesystem::path> BrowserPicker::Draw() { return view_->RenderNavigator(); }
+std::optional<std::filesystem::path> BrowserPicker::Draw(ImVec2 monitorWorkSize) {
+    return view_->NavigatorOpen() ? view_->RenderPopup(monitorWorkSize).folder : std::nullopt;
+}
 bool BrowserPicker::NeedsFrame() const { return view_->NeedsFrame(); }
 }

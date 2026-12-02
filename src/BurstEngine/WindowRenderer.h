@@ -23,6 +23,7 @@ public:
     void BeginHdrImage(ImDrawList*);
     void EndHdrImage(ImDrawList*);
     bool HasHdr() const { return hdr_; }
+    SIZE MonitorWorkSize() const { return monitorWorkSize_; }
 
     ID3D11Device* Device() const { return device_.Get(); }
     ID3D11DeviceContext* Context() const { return context_.Get(); }
@@ -32,6 +33,7 @@ private:
     bool PrepareHdrShaders();
     HWND window_{};
     HMONITOR monitor_{};
+    SIZE monitorWorkSize_{};
     bool flip_ = false, hdr_ = false;
     float uiWhite_ = 1;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> uiShader_, photoShader_;

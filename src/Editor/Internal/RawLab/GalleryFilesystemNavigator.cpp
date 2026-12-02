@@ -9,6 +9,8 @@ void GalleryFilesystemView::OpenNavigator(const std::filesystem::path& current,
     auto& s=*state_;
     if(!navigatorVisible_) {
         navigatorVisible_=true;
+        openRequested_=true;
+        s.closeRequested=false;
         const bool first=!s.foldersOnly;
         s.foldersOnly=true;
         s.searchCache=indexCache;
@@ -28,6 +30,20 @@ void GalleryFilesystemView::OpenNavigator(const std::filesystem::path& current,
 void GalleryFilesystemView::HideNavigator() {
     if(!navigatorVisible_)return;
     navigatorVisible_=false;
+    openRequested_=false;
+    // The host can leave Gallery or minimize before another popup frame.
+    // Retire only this navigator and menus opened inside it.
+    if (auto* context=ImGui::GetCurrentContext(); context && navigatorPopupId_) {
+        for (int i=0; i<context->OpenPopupStack.Size; ++i) {
+            if (context->OpenPopupStack[i].PopupId==navigatorPopupId_) {
+                ImGui::ClosePopupToLevel(i,false);
+                break;
+            }
+        }
+    }
+    navigatorPopupId_=0;
+    state_->motion.Stop();
+    state_->CancelGridInput(false);
     SetSearchWake(searchWake_);
     if(state_->searchIndex)state_->searchIndex->Suspend();
 }
@@ -42,25 +58,6 @@ void GalleryFilesystemView::RefreshLocation() {
     if(s.directory->pending)s.directory->refreshAfterListing=true;
     else s.Request(state_,s.directory);
     if(s.searchIndex)s.searchIndex->Refresh();
-}
-
-std::optional<std::filesystem::path> GalleryFilesystemView::RenderNavigator() {
-    if(!navigatorVisible_)return {};
-    auto& s=*state_;
-    const auto selected=Render(s.current);
-    if(selected && State::Key(*selected)!=s.currentKey) {
-        s.Navigate(*selected);
-        s.refreshRequested=false;
-        return selected;
-    }
-    // An explicit click on This PC also supersedes an in-flight external open
-    // when the tree was already at its virtual root during startup.
-    if(selected && selected->empty())return selected;
-    if(s.refreshRequested) {
-        s.refreshRequested=false;
-        if(!s.current.empty())return s.current;
-    }
-    return {};
 }
 
 std::optional<std::filesystem::path> GalleryFilesystemView::RenderFolderMatches() {
