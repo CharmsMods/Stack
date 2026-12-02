@@ -214,7 +214,11 @@ void GalleryFilesystemView::State::Pump(const std::shared_ptr<State>& self) {
         }
         return any;
     };
-    if(!filterKey.empty())match(match,roots);
+    // An address such as a UNC share may have no drive-letter row. Keep its
+    // directory and immediate subfolders navigable in the standalone tree.
+    std::vector<std::shared_ptr<Node>> extraRoots;
+    if(foldersOnly && directory && currentKey.compare(0,2,L"\\\\")==0)extraRoots.push_back(directory);
+    if(!filterKey.empty()){match(match,roots);match(match,extraRoots);}
     const auto append=[&](const auto& recurse,const std::vector<std::shared_ptr<Node>>& nodes,int depth)->void {
         for(const auto& node:nodes) {
             if(node->kind==Kind::Image)continue;
@@ -228,6 +232,7 @@ void GalleryFilesystemView::State::Pump(const std::shared_ptr<State>& self) {
         }
     };
     append(append,drives,0);
+    append(append,extraRoots,0);
     restoreRow.reset();
     for(std::size_t index=0;index<rows.size();++index) {
         if(scrollToCurrent && !rows[index].message && rows[index].node->key==currentKey) {
@@ -284,6 +289,11 @@ void GalleryFilesystemView::State::Collapse() {
     const auto collapse=[&](const auto& recurse,const std::vector<std::shared_ptr<Node>>& nodes)->void {
         for(const auto& node:nodes){node->expanded=false;recurse(recurse,node->children);}
     };
-    collapse(collapse,roots);filter[0]=0;FilterChanged();revealRequested=false;scrollToCurrent=false;dirty=true;
+    collapse(collapse,roots);
+    if(foldersOnly && directory && currentKey.compare(0,2,L"\\\\")==0) {
+        directory->expanded=false;
+        collapse(collapse,directory->children);
+    }
+    filter[0]=0;FilterChanged();revealRequested=false;scrollToCurrent=false;dirty=true;
 }
 }
