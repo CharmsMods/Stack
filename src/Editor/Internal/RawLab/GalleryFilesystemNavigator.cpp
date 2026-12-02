@@ -51,8 +51,11 @@ std::optional<std::filesystem::path> GalleryFilesystemView::RenderNavigator() {
     if(selected && State::Key(*selected)!=s.currentKey) {
         s.Navigate(*selected);
         s.refreshRequested=false;
-        if(!s.current.empty())return s.current;
+        return selected;
     }
+    // An explicit click on This PC also supersedes an in-flight external open
+    // when the tree was already at its virtual root during startup.
+    if(selected && selected->empty())return selected;
     if(s.refreshRequested) {
         s.refreshRequested=false;
         if(!s.current.empty())return s.current;

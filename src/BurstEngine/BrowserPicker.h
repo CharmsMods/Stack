@@ -16,6 +16,7 @@ public:
     void SyncLocation(const std::filesystem::path& folder);
     void Refresh();
     void SetWake(std::function<void()> wake);
+    // No value while idle. An empty path means the user explicitly chose This PC.
     std::optional<std::filesystem::path> Draw();
     bool NeedsFrame() const;
 private:
