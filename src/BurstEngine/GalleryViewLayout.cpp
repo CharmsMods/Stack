@@ -48,25 +48,13 @@ void GalleryView::State::DrawCard(ThumbnailCache& cache, int index, ImVec2 tile,
     ImGui::InvisibleButton("##photo", tile);
     const ImRect bounds(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
     const bool hovered = ImGui::IsItemHovered();
-    const int previousFocus = focus;
-    const bool clicked = hovered && !folderBusy && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
-    if (clicked) {
-        ImGui::SetWindowFocus();
-        const auto& io = ImGui::GetIO();
-        if (selectedSources.size() > 1 && selected.count(index) && !io.KeyShift && !io.KeyCtrl) {
-            focus = index;
-            collapseOnRelease = index;
-        } else Select(index, io.KeyShift, io.KeyCtrl);
-        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) Activate(index);
-    }
-    if (catalog && !folderBusy) CardMenu(index);
-    if (!catalog && collapseOnRelease == index && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && hovered)
-        Select(index, false, false);
     const float unit = ImGui::GetFontSize() / 16.f;
     ImRect area(bounds.Min, {bounds.Max.x, bounds.Min.y + imageHeight});
     if (labels) area.Expand(-4.f * unit);
     const auto thumb = cache.Request(item.path, ThumbnailTier::Tile);
     const ImRect image = FitPhoto(area, thumb.width, thumb.height);
+    HandlePhotoInput(index, hovered, image.Min, image.Max, thumb);
+    if (catalog && !folderBusy) CardMenu(index);
     if (thumb.texture) {
         DrawPhoto(image, thumb.texture);
     } else {
@@ -77,7 +65,7 @@ void GalleryView::State::DrawCard(ThumbnailCache& cache, int index, ImVec2 tile,
         draw->AddText({center.x - size.x * .5f, center.y - size.y * .5f},
             ImGui::GetColorU32(ImGuiCol_TextDisabled), role);
     }
-    if (catalog) ObserveCard(index, bounds.Min, bounds.Max, image.Min, image.Max, thumb, clicked, previousFocus);
+    if (drag.active) ObserveDragTarget(index, bounds.Min, bounds.Max, image.Min, image.Max, thumb);
     if (drag.active && selected.count(index))
         ImGui::GetWindowDrawList()->AddRectFilled(image.Min, image.Max, IM_COL32(0,0,0,85));
     RawGallerySelectionVisuals::DrawTileSelection(ImGui::GetWindowDrawList(), bounds.Min, bounds.Max,
@@ -178,19 +166,24 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache) {
     if (ImGui::BeginChild("Photo preview", {0, previewHeight}, ImGuiChildFlags_None,
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs)) {
         const ImVec2 size = ImGui::GetContentRegionAvail();
-        // A drag asks only for existing tile leases. Keep the preceding hero
-        // while the press can still become a drag, including an unselected card.
+        // Keep the preceding preview while a rail press can still become a drag.
         const int hero = drag.pressed >= 0 ? drag.previousFocus : focus;
         if (hero >= 0 && size.x > 0 && size.y > 0) {
             const auto& item = items[hero];
             const float captionHeight = ImGui::GetTextLineHeightWithSpacing();
             const auto start = ImGui::GetCursorScreenPos();
             ImGui::InvisibleButton("##preview", {size.x, std::max(1.f, size.y - captionHeight)});
-            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) Activate(focus);
             const ImRect area(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
             auto texture = cache.Request(item.path, ThumbnailTier::Preview);
             if (!texture.texture) texture = cache.Request(item.path, ThumbnailTier::Tile);
-            if (texture.texture) DrawPhoto(FitPhoto(area, texture.width, texture.height), texture.texture);
+            const ImRect image = FitPhoto(area, texture.width, texture.height);
+            if (texture.texture) DrawPhoto(image, texture.texture);
+            if (catalog) {
+                const bool hovered = ImGui::IsItemHovered() && image.Contains(ImGui::GetIO().MousePos);
+                HandlePhotoInput(hero, hovered, image.Min, image.Max, texture);
+            } else if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                Activate(hero);
+            }
             Caption({{start.x, area.Max.y + 2.f * unit}, {start.x + size.x, start.y + size.y}},
                 item.label.c_str(), ImGuiCol_Text);
             Keys(1, std::max(1, int(size.x / ((124.f * thumbnailScale + 10.f) * unit))));

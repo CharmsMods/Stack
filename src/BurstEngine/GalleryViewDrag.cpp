@@ -66,25 +66,48 @@ void GalleryView::State::BeginInput() {
     } else if (!io.MouseDown[0] && !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) ResetInput();
 }
 
-void GalleryView::State::ObserveCard(int index, ImVec2 lo, ImVec2 hi, ImVec2 photoMin,
-                                    ImVec2 photoMax, const ThumbnailView& thumb, bool clicked, int previousFocus) {
-    const ImRect photo(photoMin, photoMax);
-    auto& io = ImGui::GetIO();
-    if (clicked && selected.count(index)) {
-        drag = {};
-        drag.pressed = index;
-        drag.previousFocus = previousFocus;
-        const auto size = photo.GetSize();
-        drag.grabFraction = {std::clamp((io.MousePos.x-photoMin.x)/std::max(1.f,size.x),0.f,1.f),
-                             std::clamp((io.MousePos.y-photoMin.y)/std::max(1.f,size.y),0.f,1.f)};
-        drag.photos[0] = {thumb, photo.GetCenter(), size};
-        drag.photoCount = 1;
-    }
-    if (!drag.active) {
-        if (collapseOnRelease == index && !marquee.pressed && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
-            ImGui::IsItemHovered()) Select(index, false, false);
+void GalleryView::State::HandlePhotoInput(int index, bool hovered, ImVec2 photoMin, ImVec2 photoMax,
+                                          const ThumbnailView& thumb) {
+    if (!hovered || folderBusy || drag.active) return;
+    if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (collapseOnRelease == index && !marquee.pressed && ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+            Select(index, false, false);
         return;
     }
+    const int previousFocus = focus;
+    ImGui::SetWindowFocus();
+    const auto& io = ImGui::GetIO();
+    if (selectedSources.size() > 1 && selected.count(index) && !io.KeyShift && !io.KeyCtrl) {
+        focus = index;
+        collapseOnRelease = index;
+    } else Select(index, io.KeyShift, io.KeyCtrl);
+    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) Activate(index);
+    if (!catalog || !selected.count(index)) return;
+
+    drag = {};
+    drag.pressed = index;
+    drag.previousFocus = previousFocus;
+    const ImRect photo(photoMin, photoMax);
+    ImVec2 size = photo.GetSize(), origin = photo.GetCenter();
+    drag.grabFraction = {std::clamp((io.MousePos.x-photoMin.x)/std::max(1.f,size.x),0.f,1.f),
+                         std::clamp((io.MousePos.y-photoMin.y)/std::max(1.f,size.y),0.f,1.f)};
+    // The large Filmstrip preview lifts a thumbnail from the point grabbed.
+    const float tileExtent = 158.f * ImGui::GetFontSize()/16.f * thumbnailScale;
+    const float extent = std::max(size.x, size.y);
+    if (extent > tileExtent) {
+        size.x *= tileExtent / extent;
+        size.y *= tileExtent / extent;
+        origin = {io.MousePos.x + (.5f-drag.grabFraction.x)*size.x,
+                  io.MousePos.y + (.5f-drag.grabFraction.y)*size.y};
+    }
+    drag.photos[0] = {thumb, origin, size};
+    drag.photoCount = 1;
+}
+
+void GalleryView::State::ObserveDragTarget(int index, ImVec2 lo, ImVec2 hi, ImVec2 photoMin,
+                                           ImVec2 photoMax, const ThumbnailView& thumb) {
+    const ImRect photo(photoMin, photoMax);
+    const auto& io = ImGui::GetIO();
     if (drag.gatherFrame == ImGui::GetFrameCount() && index != drag.pressed &&
         selected.count(index) && drag.photoCount < drag.photos.size()) {
         drag.photos[drag.photoCount++] = {thumb, photo.GetCenter(), photo.GetSize()};

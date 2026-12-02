@@ -123,7 +123,7 @@ void GalleryView::State::SelectionMenu(int index) {
         if (item.expandedMember && ImGui::MenuItem("Remove selected photos from groups")) Detach(Paths());
     }
     ImGui::Separator();
-    if (ImGui::MenuItem("Merge selection", nullptr, false, selectedSources.size() >= 2)) Dispatch(GalleryAction::Merge, Paths());
+    if (ImGui::MenuItem("Merge", nullptr, false, selectedSources.size() >= 2)) Dispatch(GalleryAction::Merge, Paths());
     if (ImGui::MenuItem("Export...")) Dispatch(GalleryAction::Export, Paths());
     if (ImGui::MenuItem("New folder...")) Dispatch(GalleryAction::NewFolder, Paths());
     if (ImGui::MenuItem("Trash...")) Dispatch(GalleryAction::Trash, Paths());

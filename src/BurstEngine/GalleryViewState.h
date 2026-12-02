@@ -62,8 +62,9 @@ struct GalleryView::State {
     void ResetInput();
     void BeginInput();
     void FinishDrag(ImVec2 start, float width);
-    void ObserveCard(int index, ImVec2 minimum, ImVec2 maximum, ImVec2 photoMin,
-                     ImVec2 photoMax, const ThumbnailView&, bool clicked, int previousFocus);
+    void HandlePhotoInput(int index, bool hovered, ImVec2 photoMin, ImVec2 photoMax, const ThumbnailView&);
+    void ObserveDragTarget(int index, ImVec2 minimum, ImVec2 maximum, ImVec2 photoMin,
+                           ImVec2 photoMax, const ThumbnailView&);
     void ProbeInsertionGap(ImVec2 origin, ImVec2 tile, ImVec2 stride, int columns, int count);
     void DrawMarquee(ImVec2 origin) const;
     void GridMarquee(ImVec2 origin, ImVec2 tile, ImVec2 stride, int columns, int count);
