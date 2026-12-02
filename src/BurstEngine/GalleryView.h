@@ -15,7 +15,7 @@ class ThumbnailCache;
 struct FolderGalleryResult;
 enum class GalleryMode { Grid, Filmstrip };
 
-enum class GalleryAction { None, Group, Merge, Export, NewFolder, Trash };
+enum class GalleryAction { None, Group, Merge, Export, NewFolder, Trash, FindBursts };
 struct GalleryActionEvent {
     GalleryAction action;
     std::vector<std::filesystem::path> paths;
@@ -71,7 +71,8 @@ public:
 
     // Fills the current region. An activated finished file is returned for
     // the window to reveal. Source activation opens the fitted preview here.
-    std::optional<std::filesystem::path> Draw(ThumbnailCache& thumbnails, const char* emptyMessage = nullptr);
+    std::optional<std::filesystem::path> Draw(ThumbnailCache& thumbnails, const char* emptyMessage = nullptr,
+                                              bool* layoutPicked = nullptr);
 
 private:
     struct State;

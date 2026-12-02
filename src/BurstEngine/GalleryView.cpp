@@ -158,7 +158,8 @@ void GalleryView::State::Keys(int columns, int page) {
     reveal = true;
 }
 
-std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache, const char* emptyMessage) {
+std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache, const char* emptyMessage,
+                                                       bool* layoutPicked) {
     auto& s = *state_;
     if (s.lastFrame != ImGui::GetFrameCount() - 1) s.ResetInput();
     s.lastFrame = ImGui::GetFrameCount();
@@ -167,6 +168,7 @@ std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache, co
     s.BeginInput();
     ImGui::PushID(&s);
     const auto choose = [&](GalleryMode mode) {
+        if (layoutPicked) *layoutPicked = true;
         s.interacted = true;
         s.SetMode(mode);
         s.keysHandledFrame = ImGui::GetFrameCount();

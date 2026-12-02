@@ -127,6 +127,9 @@ void GalleryView::State::SelectionMenu(int index) {
     if (ImGui::MenuItem("Export...")) Dispatch(GalleryAction::Export, Paths());
     if (ImGui::MenuItem("New folder...")) Dispatch(GalleryAction::NewFolder, Paths());
     if (ImGui::MenuItem("Trash...")) Dispatch(GalleryAction::Trash, Paths());
+    ImGui::Separator();
+    if (ImGui::MenuItem("Find bursts automatically", nullptr, false, selectedSources.size() >= 2))
+        Dispatch(GalleryAction::FindBursts, Paths());
 }
 
 void GalleryView::State::CardMenu(int index) {

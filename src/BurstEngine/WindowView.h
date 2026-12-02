@@ -1,6 +1,5 @@
 #pragma once
 
-#include "BrowserPicker.h"
 #include "FolderWorkspace.h"
 #include "GalleryView.h"
 #include "ModelPicker.h"
@@ -23,15 +22,14 @@ public:
     WindowAction Draw(WindowSession&, const std::string& notice, bool maximized, WindowRenderer&);
     void SetWake(std::function<void()> wake) {
         folder_.SetWake(wake);
-        browser_.SetWake(wake);
         editor_.SetWake(wake);
         thumbnails_.SetWake(std::move(wake));
     }
-    bool NeedsFrame() const { return animating_ || rail_.Animating() || browser_.NeedsFrame(); }
+    bool NeedsFrame() const { return animating_ || rail_.Animating(); }
     bool NeedsModelRefresh() const { return models_.NeedsStatusRefresh(); }
     const std::vector<std::filesystem::path>& ActionPaths() const { return actionPaths_; }
     void OpenPaths(WindowSession&,std::vector<std::filesystem::path> paths);
-    void OpenPickedPaths(WindowSession&,std::vector<std::filesystem::path> paths);
+    void OpenDroppedPaths(WindowSession&,std::vector<std::filesystem::path> paths);
     bool MovingFiles() const { return folder_.MovingFiles(); }
     bool HasFileDialog() const { return folder_.HasFileDialog(); }
     void HideGallery() { folder_.Hide(); }
@@ -50,7 +48,6 @@ private:
     void DrawSettings(WindowSession&, ID3D11Device*);
     WindowAction DrawWorkspace(WindowSession&,const std::string&,WindowRenderer&);
     ThumbnailCache thumbnails_;
-    BrowserPicker browser_;
     FolderWorkspace folder_;
     ModelPicker models_;
     ProjectRail rail_;

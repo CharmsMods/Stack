@@ -61,6 +61,7 @@ set(STACK_BURST_SOURCE_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/WindowProjectRail.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Raw/RawCameraThumbnail.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Editor/Internal/RawLab/GalleryFilesystemBrowser.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Editor/Internal/RawLab/GalleryFilesystemNavigator.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Editor/Internal/RawLab/GalleryFilesystemBrowserState.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Editor/Internal/RawLab/GalleryFilesystemBrowserPopup.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Editor/Internal/RawLab/GalleryFilesystemBrowserInput.cpp"

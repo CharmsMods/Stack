@@ -1,45 +1,43 @@
 #pragma once
 
-#include "FolderGalleryCatalog.h"
+#include "BrowserPicker.h"
 #include "FolderFileActions.h"
-#include "FolderScopePicker.h"
+#include "FolderGalleryCatalog.h"
 #include "GalleryView.h"
 
 namespace Stack::BurstEngine {
 class WindowSession;
 class ThumbnailCache;
 class ModelPicker;
-enum class FolderAction { None, Browse, Search, ShowProject, ExportProject };
+enum class FolderAction { None, ShowProject, ExportProject };
 
 class FolderWorkspace {
 public:
     void SetWake(std::function<void()> wake);
-    void Open(std::filesystem::path path);
-    void OpenCaptures(std::vector<std::filesystem::path> paths);
+    void Open(std::filesystem::path path, bool fromExplorer=false);
+    void OpenContainingFolder(const std::vector<std::filesystem::path>& paths);
+    void ShowExplorer();
     void Restore();
-    void Hide() { gallery_.CancelInteraction(); }
+    void Hide();
     bool MovingFiles() const { return files_.Busy(); }
-    bool HasFileDialog() const { return files_.Open() || chooseExternalAction_; }
+    bool HasFileDialog() const { return files_.Open(); }
     bool SettlingDrop() const { return gallery_.SettlingDrop(); }
     std::optional<std::filesystem::path> Update();
     FolderAction Draw(WindowSession&, ThumbnailCache&, ModelPicker&, const std::string& notice, bool editorBusy);
-    std::filesystem::path SearchRoot() const;
-    bool Animating() const { return pendingPath_.empty() && snapshot_ && gallery_.Animating(); }
+    bool Animating() const;
 
 private:
-    void RememberLocation();
+    void Reload(const std::filesystem::path& path);
     void Merge(WindowSession&, std::vector<std::filesystem::path>);
-    FolderAction DrawExternalSelection(WindowSession&);
-    std::uint64_t generation_=0;
-    std::uint64_t recentMerge_=0;
-    bool restoring_=false, pickedModeDuringRestore_=false;
-    bool chooseExternalAction_=false;
-    std::vector<std::filesystem::path> pickedPaths_;
+    void DrawExplorer();
+    FolderAction DrawGallery(WindowSession&, ThumbnailCache&, ModelPicker&, const std::string& notice);
+    std::uint64_t generation_=0, recentMerge_=0;
+    bool restoring_=false, modeChosen_=false, rememberFolder_=false;
+    bool explorerVisible_=true, syncExplorer_=true, fromExplorer_=false;
     std::filesystem::path pendingPath_;
-    std::filesystem::path focusPath_;
-    std::string focusMessage_;
+    std::string folderLabel_, message_;
     std::shared_ptr<const FolderGalleryResult> snapshot_;
-    FolderScopePicker scope_;
+    BrowserPicker explorer_;
     GalleryView gallery_;
     FolderGalleryCatalog catalog_;
     FolderFileActions files_;

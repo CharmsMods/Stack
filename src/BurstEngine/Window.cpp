@@ -364,7 +364,7 @@ void WindowHost::OnFilesDropped(HDROP drop)
         auto paths = DroppedPaths(drop);
         if (!paths.empty()) {
             notice_.clear();
-            view_->OpenPickedPaths(session_,std::move(paths));
+            view_->OpenDroppedPaths(session_,std::move(paths));
             UpdateTrayIcon();
         }
     } catch (const std::exception& error) {
