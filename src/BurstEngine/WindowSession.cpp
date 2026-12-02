@@ -62,10 +62,13 @@ std::vector<Raw::Bracketing::ReviewMark>& WindowSession::ReviewMarks(unsigned in
     return projects_.at(records_.at(selected_).index).reviews.at(index).recipe.reviewMarks;
 }
 void WindowSession::Select(std::vector<std::filesystem::path> paths) {
-    AddSelection(std::move(paths),{},false);
+    AddSelection(std::move(paths),{},false,SelectionIntent::DiscoverBursts);
 }
 void WindowSession::QueueSelection(std::vector<std::filesystem::path> paths,BatchOptions options) {
-    AddSelection(std::move(paths),std::move(options),true);
+    AddSelection(std::move(paths),std::move(options),true,SelectionIntent::DiscoverBursts);
+}
+void WindowSession::MergeSelection(std::vector<std::filesystem::path> paths,BatchOptions options) {
+    AddSelection(std::move(paths),std::move(options),true,SelectionIntent::MergeAsOne);
 }
 void WindowSession::QueueSingleImageDenoise(std::vector<std::filesystem::path> paths,std::string modelSha256,BatchOptions options) {
     if(paths.empty())return;
@@ -114,21 +117,27 @@ void WindowSession::RetrySingleImageDenoise() {
     if(!selected_||Working(State().phase)||!records_.at(selected_).denoiseRecipe)return;
     SubmitSingleImage(selected_);RefreshWorkPhase();
 }
-void WindowSession::AddSelection(std::vector<std::filesystem::path> paths,BatchOptions options,bool autoStart) {
-    paths.erase(std::remove_if(paths.begin(),paths.end(),[&](const auto& path){
+void WindowSession::AddSelection(std::vector<std::filesystem::path> paths,BatchOptions options,bool autoStart,SelectionIntent intent) {
+    if(intent==SelectionIntent::DiscoverBursts)paths.erase(std::remove_if(paths.begin(),paths.end(),[&](const auto& path){
         if(CompareStringOrdinal(path.extension().c_str(),-1,L".burstproject",-1,TRUE)!=CSTR_EQUAL)return false;
         OpenLookProject(path);
         return true;
     }),paths.end());
     if(paths.empty())return;
     auto& project=AddProject();selected_=project.id;
-    project.name=PathText(paths.front().filename());project.sources=paths;project.options=PersistentOptions(std::move(options));
-    project.summary=std::to_string(paths.size())+" files selected";
-    project.status="Waiting to identify capture sets";project.phase=WindowPhase::Queued;
+    project.sources=std::move(paths);project.options=PersistentOptions(std::move(options));
     auto& record=records_.at(project.id);record.autoStart=autoStart;
     record.folders=std::make_shared<BatchOutputFolders>();
+    record.intent=intent;
+    SubmitSelection(project,record);
+}
+void WindowSession::SubmitSelection(WindowState& project,Record& record) {
+    project.name=PathText(project.sources.front().filename());
+    project.summary=std::to_string(project.sources.size())+" files selected";
+    project.status=record.intent==SelectionIntent::MergeAsOne?"Waiting to check selected captures":"Waiting to identify capture sets";
+    project.phase=WindowPhase::Queued;project.fraction=0;project.rows.clear();
     record.cancel=std::make_shared<std::atomic_bool>(false);
-    ProjectTask task;task.id=project.id;task.paths=std::move(paths);task.cancel=record.cancel;
+    ProjectTask task;task.id=project.id;task.paths=project.sources;task.cancel=record.cancel;task.intent=record.intent;
     queue_->Submit(std::move(task));++assetsRevision_;RefreshWorkPhase();
 }
 void WindowSession::StartProject(std::uint64_t id,BatchOptions options) {
@@ -181,8 +190,21 @@ void WindowSession::AdoptSelection(std::uint64_t id,SelectionResult plan) {
     auto& record=records_.at(id);
     auto& original=projects_[record.index];
     // A cancel arriving after analysis finishes still prevents queued merges.
-    const bool canceled=plan.canceled||record.cancel->load(std::memory_order_relaxed);
+    const bool canceled=plan.canceled||(record.cancel && record.cancel->load(std::memory_order_relaxed));
     record.cancel.reset();
+    if(!canceled && record.intent==SelectionIntent::MergeAsOne){
+        const bool complete=plan.skipped.empty() && plan.bursts.size()==1 &&
+            plan.bursts.front().sources.size()==original.sources.size();
+        if(!complete && plan.error.empty())
+            plan.error="The prepared set does not contain every selected capture.";
+        if(!plan.error.empty() || !plan.warnings.empty()){
+            original.phase=WindowPhase::NeedsInput;
+            original.status=plan.error.empty()?"Review possible capture mismatch":plan.error;
+            record.review=std::make_unique<SelectionResult>(std::move(plan));
+            pendingMergeReviews_.push_back(id);
+            return;
+        }
+    }
     if(canceled||!plan.error.empty()||plan.bursts.empty()){
         original.phase=canceled?WindowPhase::Canceled:WindowPhase::Failed;
         original.status=canceled?"Selection canceled":!plan.error.empty()?std::move(plan.error):"No compatible capture sets";
@@ -212,6 +234,42 @@ void WindowSession::AdoptSelection(std::uint64_t id,SelectionResult plan) {
         first=false;
     }
     ++assetsRevision_;
+}
+
+std::optional<WindowSession::MergeReview> WindowSession::PendingMergeReview() const {
+    if(pendingMergeReviews_.empty())return {};
+    const auto& record=records_.at(pendingMergeReviews_.front());
+    return MergeReview{projects_[record.index],*record.review};
+}
+void WindowSession::CancelMergeReview(std::uint64_t id) {
+    if(pendingMergeReviews_.empty() || pendingMergeReviews_.front()!=id)return;
+    pendingMergeReviews_.pop_front();
+    auto& record=records_.at(id);
+    record.review.reset();
+    auto& project=projects_[record.index];
+    project.phase=WindowPhase::Canceled;project.status="Merge canceled";
+    RefreshWorkPhase();
+}
+void WindowSession::AcceptMergeReview(std::uint64_t id) {
+    const auto review=PendingMergeReview();
+    if(!review || review->project.id!=id || !review->selection.error.empty())return;
+    pendingMergeReviews_.pop_front();
+    auto plan=std::move(records_.at(id).review);
+    plan->warnings.clear();
+    AdoptSelection(id,std::move(*plan));
+    RefreshWorkPhase();
+}
+void WindowSession::RetryMergeReview(std::uint64_t id,const std::vector<bool>& exclude) {
+    auto review=PendingMergeReview();
+    if(!review || review->project.id!=id || review->project.sources.size()!=exclude.size())return;
+    auto& record=records_.at(id);
+    auto& project=projects_[record.index];
+    std::vector<std::filesystem::path> kept;
+    for(std::size_t i=0;i<exclude.size();++i)if(!exclude[i])kept.push_back(project.sources[i]);
+    if(kept.size()<2 || kept.size()==project.sources.size())return;
+    pendingMergeReviews_.pop_front();
+    record.review.reset();project.sources=std::move(kept);++project.assetsRevision;
+    SubmitSelection(project,record);
 }
 void WindowSession::RecordOutputs(WindowState& project,const std::vector<std::filesystem::path>& paths) {
     for(const auto& path:paths){

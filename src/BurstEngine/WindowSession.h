@@ -4,15 +4,17 @@
 #include "Protocol.h"
 
 #include <atomic>
+#include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 
 namespace Stack::RawRecipe { struct RawRgbDenoiseRecipe; }
 namespace Stack::BurstEngine {
 struct LookProject;
 class LookProjectHistory;
 
-enum class WindowPhase { Empty, Queued, WaitingForMemory, Analyzing, Ready, Processing, Finished, Failed, Canceled };
+enum class WindowPhase { Empty, Queued, WaitingForMemory, Analyzing, Ready, Processing, Finished, Failed, Canceled, NeedsInput };
 
 struct WindowRow {
     std::string text;
@@ -49,6 +51,16 @@ public:
 
     void Select(std::vector<std::filesystem::path> paths);
     void QueueSelection(std::vector<std::filesystem::path> paths, BatchOptions options);
+    // Direct Gallery merge keeps every input in one job; only a problem pauses it.
+    void MergeSelection(std::vector<std::filesystem::path> paths, BatchOptions options = {});
+    struct MergeReview {
+        const WindowState& project;
+        const SelectionResult& selection;
+    };
+    std::optional<MergeReview> PendingMergeReview() const;
+    void CancelMergeReview(std::uint64_t id);
+    void AcceptMergeReview(std::uint64_t id);
+    void RetryMergeReview(std::uint64_t id, const std::vector<bool>& exclude);
     void QueueSingleImageDenoise(std::vector<std::filesystem::path> paths, std::string modelSha256, BatchOptions options);
     void RetrySingleImageDenoise();
     void SelectProject(std::uint64_t id);
@@ -86,9 +98,12 @@ private:
         std::shared_ptr<BatchOutputFolders> folders;
         std::shared_ptr<std::atomic_bool> cancel;
         bool autoStart = false;
+        SelectionIntent intent = SelectionIntent::DiscoverBursts;
+        std::unique_ptr<SelectionResult> review;
     };
     WindowState& AddProject();
-    void AddSelection(std::vector<std::filesystem::path>, BatchOptions, bool autoStart);
+    void AddSelection(std::vector<std::filesystem::path>, BatchOptions, bool autoStart, SelectionIntent);
+    void SubmitSelection(WindowState&, Record&);
     void StartProject(std::uint64_t id, BatchOptions);
     void SubmitSingleImage(std::uint64_t id);
     void AdoptSelection(std::uint64_t id, SelectionResult);
@@ -103,6 +118,7 @@ private:
     std::unique_ptr<LookProjectHistory> history_;
     std::vector<WindowState> projects_;
     std::map<std::uint64_t,Record> records_;
+    std::deque<std::uint64_t> pendingMergeReviews_;
     std::vector<std::filesystem::path> outputs_;
     std::uint64_t nextId_ = 1, selected_ = 0, assetsRevision_ = 0;
     std::size_t readyCount_ = 0, activeCount_ = 0, queuedCount_ = 0;
