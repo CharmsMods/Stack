@@ -43,10 +43,28 @@ These are contextual workspaces, not a mandatory wizard. A saved set can reopen 
 - User decisions pending: preferred project list (compact rail vs named sidebar), whether automatic DNG/other output stays on merge or export becomes a later explicit action, how much of the look editor should remain part of Burst, and how advanced evidence/review should be surfaced. The proposal does not settle these.
 - Source review only at initial checkpoint; actual Windows rendering/build not available in the chat environment. For small UI changes follow repository testing guidance, inspect affected paths and build Burst when a Windows environment is available (`tools\build\build_stack.ps1 -Product Burst`). Suggested smoke checks: narrow/wide windows at normal and high DPI; multi-RAW folder → ready set; two concurrent sets, cancel/retry/wait; reopen saved set with files and look views; failure or cancellation after a saved result; SDR/HDR view and export; tray/reopen. Do not run full algorithm validation just for local presentation changes.
 
+## Current discussion: startup, Explorer and Gallery (Dec 1)
+
+User explicitly prioritized deciding the startup screen, placement of the Gallery and its display modes, and the location/relationship of Explorer before major layout work.
+
+Verified baseline:
+- `WindowView.h` starts on `BurstPage::Folder`; `WindowHost::Run` calls `OpenPaths` and no paths leaves the folder workspace empty. `FolderWorkspace::Draw` shows Open folder, Search, a drop instruction, denoise/model controls, but no populated Gallery on first launch.
+- `BrowserPicker.cpp` wraps shared `GalleryFilesystemView::RenderPopup()` for Explorer/open/search. `FolderScopePicker.cpp` is a separate hierarchical popup for narrowing the loaded gallery catalog. They are not currently one persistent panel.
+- `GalleryViewState.h` defaults to Grid. `GalleryView.cpp` places the Grid/Filmstrip switch above gallery content, with sort/options/selection count. `GalleryViewLayout.cpp` already gives Filmstrip a large preview above a horizontal strip. Opening one RAW focuses its folder in Filmstrip; multiple RAWs go to set analysis; saved project paths go to the look editor. Preserve these routes unless explicitly changed.
+- `LookProjectSession.cpp` restores saved project history asynchronously; startup selection alone should not force a library user into the editor.
+
+Proposal (not yet accepted):
+- Launch into Library with Explorer docked on the left (approximately 220–260 logical px initially, resizable/collapsible), Gallery occupying the main right area. Explorer is for locations/folders and navigation; Gallery is for images, selection and preview. Avoid displaying two competing image grids.
+- First launch: locations and recent folders if available, empty gallery drop target, direct open-folder action, no drive-wide scan or mandatory project. Returning launch: restore last successfully browsed folder if still accessible, without blocking UI; fallback to empty. Explicit launch paths override startup defaults; tray reopen retains current screen.
+- A shared, stable gallery toolbar above the canvas: current folder breadcrumb, Grid/Filmstrip switch, sort/options, thumbnail scale as space permits, and selected/visible capture counts. Grid fills the main canvas; Filmstrip shows a large preview and bottom strip while Explorer stays in the same place. Folder tree selection scopes the gallery, and a single Include subfolders control clearly shows scope. Keep gallery selection semantics and async catalog/thumbnail workers intact.
+- Distinguish Library/Projects/Exports with labeled workspace navigation; don't commit to an additional persistent project rail until the layout is approved. Prefer a single left sidebar that can change content or collapse instead of permanently sacrificing photo space to multiple rails.
+- Explorer integration needs a supported embedded presentation of the existing shared browser or a dedicated Burst view of its supported services; do not simply call RenderPopup inside a child or fork shared search/file enumeration. Inspect shared browser contracts before implementation and do not change main Stack inadvertently.
+- Open decisions: Explorer fixed left vs hideable, startup restore vs empty every time, and whether Projects shares the Explorer sidebar or stays in a narrow separate rail. Discuss wireframe with user before changing startup/navigation architecture.
+
 ## Checkpoint
 
 - [x] Locate latest main and inspect relevant UI, session, settings, review, look and build/guidance sources.
 - [x] Record proposed workflow and prioritized incremental passes.
-- [ ] Implement first small UI pass and review diff.
-- [ ] Confirm preferred overall flow and visual layout with user.
+- [x] First localized UI pass: project title/summary above actions, Edit look/Project files wording, saved-look job status/warning and background counts. Commit 3a43ae7; PR diff reviewed, Windows build/visual check pending.
+- [ ] Decide startup, Explorer/Gallery placement and project navigation with user; overall flow remains provisional.
 - [ ] Build and visually validate on Windows when available; record gaps explicitly.
