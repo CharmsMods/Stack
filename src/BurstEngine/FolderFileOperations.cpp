@@ -138,7 +138,8 @@ FolderFileResult Recycle(const std::vector<fs::path>& paths,const std::map<fs::p
                 " captures moved to the Recycle Bin. Stopped at "+PathText(path)+". "+e.what()};
         }
     }
-    return {true,std::to_string(moved)+" captures moved to the Windows Recycle Bin. Use Restore there to return them to their original folders."};
+    return {true,std::to_string(moved)+(moved==1?" capture":" captures")+
+        " moved to the Windows Recycle Bin. Use Restore there to return each file to its original folder."};
 }
 }
 
@@ -219,7 +220,7 @@ FolderFileResult OrganizeFolderCaptures(const FolderMoveRequest& request) {
         }
         return {!result.changes.empty(),std::move(detail)};
     }
-    return {!result.changes.empty(),std::to_string(request.paths.size())+" captures moved to "+
+    return {!result.changes.empty(),std::to_string(request.paths.size())+(request.paths.size()==1?" capture":" captures")+" moved to "+
         PathText(request.parent/TextPath(*request.newFolder))+"."};
 }
 }

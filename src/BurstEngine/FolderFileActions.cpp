@@ -142,13 +142,14 @@ std::uint64_t FolderFileActions::Draw(WindowSession& session,bool editorBusy) {
     bool close=false;
     std::uint64_t exportId=0;
     if(worker_.joinable()) {
-        ImGui::TextDisabled("Checking references and organizing %zu captures…",paths_.size());
+        ImGui::TextDisabled("Checking references and organizing %zu %s…",paths_.size(),paths_.size()==1?"capture":"captures");
     } else if(finished_) {
         ImGui::TextWrapped("%s",message_.c_str());
         close=ImGui::Button("Done");
     } else if(intent_==FolderFileIntent::Export) {
         if(matches_.empty() && finishedFileCount_==paths_.size()) {
-            ImGui::TextWrapped("These %zu files are finished exports.",paths_.size());
+            if(paths_.size()==1)ImGui::TextUnformatted("This file is a finished export.");
+            else ImGui::TextWrapped("These %zu files are finished exports.",paths_.size());
             if(ImGui::Button("Open with…"))
                 message_=OpenExportsWith(static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw),paths_);
             ImGui::SameLine();
@@ -170,7 +171,7 @@ std::uint64_t FolderFileActions::Draw(WindowSession& session,bool editorBusy) {
         }
         if(ImGui::Button("Close"))close=true;
     } else {
-        ImGui::Text("%zu selected captures",paths_.size());
+        ImGui::Text("%zu selected %s",paths_.size(),paths_.size()==1?"capture":"captures");
         if(ImGui::BeginChild("##captured-paths",{0,ImGui::GetTextLineHeightWithSpacing()*
                std::min<std::size_t>(paths_.size(),5)+ImGui::GetStyle().FramePadding.y*2},
                ImGuiChildFlags_Borders,ImGuiWindowFlags_HorizontalScrollbar)) {
