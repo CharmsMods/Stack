@@ -278,6 +278,7 @@ struct History::State {
             break;
         }
         case Action::GroupImages:
+        case Action::MoveImagesToNewFolder:
         case Action::MoveImages: {
             const bool group = request.action == Action::GroupImages;
             command.label = group ? "Group Images" : "Move Images";
@@ -297,6 +298,10 @@ struct History::State {
                     if (stem.size() > 255 - suffix.size()) stem.resize(255 - suffix.size());
                     destination = target.parent_path() / (stem + suffix);
                 }
+                parent = create(destination);
+            } else if (request.action == Action::MoveImagesToNewFolder) {
+                Require(!sources.empty(), "Select images for the new folder.");
+                destination = target / ValidateName(fs::u8path(request.name));
                 parent = create(destination);
             } else {
                 parent = Reference(destination);

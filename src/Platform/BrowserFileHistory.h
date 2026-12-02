@@ -9,7 +9,8 @@
 
 namespace Stack::BrowserFiles {
 
-enum class Action { CreateFolder, RenameFolder, GroupImages, MoveImages, Unpack, Undo, Redo, Confirm, Recover };
+enum class Action { CreateFolder, RenameFolder, GroupImages, MoveImages, Unpack, Undo, Redo, Confirm, Recover,
+                    MoveImagesToNewFolder };
 
 struct Request {
     Action action;

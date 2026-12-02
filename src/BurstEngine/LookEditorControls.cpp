@@ -108,7 +108,8 @@ void LookEditor::DrawPreset() {
 void LookEditor::DrawExport(WindowSession& session) {
     ImGui::BeginDisabled(worker_.Busy());
     WindowStyle::PushPrimaryButton();
-    if(ImGui::Button("Export…")) {
+    if(ImGui::Button("Export…") || (exportRequest_==manifest_ && !worker_.Busy())) {
+        exportRequest_.clear();
         both_=false;
         if(exportFolder_.empty()) exportFolder_=session.State().outputFolder.empty()?
             manifest_.parent_path().parent_path():session.State().outputFolder;

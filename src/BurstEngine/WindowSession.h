@@ -87,6 +87,7 @@ public:
     std::size_t QueuedCount() const { return queuedCount_; }
     WindowPhase WorkPhase() const { return workPhase_; }
     bool Busy() const;
+    bool OpeningSavedProject() const {return pendingLookOpens_!=0;}
     bool CanStart() const;
     bool Canceling() const;
 
@@ -116,6 +117,7 @@ private:
     Handle updateEvent_;
     std::unique_ptr<ProjectQueue> queue_;
     std::unique_ptr<LookProjectHistory> history_;
+    std::size_t pendingLookOpens_=0;
     std::vector<WindowState> projects_;
     std::map<std::uint64_t,Record> records_;
     std::deque<std::uint64_t> pendingMergeReviews_;

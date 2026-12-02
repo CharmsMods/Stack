@@ -24,6 +24,20 @@ LookProject Snapshot(const std::string& manifest,const Json& row) {
     LookProject p;p.manifest=TextPath(manifest);p.name=row.at("name");p.width=row.at("width");p.height=row.at("height");
     p.sources=Paths(row.at("sources"));p.outputs=Paths(row.at("outputs"));return p;
 }
+
+fs::path HistoryPath() {
+    return AppPaths::GetRuntimeLayout().localDataDirectory/L"Burst"/L"look-projects.json";
+}
+}
+std::vector<fs::path> ReadSavedLookReferences() {
+    std::vector<fs::path> refs;
+    const auto index=ReadIndex(HistoryPath());
+    for(const auto& row:index.at("projects").items()) {
+        const auto project=Snapshot(row.key(),row.value());
+        refs.insert(refs.end(),project.sources.begin(),project.sources.end());
+        refs.insert(refs.end(),project.outputs.begin(),project.outputs.end());
+    }
+    return refs;
 }
 LookProjectHistory::LookProjectHistory(HANDLE event):event_(event),worker_([this]{Run();}) {}
 LookProjectHistory::~LookProjectHistory(){
@@ -53,7 +67,7 @@ std::vector<LookHistoryUpdate> LookProjectHistory::Drain() {
 void LookProjectHistory::Run() {
     fs::path file;
     try{
-        file=AppPaths::GetRuntimeLayout().localDataDirectory/L"Burst"/L"look-projects.json";
+        file=HistoryPath();
         auto j=ReadIndex(file);LookHistoryUpdate restored;restored.startup=true;
         restored.selected=TextPath(j.value("selected",std::string{}));
         for(const auto& entry:j.at("projects").items())restored.projects.push_back(Snapshot(entry.key(),entry.value()));
@@ -109,10 +123,12 @@ void WindowSession::OpenLookProject(const LookProject& p) {
 }
 void WindowSession::OpenLookProject(const fs::path& path) {
     history_->Open(path,selected_);
+    ++pendingLookOpens_;
 }
 void WindowSession::ReceiveLookHistory() {
     const auto updates=history_->Drain();
     for(const auto& update:updates){
+        if(!update.opened.empty() && pendingLookOpens_)--pendingLookOpens_;
         if(!update.error.empty()){
             auto& row=AddProject();row.name=update.opened.empty()?"Saved projects":PathText(update.opened.filename());
             row.phase=WindowPhase::Failed;row.status=update.error;row.rows.push_back({update.error,true});++assetsRevision_;

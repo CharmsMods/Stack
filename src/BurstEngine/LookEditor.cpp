@@ -21,6 +21,7 @@ void LookEditor::PickProject() {
     catch(const std::exception& e) {openError_=e.what();}
 }
 void LookEditor::Hide() {
+    exportRequest_.clear();
     if(manifest_.empty()) return;
     worker_.ClearPreview();
     manifest_.clear(); document_.reset(); frame_.reset(); image_.Reset();
@@ -28,7 +29,9 @@ void LookEditor::Hide() {
 }
 void LookEditor::Select(const std::filesystem::path& path,std::uint64_t id) {
     if(manifest_==path && projectId_==id) return;
+    const bool openExport=exportRequest_==path;
     Hide();
+    if(openExport) exportRequest_=path;
     manifest_=path; projectId_=id;
     point_=-1; curve_=EditorCurve::Tone;
     graph_.edit=~std::uint64_t{};

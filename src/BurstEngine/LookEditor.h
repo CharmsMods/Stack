@@ -12,10 +12,12 @@ public:
     void SetWake(std::function<void()> wake) { worker_.SetWake(std::move(wake)); }
     void Open(const std::filesystem::path& path);
     void PickProject();
+    void RequestExport(const std::filesystem::path& manifest) { exportRequest_=manifest; }
     bool Receive(WindowSession&);
     void Hide();
     void Draw(WindowSession&,WindowRenderer&);
     bool Busy() const { return worker_.Busy(); }
+    bool HasPendingOpen() const { return !opening_.empty(); }
     bool Saving() const { return worker_.Saving(); }
     bool SaveFailed() const { return !saveErrors_.empty() || !presetErrors_.empty(); }
     void CancelOperation() { worker_.CancelOperation(); }
@@ -39,7 +41,7 @@ private:
     std::map<std::filesystem::path,std::shared_ptr<LookProject>> docs_;
     std::map<std::filesystem::path,std::uint64_t> projectEdits_;
     std::map<std::filesystem::path,std::string> notices_,saveErrors_,presetErrors_;
-    std::filesystem::path manifest_, opening_,exportFolder_;
+    std::filesystem::path manifest_, opening_,exportFolder_,exportRequest_;
     std::string openError_,previewError_;
     std::shared_ptr<LookProject> document_;
     std::shared_ptr<LookFrame> frame_;

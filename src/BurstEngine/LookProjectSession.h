@@ -6,6 +6,9 @@
 
 namespace Stack::BurstEngine {
 struct WindowState;
+// Worker-only. Includes saved source and output references even while startup
+// restoration is still pending or a referenced volume is offline.
+std::vector<std::filesystem::path> ReadSavedLookReferences();
 struct LookHistoryUpdate {
     bool startup=false;
     std::uint64_t selection=0;
