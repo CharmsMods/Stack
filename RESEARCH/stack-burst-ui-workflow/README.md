@@ -1,8 +1,8 @@
 # Stack Burst gallery workflow
 
-## Local implementation
+## Implementation history
 
-The existing draft PR supplied the starting history through `47eb3c52`, including the project identity and saved-look job-status improvements. Its base `440d620d` was already an ancestor. The subsequent implementation lives on the local `codex/stack-burst-ui-workflow` branch. The user requested local work only.
+Draft PR #13 supplied the starting history through `47eb3c52`, including the project identity and saved-look job-status improvements. The Windows build was verified with the implementation through `844ada86`. The user subsequently chose a single main-branch workflow for the local checkout and GitHub. Main includes the full development history through `fac5fb2f`.
 
 ## Browsing and selection
 
