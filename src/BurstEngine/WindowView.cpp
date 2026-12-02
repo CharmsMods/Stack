@@ -151,23 +151,35 @@ WindowAction WindowView::DrawWorkspace(WindowSession& session,const std::string&
             ImGui::TextDisabled("%zu files",session.AllOutputs().size());
         }
     } else {
+        ImGui::TextWrapped("%s",state.name.c_str());
+        if (!state.summary.empty()) ImGui::TextDisabled("%s",state.summary.c_str());
         if (state.denoiseModelSha256.empty()) {
             if (ImGui::Button("Merge settings")) ImGui::OpenPopup("Burst merge settings");
             ImGui::SameLine();
         }
         if (ImGui::Button("Details")) ImGui::OpenPopup("Burst project details");
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(state.name.c_str());
-        if(savedSet) {
-            if(ImGui::GetContentRegionAvail().x>ImGui::GetFontSize()*8.f) ImGui::SameLine();
-            if(ImGui::SmallButton(showProjectFiles_?"Edit set":"Project files")) showProjectFiles_=!showProjectFiles_;
+        if (savedSet) {
+            const char* label=showProjectFiles_?"Edit look":"Project files";
+            if (ImGui::GetContentRegionAvail().x>ImGui::CalcTextSize(label).x+2*ImGui::GetStyle().FramePadding.x)
+                ImGui::SameLine();
+            if (ImGui::Button(label)) showProjectFiles_=!showProjectFiles_;
         }
         if (state.denoiseModelSha256.empty()) DrawSettings(session,renderer.Device());
         Details(state,scale);
     }
 
-    if(savedSet && !showProjectFiles_) {
+    if (savedSet && !showProjectFiles_) {
+        // A committed merge can survive a later export failure or cancellation.
+        // The look workspace bypasses the gallery footer, so retain the job status here.
+        if (!notice.empty()) ImGui::TextWrapped("%s",notice.c_str());
+        if (!state.status.empty()) {
+            const bool warning=state.phase==WindowPhase::Failed || state.phase==WindowPhase::Canceled;
+            if (warning) ImGui::PushStyleColor(ImGuiCol_Text,WindowStyle::WarningColor());
+            ImGui::TextWrapped("%s",state.status.c_str());
+            if (warning) ImGui::PopStyleColor();
+        }
+        if (session.Busy())
+            ImGui::TextDisabled("%zu active   %zu queued",session.ActiveCount(),session.QueuedCount());
         editor_.Draw(session,renderer);
         return action;
     }
