@@ -3,6 +3,7 @@
 #include "WindowSession.h"
 #include "App/AppPaths.h"
 #include <fstream>
+#include <set>
 
 namespace Stack::BurstEngine {
 namespace fs=std::filesystem;
@@ -20,8 +21,8 @@ std::vector<fs::path> Paths(const Json& array) {
 Json Paths(const std::vector<fs::path>& paths) {
     auto array=Json::array();for(const auto& path:paths)array.push_back(PathText(path));return array;
 }
-LookProject Snapshot(const std::string& manifest,const Json& row) {
-    LookProject p;p.manifest=TextPath(manifest);p.name=row.at("name");p.width=row.at("width");p.height=row.at("height");
+LookProjectSummary Snapshot(const std::string& manifest,const Json& row) {
+    LookProjectSummary p;p.manifest=TextPath(manifest);p.name=row.at("name");p.width=row.at("width");p.height=row.at("height");
     p.sources=Paths(row.at("sources"));p.outputs=Paths(row.at("outputs"));return p;
 }
 
@@ -45,16 +46,12 @@ LookProjectHistory::~LookProjectHistory(){
     {std::lock_guard guard(mutex_);stopping_=true;opens_.clear();}
     wake_.notify_one();if(worker_.joinable())worker_.join();
 }
-void LookProjectHistory::Remember(const WindowState& project,bool selected) {
+void LookProjectHistory::Remember(const WindowState& project) {
     if(project.lookManifest.empty())return;
     auto row=Json{{"name",project.name},{"width",project.coverWidth},{"height",project.coverHeight},
         {"sources",Paths(project.sources)},{"outputs",Paths(project.outputs)}};
-    {std::lock_guard guard(mutex_);entries_[project.lookManifest]=std::move(row);if(selected)selected_=project.lookManifest;}
+    {std::lock_guard guard(mutex_);entries_[project.lookManifest]=std::move(row);}
     wake_.notify_one();
-}
-void LookProjectHistory::Select(const fs::path& path) {
-    if(path.empty())return;
-    {std::lock_guard guard(mutex_);selected_=path;}wake_.notify_one();
 }
 void LookProjectHistory::Open(const fs::path& path,std::uint64_t selection) {
     {std::lock_guard guard(mutex_);opens_.emplace_back(path,selection);}wake_.notify_one();
@@ -70,26 +67,24 @@ void LookProjectHistory::Run() {
     try{
         file=HistoryPath();
         auto j=ReadIndex(file);LookHistoryUpdate restored;restored.startup=true;
-        restored.selected=TextPath(j.value("selected",std::string{}));
         for(const auto& entry:j.at("projects").items())restored.projects.push_back(Snapshot(entry.key(),entry.value()));
         if(!restored.projects.empty())Post(std::move(restored));
     }catch(const std::exception& e){LookHistoryUpdate error;error.startup=true;error.error=e.what();Post(std::move(error));}
     for(;;){
-        std::map<fs::path,Json> entries;fs::path selected;
+        std::map<fs::path,Json> entries;
         std::vector<std::pair<fs::path,std::uint64_t>> opens;
         {
             std::unique_lock guard(mutex_);
-            wake_.wait(guard,[&]{return stopping_||!entries_.empty()||!selected_.empty()||!opens_.empty();});
-            if(stopping_ && entries_.empty() && selected_.empty())return;
-            entries.swap(entries_);selected.swap(selected_);opens.swap(opens_);
+            wake_.wait(guard,[&]{return stopping_||!entries_.empty()||!opens_.empty();});
+            if(stopping_ && entries_.empty())return;
+            entries.swap(entries_);opens.swap(opens_);
         }
-        if(!entries.empty()||!selected.empty()){
+        if(!entries.empty()){
             try{
                 fs::create_directories(file.parent_path());
                 LookProjectInternal::ProjectLock lock(file);
                 auto j=ReadIndex(file);
                 for(auto& [path,value]:entries)j["projects"][PathText(path)]=std::move(value);
-                if(!selected.empty())j["selected"]=PathText(selected);
                 LookProjectInternal::WriteAtomic(file,j);
             }catch(const std::exception& e){LookHistoryUpdate error;error.error=e.what();Post(std::move(error));}
         }
@@ -101,11 +96,15 @@ void LookProjectHistory::Run() {
         }
     }
 }
-std::uint64_t WindowSession::AdoptLookDocument(const LookProject& p) {
+std::uint64_t WindowSession::AdoptLookDocument(const LookProjectSummary& p) {
     const auto found=std::find_if(projects_.begin(),projects_.end(),[&](const auto& entry){
         return !entry.lookManifest.empty() && CompareStringOrdinal(entry.lookManifest.c_str(),-1,p.manifest.c_str(),-1,TRUE)==CSTR_EQUAL;
     });
     const bool fresh=found==projects_.end();
+    if(!fresh && found->closing) {
+        historyError_="This project is still closing. Open it again after the job finishes canceling.";
+        return 0;
+    }
     auto& project=fresh?AddProject():*found;
     project.lookManifest=p.manifest;project.name=p.name;project.sources=p.sources;
     project.coverWidth=p.width;project.coverHeight=p.height;
@@ -116,11 +115,24 @@ std::uint64_t WindowSession::AdoptLookDocument(const LookProject& p) {
     RecordOutputs(project,p.outputs);
     project.summary=std::to_string(project.sources.size())+" captures / "+std::to_string(project.outputs.size())+" saved";
     ++project.assetsRevision;++assetsRevision_;
+    closedLooks_.erase(project.lookManifest);
     return project.id;
 }
-void WindowSession::OpenLookProject(const LookProject& p) {
-    const auto id=AdoptLookDocument(p);selected_=id;
-    history_->Remember(State(),true);RefreshWorkPhase();
+bool WindowSession::OpenLookProject(const LookProject& p) {
+    const auto id=AdoptLookDocument(p);
+    if(!id)return false;
+    selected_=id;
+    history_->Remember(State());RefreshWorkPhase();
+    return true;
+}
+std::uint64_t WindowSession::ProjectForExport(const fs::path& manifest) {
+    for(const auto& project:projects_) {
+        if(!project.lookManifest.empty() &&
+           CompareStringOrdinal(project.lookManifest.c_str(),-1,manifest.c_str(),-1,TRUE)==CSTR_EQUAL)
+            return project.closing || ProjectWorking(project.id) ? 0 : project.id;
+    }
+    const auto found=closedLooks_.find(manifest);
+    return found==closedLooks_.end() ? 0 : AdoptLookDocument(found->second);
 }
 void WindowSession::OpenLookProject(const fs::path& path) {
     if(path.empty())return;
@@ -128,25 +140,31 @@ void WindowSession::OpenLookProject(const fs::path& path) {
     ++pendingLookOpens_;
 }
 void WindowSession::ReceiveLookHistory() {
-    const auto updates=history_->Drain();
-    for(const auto& update:updates){
+    auto updates=history_->Drain();
+    for(auto& update:updates){
         if(!update.opened.empty() && pendingLookOpens_)--pendingLookOpens_;
         if(!update.error.empty()){
-            auto& row=AddProject();row.name=update.opened.empty()?"Saved projects":PathText(update.opened.filename());
-            row.phase=WindowPhase::Failed;row.status=update.error;row.rows.push_back({update.error,true});++assetsRevision_;
-            if(!selected_ || (!update.opened.empty()&&selected_==update.selection))selected_=row.id;
+            historyError_=(update.opened.empty()?"Saved project history: ":"Could not open "+PathText(update.opened)+": ")+update.error;
             continue;
         }
-        const auto previous=selected_;std::uint64_t restored=0;
+        if(update.startup) {
+            // The catalogue describes saved merges, independently of this window's open tabs.
+            std::set<fs::path,ManifestLess> open;
+            for(const auto& project:projects_) if(!project.lookManifest.empty())open.insert(project.lookManifest);
+            std::set<fs::path,ManifestLess> outputs(outputs_.begin(),outputs_.end());
+            for(auto& saved:update.projects) {
+                for(const auto& path:saved.outputs)if(outputs.insert(path).second)outputs_.push_back(path);
+                if(!open.count(saved.manifest))closedLooks_.try_emplace(saved.manifest,std::move(saved));
+            }
+            continue;
+        }
+        const bool activate=selected_==update.selection;
         for(const auto& document:update.projects){
             const auto id=AdoptLookDocument(document);
-            if(!restored||document.manifest==update.selected)restored=id;
-            if(!update.startup){
-                const bool activate=previous==update.selection;
-                history_->Remember(projects_[records_.at(id).index],activate);if(activate)selected_=id;
-            }
+            if(!id)continue;
+            if(activate)SelectProject(id);
+            history_->Remember(projects_[records_.at(id).index]);
         }
-        if(update.startup && !previous)selected_=restored;
     }
     if(!updates.empty())RefreshWorkPhase();
 }
@@ -158,13 +176,13 @@ void WindowSession::RecordLookOutputs(std::uint64_t id,const std::vector<fs::pat
     if(project.outputs.size()==previous)return;
     for(std::size_t i=previous;i<project.outputs.size();++i)project.rows.push_back({PathText(project.outputs[i])});
     project.summary=std::to_string(project.sources.size())+" captures / "+std::to_string(project.outputs.size())+" saved";
-    history_->Remember(project,false);
+    history_->Remember(project);
 }
 void WindowSession::RefreshLookSources(std::uint64_t id,const std::vector<fs::path>& paths) {
     const auto it=records_.find(id);if(it==records_.end())return;
     auto& project=projects_[it->second.index];
     if(project.sources!=paths){
-        project.sources=paths;++project.assetsRevision;++assetsRevision_;history_->Remember(project,false);
+        project.sources=paths;++project.assetsRevision;++assetsRevision_;history_->Remember(project);
     }
 }
 }

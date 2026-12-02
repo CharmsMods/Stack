@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Look.h"
+#include "LookProjectSummary.h"
 #include "Output.h"
 #include "Protocol.h"
 #include "Selection.h"
@@ -9,16 +10,12 @@
 
 namespace Stack::BurstEngine {
 
-struct LookProject {
-    std::filesystem::path manifest;
-    std::string name, identity;
-    std::vector<std::filesystem::path> sources;
-    std::vector<std::filesystem::path> outputs;
+struct LookProject : LookProjectSummary {
+    std::string identity;
     LookKind active = LookKind::Natural;
     std::array<LookSettings,2> looks{DefaultLook(LookKind::Natural), DefaultLook(LookKind::ProtectHighlights)};
     std::array<std::optional<LookSettings>,2> beforeReset;
     bool collected = false;
-    unsigned width = 0, height = 0;
     std::size_t groups = 0;
     // Copies used by a project's ordered save worker share the observed
     // revision. A second independently opened instance detects stale writes.

@@ -6,7 +6,7 @@
 
 namespace Stack::Navigation {
 ProjectMenuAction DrawProjectMenu(const char* name,bool dirty,bool automatic,
-    const char* busyReason,float scale) {
+    const char* busyReason,float scale,bool* animating) {
     const ImVec2 sourceTop=ImGui::GetItemRectMin();
     ImGui::OpenPopupOnItemClick("ProjectActions");
     if(!ImGui::IsPopupOpen("ProjectActions"))return ProjectMenuAction::None;
@@ -25,6 +25,7 @@ ProjectMenuAction DrawProjectMenu(const char* name,bool dirty,bool automatic,
     }
     storage->SetInt(frameKey,frame);
     const float t=Notifications::SystemReducedMotion()?1.f:std::clamp((now-storage->GetFloat(timeKey))/.11f,0.f,1.f);
+    if(animating && t<1.f)*animating=true;
     const float alpha=1.f-(1.f-t)*(1.f-t)*(1.f-t);
     scale=std::max(.5f,scale);
     // Keep the popup clear of the project rail instead of opening under the pointer.

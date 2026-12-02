@@ -37,15 +37,58 @@ WindowState& WindowSession::AddProject() {
 }
 const WindowState& WindowSession::State() const {
     static const WindowState empty;
-    const auto it=records_.find(selected_);
-    return it==records_.end()?empty:projects_[it->second.index];
+    const auto* project=FindProject(selected_);
+    return project ? *project : empty;
+}
+const WindowState* WindowSession::FindProject(std::uint64_t id) const {
+    const auto it=records_.find(id);
+    return it==records_.end() ? nullptr : &projects_[it->second.index];
+}
+bool WindowSession::ProjectWorking(std::uint64_t id) const {
+    const auto it=records_.find(id);
+    return it!=records_.end() && bool(it->second.cancel);
 }
 void WindowSession::SelectProject(std::uint64_t id) {
-    if(records_.count(id)){
+    if(const auto* project=FindProject(id); project && !project->closing){
         selected_=id;
-        history_->Select(State().lookManifest);
         if(!Busy())workPhase_=State().phase;
     }
+}
+bool WindowSession::CloseProject(std::uint64_t id,bool cancelRunning) {
+    const auto it=records_.find(id);
+    if(it==records_.end())return false;
+    auto& project=projects_[it->second.index];
+    if(it->second.cancel && !cancelRunning)return false;
+    if(id==selected_)selected_=0;
+    if(it->second.cancel) {
+        project.closing=true;
+        it->second.cancel->store(true,std::memory_order_relaxed);
+        queue_->Wake();
+    } else RetireProject(id);
+    RefreshWorkPhase();
+    return true;
+}
+void WindowSession::RetireProject(std::uint64_t id) {
+    const auto record=records_.find(id);
+    const auto index=record->second.index;
+    auto& project=projects_[index];
+    // Keep only the saved merge's lookup metadata. Reviews, job plans and editor
+    // instance identity retire with this tab. Its files stay available to reopen.
+    if(!project.lookManifest.empty()) {
+        auto& summary=closedLooks_[project.lookManifest];
+        summary.manifest=std::move(project.lookManifest);
+        summary.name=std::move(project.name);
+        summary.sources=std::move(project.sources);
+        summary.outputs=std::move(project.outputs);
+        summary.width=project.coverWidth;
+        summary.height=project.coverHeight;
+    }
+    pendingMergeReviews_.erase(std::remove(pendingMergeReviews_.begin(),pendingMergeReviews_.end(),id),
+                              pendingMergeReviews_.end());
+    projects_.erase(projects_.begin()+index);
+    records_.erase(record);
+    for(std::size_t i=index;i<projects_.size();++i)records_.at(projects_[i].id).index=i;
+    ++assetsRevision_;
 }
 void WindowSession::SetOptions(BatchOptions options) {
     if(selected_&&!Working(State().phase))projects_[records_.at(selected_).index].options=PersistentOptions(std::move(options));
@@ -301,7 +344,7 @@ void WindowSession::AdoptBatch(std::uint64_t id,BatchResult batch,bool reviewOnl
     else {project.phase=WindowPhase::Finished;project.status=record.denoiseRecipe?"Denoise complete":"Merge complete";project.fraction=1;}
     if(!record.denoiseRecipe)
         project.summary=std::to_string(project.sources.size())+" captures / "+std::to_string(project.outputs.size())+" saved";
-    if(!project.lookManifest.empty())history_->Remember(project,id==selected_);
+    if(!project.lookManifest.empty())history_->Remember(project);
 }
 void WindowSession::RefreshWorkPhase() {
     readyCount_=activeCount_=queuedCount_=0;
@@ -322,6 +365,7 @@ void WindowSession::ReceiveUpdates() {
     auto changes=queue_->Drain();
     bool phasesChanged=false;
     for(auto& change:changes){
+        if(!FindProject(change.id))continue;
         if(change.coverWidth&&change.coverHeight){
             auto& project=projects_[records_.at(change.id).index];
             if(project.coverWidth!=change.coverWidth||project.coverHeight!=change.coverHeight){
@@ -336,13 +380,17 @@ void WindowSession::ReceiveUpdates() {
             RecordOutputs(project,change.partialOutputs);
             if(!change.lookManifest.empty()){
                 project.lookManifest=std::move(change.lookManifest);
-                history_->Remember(project,selected_==change.id);
+                history_->Remember(project);
             }
             phasesChanged|=project.phase!=change.phase;
             project.phase=change.phase;project.fraction=std::clamp(change.fraction,0.,1.);
             project.status=std::move(change.detail);
             if(!change.retryDetail.empty())project.retryDetail=std::move(change.retryDetail);
         }
+        // Selection and batch completions have relinquished this target's job.
+        // Adopt any committed outputs before releasing ownership.
+        if((change.selection || change.batch) && FindProject(change.id)->closing && !ProjectWorking(change.id))
+            RetireProject(change.id);
     }
     if(phasesChanged)RefreshWorkPhase();
 }

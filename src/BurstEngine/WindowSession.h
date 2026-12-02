@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Batch.h"
+#include "LookProjectSummary.h"
 #include "Protocol.h"
 
 #include <atomic>
@@ -32,7 +33,7 @@ struct WindowState {
     std::vector<std::filesystem::path> sources, outputs;
     BatchOptions options;
     std::vector<WindowRow> rows;
-    bool hasReview = false;
+    bool hasReview = false, closing = false;
     std::vector<BatchMeasurement> reviews;
     std::filesystem::path outputFolder;
     std::filesystem::path lookManifest;
@@ -64,7 +65,11 @@ public:
     void QueueSingleImageDenoise(std::vector<std::filesystem::path> paths, std::string modelSha256, BatchOptions options);
     void RetrySingleImageDenoise();
     void SelectProject(std::uint64_t id);
-    void OpenLookProject(const LookProject&); // adopt a worker-loaded document
+    const WindowState* FindProject(std::uint64_t id) const;
+    bool ProjectWorking(std::uint64_t id) const;
+    bool CloseProject(std::uint64_t id,bool cancelRunning=false);
+    std::uint64_t ProjectForExport(const std::filesystem::path& manifest);
+    bool OpenLookProject(const LookProject&); // adopt a worker-loaded document
     void OpenLookProject(const std::filesystem::path&); // queue a document open
     void RecordLookOutputs(std::uint64_t,const std::vector<std::filesystem::path>&);
     void RefreshLookSources(std::uint64_t,const std::vector<std::filesystem::path>&);
@@ -79,6 +84,8 @@ public:
     HANDLE UpdateEvent() const { return updateEvent_.Get(); }
     const WindowState& State() const;
     const std::vector<WindowState>& Projects() const { return projects_; }
+    const auto& ClosedLooks() const { return closedLooks_; }
+    const std::string& HistoryError() const { return historyError_; }
     std::uint64_t SelectedId() const { return selected_; }
     const std::vector<std::filesystem::path>& AllOutputs() const { return outputs_; }
     std::uint64_t AssetsRevision() const { return assetsRevision_; }
@@ -103,13 +110,14 @@ private:
         std::unique_ptr<SelectionResult> review;
     };
     WindowState& AddProject();
+    void RetireProject(std::uint64_t id);
     void AddSelection(std::vector<std::filesystem::path>, BatchOptions, bool autoStart, SelectionIntent);
     void SubmitSelection(WindowState&, Record&);
     void StartProject(std::uint64_t id, BatchOptions);
     void SubmitSingleImage(std::uint64_t id);
     void AdoptSelection(std::uint64_t id, SelectionResult);
     void AdoptBatch(std::uint64_t id, BatchResult, bool reviewOnly);
-    std::uint64_t AdoptLookDocument(const LookProject&);
+    std::uint64_t AdoptLookDocument(const LookProjectSummary&);
     void ReceiveLookHistory();
     void RecordOutputs(WindowState&,const std::vector<std::filesystem::path>&);
     void RefreshWorkPhase();
@@ -119,6 +127,13 @@ private:
     std::unique_ptr<LookProjectHistory> history_;
     std::size_t pendingLookOpens_=0;
     std::vector<WindowState> projects_;
+    struct ManifestLess {
+        bool operator()(const std::filesystem::path& a,const std::filesystem::path& b) const {
+            return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_LESS_THAN;
+        }
+    };
+    std::map<std::filesystem::path,LookProjectSummary,ManifestLess> closedLooks_;
+    std::string historyError_;
     std::map<std::uint64_t,Record> records_;
     std::deque<std::uint64_t> pendingMergeReviews_;
     std::vector<std::filesystem::path> outputs_;

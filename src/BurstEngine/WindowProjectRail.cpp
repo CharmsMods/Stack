@@ -4,6 +4,7 @@
 #include "App/AppHeaderStyle.h"
 #include "App/NavigationRail.h"
 #include "App/ProjectSidebarEntry.h"
+#include "App/ProjectSidebarMenu.h"
 #include <imgui_internal.h>
 
 namespace Stack::BurstEngine {
@@ -38,9 +39,10 @@ bool RailButton(const char* label, Navigation::Glyph glyph, bool selected, float
 }
 }
 
-RailAction ProjectRail::Draw(WindowSession& session, ThumbnailCache& thumbnails, BurstPage page)
+RailAction ProjectRail::Draw(WindowSession& session, ThumbnailCache& thumbnails, BurstPage page,bool panelOpen)
 {
     animating_=false;
+    closeTarget_=0;
     const float scale = ImGui::GetStyle().FontScaleDpi;
     const float size = Navigation::ButtonExtent * scale;
     auto action = RailAction::None;
@@ -52,12 +54,28 @@ RailAction ProjectRail::Draw(WindowSession& session, ThumbnailCache& thumbnails,
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0, 6.f * scale});
     if (ImGui::BeginChild("BurstNavigationRail", {Navigation::BarExtent * scale, 0},
             ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        const bool panelAvailable=page==BurstPage::Folder || (page==BurstPage::Project &&
+            session.SelectedId() && session.State().denoiseModelSha256.empty());
+        ImGui::BeginDisabled(!panelAvailable);
+        if(RailButton("Side panel",Navigation::Glyph::Panel,panelOpen && panelAvailable,scale,palette,animating_))
+            action=RailAction::TogglePanel;
+        ImGui::EndDisabled();
+        if(RailButton("Stack menu",Navigation::Glyph::Stack,ImGui::IsPopupOpen("Stack menu"),scale,palette,animating_))
+            ImGui::OpenPopup("Stack menu");
+        if(ImGui::IsPopupOpen("Stack menu"))
+            ImGui::SetNextWindowPos({ImGui::GetWindowPos().x+ImGui::GetWindowWidth()+6.f*scale,ImGui::GetItemRectMin().y},ImGuiCond_Appearing);
+        if(ImGui::BeginPopup("Stack menu")) {
+            if(ImGui::MenuItem("Open saved Burst project…"))action=RailAction::OpenSavedSet;
+            if(page==BurstPage::Project && session.SelectedId() && ImGui::MenuItem("Close project")) {
+                closeTarget_=session.SelectedId();
+                action=RailAction::CloseProject;
+            }
+            ImGui::EndPopup();
+        }
         if (RailButton("Gallery", Navigation::Glyph::Library, page==BurstPage::Folder, scale, palette, animating_))
             action = RailAction::ShowFolder;
         if (RailButton("All exports", Navigation::Glyph::Queue, page==BurstPage::Exports, scale, palette, animating_))
             action = RailAction::ShowExports;
-        if (RailButton("Open saved Burst project…", Navigation::Glyph::Stack, false, scale, palette, animating_))
-            action = RailAction::OpenSavedSet;
         ImGui::Separator();
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 3.f * scale);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0, 3.f * scale});
@@ -79,11 +97,20 @@ RailAction ProjectRail::Draw(WindowSession& session, ThumbnailCache& thumbnails,
                 const auto& project = projects[i];
                 ImGui::SetCursorPosY(start+rowOffsets_[i]);
                 ImGui::PushID(static_cast<int>(project.id));
+                ImGui::BeginDisabled(project.closing);
                 if (ImGui::InvisibleButton("##ProjectPill", {size-4.f*scale,rowOffsets_[i+1]-rowOffsets_[i]-3.f*scale}, ImGuiButtonFlags_EnableNav)) {
                     session.SelectProject(project.id);
                     action = RailAction::ShowProject;
                 }
                 const auto lo=ImGui::GetItemRectMin(), hi=ImGui::GetItemRectMax();
+                const bool middleClose=ImGui::IsMouseClicked(ImGuiMouseButton_Middle) &&
+                    !ImGui::GetTopMostPopupModal() &&
+                    ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup | ImGuiHoveredFlags_NoNavOverride);
+                if(middleClose) {
+                    ImGui::ClosePopupsOverWindow(ImGui::GetCurrentWindow(),false);
+                    closeTarget_=project.id;
+                    action=RailAction::CloseProject;
+                }
                 const auto& covers = project.outputs.empty() ? project.sources : project.outputs;
                 const auto photo = !project.lookManifest.empty() ? thumbnails.Request(project.lookManifest)
                     : covers.empty() ? ThumbnailView{} : thumbnails.Request(covers.front());
@@ -100,7 +127,21 @@ RailAction ProjectRail::Draw(WindowSession& session, ThumbnailCache& thumbnails,
                         ? ImGuiCol_PlotLinesHovered : ImGuiCol_TextDisabled);
                     draw->AddCircleFilled({hi.x-3*scale,lo.y+3*scale},2.f*scale,ink);
                 }
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s",project.name.c_str(),project.status.c_str());
+                if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("%s\n%s",project.name.c_str(),project.closing?"Closing project…":project.status.c_str());
+                if(!project.closing) {
+                    const bool busy=ImGui::IsPopupOpen("ProjectActions") && session.ProjectWorking(project.id);
+                    const auto command=Navigation::DrawProjectMenu(project.name.c_str(),false,false,
+                        busy?project.status.c_str():nullptr,scale,&animating_);
+                    if(command==Navigation::ProjectMenuAction::Open) {
+                        session.SelectProject(project.id);
+                        action=RailAction::ShowProject;
+                    } else if(command==Navigation::ProjectMenuAction::Close || command==Navigation::ProjectMenuAction::ForceClose) {
+                        closeTarget_=project.id;
+                        action=command==Navigation::ProjectMenuAction::Close ? RailAction::CloseProject : RailAction::ForceCloseProject;
+                    }
+                }
+                ImGui::EndDisabled();
                 ImGui::PopID();
             }
             if (count) {

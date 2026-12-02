@@ -38,7 +38,7 @@ private:
     std::string destinationLabel_;
     std::shared_ptr<const FolderGalleryResult> catalog_;
     std::filesystem::path destination_,refreshRoot_;
-    std::vector<std::pair<std::uint64_t,std::string>> matches_;
+    std::vector<std::pair<std::filesystem::path,std::string>> matches_;
     std::size_t finishedFileCount_=0;
     char name_[256]{};
     bool open_=false,finished_=false;

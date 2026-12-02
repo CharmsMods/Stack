@@ -64,8 +64,7 @@ void FolderFileActions::Begin(FolderFileIntent intent,std::vector<fs::path> path
     const std::set<fs::path,PathLess> selected(paths_.begin(),paths_.end());
     const std::set<fs::path,PathLess> finished(session.AllOutputs().begin(),session.AllOutputs().end());
     finishedFileCount_=std::count_if(selected.begin(),selected.end(),[&](const auto& path){return finished.count(path)>0;});
-    for(const auto& project:session.Projects()) {
-        if(project.lookManifest.empty() || Working(project.phase))continue;
+    const auto match=[&](const auto& project,const fs::path& manifest) {
         bool sameSources=false;
         if(project.sources.size()==selected.size()) {
             const std::set<fs::path,PathLess> sources(project.sources.begin(),project.sources.end());
@@ -79,8 +78,12 @@ void FolderFileActions::Begin(FolderFileIntent intent,std::vector<fs::path> path
             sameOutputs=std::all_of(selected.begin(),selected.end(),[&](const auto& path){return outputs.count(path)>0;});
         }
         if(sameSources || sameOutputs)
-            matches_.emplace_back(project.id,project.name+"  ·  "+PathText(project.lookManifest.parent_path()));
-    }
+            matches_.emplace_back(manifest,project.name+"  ·  "+PathText(manifest.parent_path()));
+    };
+    for(const auto& project:session.Projects())
+        if(!project.lookManifest.empty() && !project.closing && !Working(project.phase))
+            match(project,project.lookManifest);
+    for(const auto& [path,summary]:session.ClosedLooks())match(summary,path);
 }
 
 void FolderFileActions::Start(const WindowSession& session) {
@@ -127,7 +130,7 @@ std::uint64_t FolderFileActions::Draw(WindowSession& session,bool editorBusy) {
     if(!catalog_)return 0;
     if(open_ && matches_.size()==1) {
         open_=false;
-        const auto id=matches_.front().first;
+        const auto id=session.ProjectForExport(matches_.front().first);
         Clear();
         return id;
     }
@@ -162,9 +165,10 @@ std::uint64_t FolderFileActions::Draw(WindowSession& session,bool editorBusy) {
             ImGui::TextWrapped("This selection has no matching saved merge. To export an image from these original captures, drop the set on Merge. Finished files are available in All exports.");
         } else {
             ImGui::TextWrapped("Choose the saved merge to export.");
-            for(const auto& [id,label]:matches_) {
-                ImGui::PushID(static_cast<int>(id));
-                if(ImGui::Selectable(label.c_str())) {exportId=id;close=true;}
+            for(std::size_t i=0;i<matches_.size();++i) {
+                const auto& [manifest,label]=matches_[i];
+                ImGui::PushID(static_cast<int>(i));
+                if(ImGui::Selectable(label.c_str())) {exportId=session.ProjectForExport(manifest);close=true;}
                 if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",label.c_str());
                 ImGui::PopID();
             }
