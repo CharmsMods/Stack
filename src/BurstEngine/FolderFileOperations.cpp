@@ -20,6 +20,26 @@ struct PathLess {
 };
 using PathSet=std::set<fs::path,PathLess>;
 
+bool Missing(DWORD error) {return error==ERROR_FILE_NOT_FOUND || error==ERROR_PATH_NOT_FOUND;}
+
+// Open through links, so a known project reached through a junction, mapped
+// drive, hard link or short filename still protects the selected disk object.
+using FileId=std::pair<DWORD,std::uint64_t>;
+std::optional<FileId> ExistingFileId(const fs::path& path) {
+    Handle file(CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+        nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr));
+    if(!file) {
+        const auto error=GetLastError();
+        if(Missing(error))return {};
+        throw std::runtime_error("Could not check the referenced file "+PathText(path)+": "+
+            std::error_code(error,std::system_category()).message());
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    if(!GetFileInformationByHandle(file.Get(),&info) || !(info.nFileIndexHigh || info.nFileIndexLow))
+        throw std::runtime_error("Could not verify the file identity of "+PathText(path));
+    return FileId{info.dwVolumeSerialNumber,(std::uint64_t(info.nFileIndexHigh)<<32)|info.nFileIndexLow};
+}
+
 // A headless merge can publish after the folder snapshot without adding a
 // recent-project entry. Probe both of Batch's local publication layouts.
 void FindSiblingManifests(const fs::path& folder,PathSet& manifests,bool checkOutputFolders) {
@@ -61,7 +81,9 @@ void CheckDirectory(const fs::path& path,PathSet& checked) {
         const auto attrs=GetFileAttributesW(parent.c_str());
         if(attrs==INVALID_FILE_ATTRIBUTES || !(attrs&FILE_ATTRIBUTE_DIRECTORY) || (attrs&FILE_ATTRIBUTE_REPARSE_POINT))
             throw std::runtime_error("This folder is offline or redirected: "+PathText(parent));
-        if(!_wcsicmp(parent.filename().c_str(),L"Closet") || !_wcsicmp(parent.extension().c_str(),L".stack") ||
+        const auto name=parent.filename().wstring();
+        if(!_wcsicmp(name.c_str(),L"Closet") || !_wcsicmp(parent.extension().c_str(),L".stack") ||
+            (!_wcsnicmp(name.c_str(),L".stack-merged-",14) && fs::exists(parent/L"workspace.json")) ||
             fs::exists(parent/L"project.burstproject"))
             throw std::runtime_error("Files inside a saved project or managed store cannot be moved.");
         const auto projects=parent/L"Closet"/L"Projects";
@@ -150,16 +172,33 @@ FolderFileResult OrganizeFolderCaptures(const FolderMoveRequest& request) {
         for(const auto& path:paths)refs.insert(path.lexically_normal());
     };
     protect(request.protectedPaths);
-    protect(ReadSavedLookReferences());
+    const auto saved=ReadSavedLookReferences();
+    protect(saved.paths);
     PathSet manifests(catalog.lookManifests.begin(),catalog.lookManifests.end());
+    manifests.insert(saved.manifests.begin(),saved.manifests.end());
     for(const auto& folder:sourceFolders)FindSiblingManifests(folder,manifests,true);
     for(const auto& manifest:manifests) {
-        const auto project=OpenLookProject(manifest);
-        protect(project.sources);
-        protect(project.outputs);
+        if(!fs::exists(manifest))continue;
+        try {
+            const auto project=OpenLookProject(manifest);
+            protect(project.sources);
+            protect(project.outputs);
+        } catch(const std::exception& e) {
+            throw std::runtime_error("Could not check saved project "+PathText(manifest)+": "+e.what());
+        }
     }
     for(const auto& path:request.paths)
         if(refs.count(path))throw std::runtime_error("A project or job references "+PathText(path)+". Its location is protected.");
+    if(!refs.empty()) {
+        std::set<FileId> protectedIds;
+        for(const auto& ref:refs)
+            if(const auto id=ExistingFileId(ref))protectedIds.insert(*id);
+        for(const auto& path:request.paths) {
+            const auto id=ExistingFileId(path);
+            if(!id)throw std::runtime_error("The capture is no longer available: "+PathText(path));
+            if(protectedIds.count(*id))throw std::runtime_error("A project or job references "+PathText(path)+" through another file path.");
+        }
+    }
     // Recheck after inspecting potentially slow project storage.
     CheckStackInstances();
     if(!request.newFolder)return Recycle(request.paths,stamps);

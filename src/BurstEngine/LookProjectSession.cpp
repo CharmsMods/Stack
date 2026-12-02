@@ -29,13 +29,14 @@ fs::path HistoryPath() {
     return AppPaths::GetRuntimeLayout().localDataDirectory/L"Burst"/L"look-projects.json";
 }
 }
-std::vector<fs::path> ReadSavedLookReferences() {
-    std::vector<fs::path> refs;
+SavedLookReferences ReadSavedLookReferences() {
+    SavedLookReferences refs;
     const auto index=ReadIndex(HistoryPath());
     for(const auto& row:index.at("projects").items()) {
         const auto project=Snapshot(row.key(),row.value());
-        refs.insert(refs.end(),project.sources.begin(),project.sources.end());
-        refs.insert(refs.end(),project.outputs.begin(),project.outputs.end());
+        refs.manifests.push_back(project.manifest);
+        refs.paths.insert(refs.paths.end(),project.sources.begin(),project.sources.end());
+        refs.paths.insert(refs.paths.end(),project.outputs.begin(),project.outputs.end());
     }
     return refs;
 }
