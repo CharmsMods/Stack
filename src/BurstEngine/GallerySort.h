@@ -36,7 +36,7 @@ struct GallerySortRequest {
     std::shared_ptr<const FolderGalleryResult> catalog;
     std::filesystem::path scope;
     GalleryOrder order;
-    bool includeSubfolders = true;
+    bool includeSubfolders = false;
     std::shared_ptr<const GalleryKeys> custom;
     std::shared_ptr<const GalleryOrderEdit> edit;
     bool usePreferences=false, commitPreferences=false;

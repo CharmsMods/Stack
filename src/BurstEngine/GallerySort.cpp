@@ -26,7 +26,7 @@ bool VisibleFolder(const std::filesystem::path& parent, const GallerySortRequest
 }
 
 std::shared_ptr<const GalleryKeys> ApplyEdit(const GallerySortRequest& request,
-                                             const GalleryKeys& catalogKeys) {
+                                             GalleryKeys catalogKeys) {
     const auto& edit = *request.edit;
     std::vector<RawGallerySimilarityStack> slots;
     GalleryKeys visible;
@@ -40,6 +40,11 @@ std::shared_ptr<const GalleryKeys> ApplyEdit(const GallerySortRequest& request,
         } else slot.sourceKeys.push_back(edit.visible->sourceKeys[i]);
         visible.insert(visible.end(), slot.sourceKeys.begin(), slot.sourceKeys.end());
         slots.push_back(std::move(slot));
+    }
+    if (!request.catalog->allDescendantsListed && request.custom) {
+        // A direct listing cannot invalidate saved positions in unseen subfolders.
+        for (const auto& key : *request.custom)
+            if (key.find('/') != std::string::npos) catalogKeys.push_back(key);
     }
     auto order = NormalizeRawGalleryManualSourceOrder(request.custom ? *request.custom : visible, catalogKeys);
     if (!edit.moving.empty()) {
@@ -78,7 +83,7 @@ GallerySortResult Build(const GallerySortRequest& request, const std::function<b
             stacks.push_back({std::move(folder), i, {std::move(key)}});
         }
     }
-    const auto custom = request.edit ? ApplyEdit(request, allKeys) : request.custom;
+    const auto custom = request.edit ? ApplyEdit(request, std::move(allKeys)) : request.custom;
     RawGalleryManualGrouping organization;
     organization.sortMode = request.order;
     if (custom && request.order == GalleryOrder::Manual) organization.manualSourceOrder = *custom;
@@ -190,7 +195,7 @@ struct GallerySort::Worker {
                 GalleryKeys keys;
                 keys.reserve(work.catalog->entries.size());
                 for(const auto& file:work.catalog->entries)keys.push_back(file.relativePath.generic_u8string());
-                return ApplyEdit(work,keys);
+                return ApplyEdit(work,std::move(keys));
             };
         }
         try{preference=WriteGalleryOrder(work.catalog->root,work.order,manual,grouping);}

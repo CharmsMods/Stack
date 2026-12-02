@@ -21,7 +21,7 @@ struct GalleryView::State {
     std::shared_ptr<const GalleryKeys> custom;
     std::shared_ptr<const GalleryOrderEdit> edit;
     std::string sortError, preferenceWarning;
-    bool includeSubfolders = true;
+    bool includeSubfolders = false;
     float thumbnailScale = 1.f;
     bool folderBusy = false;
     bool hideWhileSorting = false;

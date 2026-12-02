@@ -1,17 +1,18 @@
 #include "FolderGalleryCatalog.h"
-#include "App/AppPaths.h"
-#include "Protocol.h"
+#include "GalleryLocationPreferences.h"
 #include "Persistence/BracketDngMaster.h"
 #include "Persistence/ManagedAssetPaths.h"
 #include "Raw/RawGalleryInputPolicy.h"
 #include "Raw/RawLoader.h"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <fstream>
-#include <map>
 #include <mutex>
 #include <new>
 #include <stdexcept>
@@ -20,84 +21,27 @@
 namespace Stack::BurstEngine {
 namespace fs=std::filesystem;
 namespace {
-struct Location {
-    fs::path root, scope;
-    bool filmstrip = false;
-};
 
-fs::path LocationFile() {
-    return AppPaths::GetRuntimeLayout().localDataDirectory / L"Burst" / L"gallery-location.json";
-}
-
-Location ReadLocation() {
-    const auto file = LocationFile();
-    if (!fs::exists(file) || fs::file_size(file) > 256 * 1024) return {};
-    std::ifstream input(file, std::ios::binary);
-    const auto saved = Json::parse(input, nullptr, false);
-    if (!saved.is_object()) return {};
-    if (saved.value("version", 0) != 1) return {};
-    auto path = TextPath(saved.value("root", std::string{}));
-    if (!path.is_absolute()) path.clear();
-    return {std::move(path), TextPath(saved.value("scope", std::string{})), saved.value("filmstrip", false)};
-}
-
-void SaveLocation(const Location& location) {
-    const auto file = LocationFile();
-    fs::create_directories(file.parent_path());
-    const auto temp = file.parent_path() / (UniqueId() + ".tmp");
-    try {
-        std::ofstream out(temp, std::ios::binary);
-        out << Json{{"version",1}, {"root",PathText(location.root)}, {"scope",PathText(location.scope)},
-            {"filmstrip",location.filmstrip}}.dump();
-        out.close();
-        if (!out || !MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-            throw std::runtime_error(WindowsError("Save gallery location"));
-    } catch (...) {
-        std::error_code ignored;
-        fs::remove(temp, ignored);
-        throw;
-    }
-}
-
-void CountFolders(FolderGalleryResult& result) {
-    std::map<fs::path,std::size_t> counts;
-    counts[{}]=0;
-    for(const auto& item:result.entries)++counts[item.relativePath.parent_path()];
-    std::map<fs::path,FolderGalleryFolder> folders;
-    for(const auto& item:counts){
-        auto parent=item.first;
-        folders[parent].directCount=item.second;
-        for(;;){
-            auto& folder=folders[parent];
-            folder.relativePath=parent;
-            folder.subtreeCount+=item.second;
-            if(parent.empty())break;
-            parent=parent.parent_path();
-        }
-    }
-    result.folders.reserve(folders.size());
-    for(auto& item:folders)result.folders.push_back(std::move(item.second));
-}
-
-void ListFolder(FolderGalleryResult& result,const std::function<bool()>& canceled) {
-    std::error_code error;
-    fs::recursive_directory_iterator entry(result.root,fs::directory_options::skip_permission_denied,error),end;
-    if(error){result.error=error.message();return;}
+void ListDirectory(FolderGalleryResult& result,const fs::path& folder,std::vector<fs::path>* children,
+                   const std::function<bool()>& canceled) {
+    const auto options=folder==result.root ? fs::directory_options::none : fs::directory_options::skip_permission_denied;
     const auto fileAnchor=fs::file_time_type::clock::now();
     const auto systemAnchor=std::chrono::system_clock::now();
-    for(;entry!=end&&!canceled();entry.increment(error)){
-        if(error){error.clear();continue;}
-        const auto& path=entry->path();
-        if(entry->is_directory(error)){
+    for(const auto& entry:fs::directory_iterator(folder,options)){
+        if(canceled())return;
+        const auto& path=entry.path();
+        std::error_code error;
+        if(entry.is_directory(error)){
+            if(!children)continue;
+            const auto attributes=GetFileAttributesW(path.c_str());
+            if(attributes==INVALID_FILE_ATTRIBUTES || (attributes&FILE_ATTRIBUTE_REPARSE_POINT))continue;
             const auto name=RawWorkspace::RawGalleryPathOrderKey(path.filename().u8string());
-            if((name=="closet"||name.rfind(".stack-merged-",0)==0)&&Project::IsPhotoCloset(path))
-                entry.disable_recursion_pending();
+            if((name=="closet"||name.rfind(".stack-merged-",0)==0)&&Project::IsPhotoCloset(path))continue;
+            children->push_back(path);
             continue;
         }
-        if(_wcsicmp(path.extension().c_str(),L".burstproject")==0 && entry->is_regular_file(error))
-            result.lookManifests.push_back(path);
-        if(!RawWorkspace::IsGalleryRawPath(path)||!entry->is_regular_file(error))continue;
-        if(RawWorkspace::RawGalleryPathOrderKey(path.extension().u8string())==".dng"){
+        if(!RawWorkspace::IsGalleryRawPath(path)||!entry.is_regular_file(error))continue;
+        if(_wcsicmp(path.extension().c_str(),L".dng")==0){
             const auto marker=Project::DngMaster::ReadMetadata(path);
             if(marker.is_object()&&marker.contains("resultId")&&marker["resultId"].is_string())continue;
         }
@@ -105,7 +49,7 @@ void ListFolder(FolderGalleryResult& result,const std::function<bool()>& cancele
         item.path=path;
         item.relativePath=path.lexically_relative(result.root);
         item.relativeKey=RawWorkspace::RawGalleryPathOrderKey(item.relativePath.generic_u8string());
-        const auto modified=entry->last_write_time(error);
+        const auto modified=entry.last_write_time(error);
         if(!error){
             item.modifiedTicks=modified.time_since_epoch().count();
             const auto time=systemAnchor+std::chrono::duration_cast<std::chrono::system_clock::duration>(modified-fileAnchor);
@@ -113,13 +57,13 @@ void ListFolder(FolderGalleryResult& result,const std::function<bool()>& cancele
         }
         result.entries.push_back(std::move(item));
     }
-    if(canceled())return;
+}
+
+void SortListing(FolderGalleryResult& result){
     std::sort(result.entries.begin(),result.entries.end(),[](const auto& a,const auto& b){
         return a.relativeKey!=b.relativeKey?a.relativeKey<b.relativeKey:a.relativePath<b.relativePath;
     });
-    CountFolders(result);
 }
-
 void ReadHeader(FolderGalleryEntry& item){
     Raw::RawMetadata metadata;
     if(!Raw::RawLoader::LoadMetadata(item.path.u8string(),metadata))return;
@@ -146,21 +90,18 @@ public:
         std::lock_guard lock(mutex_);
         wake_=std::move(wake);
     }
-    std::uint64_t Request(std::optional<fs::path> root, bool restore=false){
+    std::uint64_t Request(std::optional<fs::path> root, bool include=false,bool restore=false){
         std::lock_guard lock(mutex_);
         const auto id=++generation_;
         request_=std::move(root);
         restore_=restore;
+        include_=include;
         ready_.reset();
         hasReady_=false;
         changed_.notify_one();
         return id;
     }
-    void Remember(fs::path path, fs::path scope, bool filmstrip) {
-        std::lock_guard lock(mutex_);
-        save_ = Location{std::move(path),std::move(scope),filmstrip};
-        changed_.notify_one();
-    }
+    GalleryLocationPreferences preferences;
     std::optional<FolderGalleryResult> Take(){
         if(!hasReady_.load(std::memory_order_acquire))return {};
         std::lock_guard lock(mutex_);
@@ -181,35 +122,54 @@ private:
         }
         if(wake)wake();
     }
+    void ReadFolder(FolderGalleryResult& result,bool include,const std::function<bool()>& canceled){
+        std::vector<fs::path> children;
+        ListDirectory(result,result.root,include ? &children : nullptr,canceled);
+        if(canceled())return;
+        SortListing(result);
+        if(!children.empty()){
+            Publish(result);
+            while(!children.empty()){
+                auto next=std::move(children.back());
+                children.pop_back();
+                ListDirectory(result,next,&children,canceled);
+                if(canceled())return;
+            }
+            SortListing(result);
+        }
+        result.allDescendantsListed=include;
+        if(!result.entries.empty()){
+            Publish(result);
+            for(auto& item:result.entries){
+                if(canceled())return;
+                try{ReadHeader(item);}
+                catch(const std::bad_alloc&){throw;}
+                catch(const std::exception&){
+                    // An unreadable camera header leaves this photo in the listing.
+                }
+            }
+        }
+    }
     void Run(){
+        std::optional<GalleryLocation> startup;
         for(;;){
             FolderGalleryResult result;
-            std::optional<Location> save;
-            bool restore=false;
+            bool restore=false,include=false;
             {
                 std::unique_lock lock(mutex_);
-                changed_.wait(lock,[&]{return stopping_||request_||save_;});
-                save.swap(save_);
-                if (!stopping_ && request_) {
-                    result.root=std::move(*request_);
-                    request_.reset();
-                    result.generation=generation_;
-                    restore=restore_;
-                } else if (stopping_ && !save) return;
+                changed_.wait(lock,[&]{return stopping_||request_;});
+                if(stopping_)return;
+                result.root=std::move(*request_);
+                request_.reset();
+                result.generation=generation_;
+                restore=restore_;
+                include=include_;
             }
-            if (save) {
-                // This is a convenience preference. A failed write must not prevent browsing.
-                try { SaveLocation(*save); } catch (const std::exception&) {}
-            }
-            if (!result.generation) continue;
             const auto canceled=[&]{return generation_.load(std::memory_order_relaxed)!=result.generation;};
             try{
-                if (restore) {
-                    auto previous = ReadLocation();
-                    result.root = std::move(previous.root);
-                    result.restoredScope = std::move(previous.scope);
-                    result.restoredFilmstrip = previous.filmstrip;
-                }
+                if(!startup)startup=GalleryLocationPreferences::Read();
+                result.restoredFilmstrip=startup->filmstrip;
+                if(restore)result.root=startup->folder;
                 if(result.root.empty())throw std::invalid_argument("Choose a folder or file.");
                 std::error_code error;
                 auto absolute=fs::absolute(result.root,error);
@@ -218,25 +178,11 @@ private:
                 if(error)result.error=error.message();
                 else if(fs::is_regular_file(status))result.regularFile=true;
                 else if(!fs::is_directory(status))result.error="The selected item is not a folder or file.";
-                else {
-                    ListFolder(result,canceled);
-                    if(canceled())continue;
-                    if(!result.entries.empty()){
-                        Publish(result);
-                        for(auto& item:result.entries){
-                            if(canceled())break;
-                            try{ReadHeader(item);}
-                            catch(const std::bad_alloc&){throw;}
-                            catch(const std::exception&){
-                                // An unreadable camera header leaves this
-                                // photo in the listing with unknown metadata.
-                            }
-                        }
-                    }
-                }
+                else ReadFolder(result,include,canceled);
             }catch(const std::exception& error){result.error=error.what();}
-            if (restore && (result.regularFile || !result.error.empty())) {
+            if(restore && (result.regularFile || !result.error.empty())){
                 result.root.clear();
+                result.entries.clear();
                 result.regularFile=false;
                 result.error.clear();
             }
@@ -249,21 +195,19 @@ private:
     std::mutex mutex_;
     std::condition_variable changed_;
     std::optional<fs::path> request_;
-    std::optional<Location> save_;
     std::optional<FolderGalleryResult> ready_;
     std::function<void()> wake_;
-    bool stopping_=false, restore_=false;
+    bool stopping_=false, restore_=false, include_=false;
     std::thread worker_;
 };
 
 FolderGalleryCatalog::FolderGalleryCatalog():impl_(std::make_unique<Impl>()) {}
 FolderGalleryCatalog::~FolderGalleryCatalog()=default;
 void FolderGalleryCatalog::SetWake(std::function<void()> wake){impl_->SetWake(std::move(wake));}
-std::uint64_t FolderGalleryCatalog::Open(fs::path root){return impl_->Request(std::move(root));}
-std::uint64_t FolderGalleryCatalog::RestoreLastLocation(){return impl_->Request(fs::path{},true);}
-void FolderGalleryCatalog::RememberLocation(fs::path root,fs::path scope,bool filmstrip){
-    impl_->Remember(std::move(root),std::move(scope),filmstrip);
-}
+std::uint64_t FolderGalleryCatalog::Open(fs::path root,bool include){return impl_->Request(std::move(root),include);}
+std::uint64_t FolderGalleryCatalog::RestoreLastLocation(){return impl_->Request(fs::path{},false,true);}
+void FolderGalleryCatalog::RememberFolder(fs::path root){impl_->preferences.RememberFolder(std::move(root));}
+void FolderGalleryCatalog::RememberMode(bool filmstrip){impl_->preferences.RememberMode(filmstrip);}
 void FolderGalleryCatalog::Cancel(){impl_->Request(std::nullopt);}
 std::optional<FolderGalleryResult> FolderGalleryCatalog::Take(){return impl_->Take();}
 

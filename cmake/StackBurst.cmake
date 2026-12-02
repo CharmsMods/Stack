@@ -45,7 +45,7 @@ set(STACK_BURST_SOURCE_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/GalleryOrderPreferences.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/GalleryViewOptions.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/FolderGalleryCatalog.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/FolderScopePicker.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/GalleryLocationPreferences.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/FolderWorkspace.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/FolderFileActions.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/FolderFileOperations.cpp"

@@ -144,8 +144,10 @@ void GalleryView::State::ViewOptions(float unit) {
     if (!ImGui::BeginPopup("##view-options")) return;
     ImGui::TextUnformatted("View options");
     ImGui::Separator();
-    auto current = std::find_if(std::begin(choices), std::end(choices),
-        [&](const OrderChoice& choice) { return choice.first == order || choice.reverse == order; });
+    const bool folderName = order == Mode::FolderThenNameAscending || order == Mode::FolderThenNameDescending;
+    auto current = std::find_if(std::begin(choices), std::end(choices),[&](const OrderChoice& choice) {
+        return choice.first == order || choice.reverse == order || (folderName && choice.first == Mode::TimelineByFolder);
+    });
     if (current == std::end(choices)) current = choices;
     ImGui::TextDisabled("Organize by");
     ImGui::SetNextItemWidth(-1);
@@ -158,17 +160,20 @@ void GalleryView::State::ViewOptions(float unit) {
     if (current->firstLabel) {
         ImGui::TextDisabled("Order");
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##Order",order == current->first ? current->firstLabel : current->reverseLabel)) {
+        const char* label = folderName ? (order == Mode::FolderThenNameAscending ? "Name A to Z" : "Name Z to A") :
+            (order == current->first ? current->firstLabel : current->reverseLabel);
+        if (ImGui::BeginCombo("##Order",label)) {
             if (ImGui::Selectable(current->firstLabel,order == current->first)) Order(current->first);
             if (ImGui::Selectable(current->reverseLabel,order == current->reverse)) Order(current->reverse);
+            if (current->first == Mode::TimelineByFolder) {
+                if (ImGui::Selectable("Name A to Z",order == Mode::FolderThenNameAscending)) Order(Mode::FolderThenNameAscending);
+                if (ImGui::Selectable("Name Z to A",order == Mode::FolderThenNameDescending)) Order(Mode::FolderThenNameDescending);
+            }
             ImGui::EndCombo();
         }
     } else ImGui::TextWrapped("Drop on a card to group. Drop at a card edge or use Alt+Left/Right to reorder.");
     ImGui::Separator();
-    if (ImGui::Checkbox("Include subfolders",&includeSubfolders)) {
-        hideWhileSorting = true;
-        RequestSort();
-    }
+    if (ImGui::Checkbox("Include subfolders",&includeSubfolders)) hideWhileSorting = true;
     ImGui::TextDisabled("Thumbnail size");
     ImGui::SetNextItemWidth(-1);
     if (ImGui::SliderFloat("##ThumbnailSize",&thumbnailScale,.65f,1.75f,"%.1fx",ImGuiSliderFlags_AlwaysClamp))

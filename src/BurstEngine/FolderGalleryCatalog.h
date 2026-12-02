@@ -19,33 +19,27 @@ struct FolderGalleryEntry {
     unsigned width=0, height=0; // Upright dimensions from the RAW header.
 };
 
-struct FolderGalleryFolder {
-    std::filesystem::path relativePath; // Empty for the selected root.
-    std::size_t directCount=0, subtreeCount=0;
-};
-
 struct FolderGalleryResult {
     std::filesystem::path root;
     std::uint64_t generation=0;
     std::vector<FolderGalleryEntry> entries;
-    std::vector<FolderGalleryFolder> folders;
-    std::vector<std::filesystem::path> lookManifests;
     std::optional<bool> restoredFilmstrip;
-    std::filesystem::path restoredScope;
+    bool allDescendantsListed=false;
     bool complete=false, regularFile=false;
     std::string error;
 };
 
-// One latest-request-wins folder browser. The initial recursive listing is
-// usable before camera headers finish. Take moves the most recent snapshot.
+// The opened directory is published before optional descendants and RAW headers.
+// A newer navigation supersedes all snapshots of the previous request.
 class FolderGalleryCatalog {
 public:
     FolderGalleryCatalog();
     ~FolderGalleryCatalog();
     void SetWake(std::function<void()> wake);
-    std::uint64_t Open(std::filesystem::path root);
+    std::uint64_t Open(std::filesystem::path root, bool includeSubfolders=false);
     std::uint64_t RestoreLastLocation();
-    void RememberLocation(std::filesystem::path root, std::filesystem::path scope, bool filmstrip);
+    void RememberFolder(std::filesystem::path root);
+    void RememberMode(bool filmstrip);
     void Cancel();
     std::optional<FolderGalleryResult> Take();
 private:

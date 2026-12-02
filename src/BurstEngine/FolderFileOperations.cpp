@@ -1,5 +1,6 @@
 #include "FolderFileOperations.h"
 #include "LookProjectSession.h"
+#include "Persistence/ManagedAssetPaths.h"
 #include "Platform/BrowserFileHistory.h"
 #include "Raw/RawGalleryInputPolicy.h"
 
@@ -56,6 +57,26 @@ void FindSiblingManifests(const fs::path& folder,PathSet& manifests,bool checkOu
         } else if(checkOutputFolders && _wcsnicmp(name.c_str(),L"Stack Burst",11)==0) {
             FindSiblingManifests(path,manifests,false);
         }
+    }
+}
+
+// Folder browsing lists only the requested captures. Check project references
+// across the whole catalog root on the file-operation worker, at time of use.
+void FindCatalogManifests(const fs::path& root,PathSet& manifests) {
+    for(fs::recursive_directory_iterator it(root),end;it!=end;++it) {
+        const auto& path=it->path();
+        if(it->is_directory()) {
+            const auto attrs=GetFileAttributesW(path.c_str());
+            if(attrs==INVALID_FILE_ATTRIBUTES)throw std::runtime_error("Could not inspect "+PathText(path));
+            if(attrs&FILE_ATTRIBUTE_REPARSE_POINT) {
+                it.disable_recursion_pending();
+                continue;
+            }
+            const auto name=RawWorkspace::RawGalleryPathOrderKey(path.filename().u8string());
+            if((name=="closet"||name.rfind(".stack-merged-",0)==0)&&Project::IsPhotoCloset(path))
+                it.disable_recursion_pending();
+        } else if(!_wcsicmp(path.extension().c_str(),L".burstproject") && it->is_regular_file())
+            manifests.insert(path);
     }
 }
 
@@ -175,8 +196,8 @@ FolderFileResult OrganizeFolderCaptures(const FolderMoveRequest& request) {
     protect(request.protectedPaths);
     const auto saved=ReadSavedLookReferences();
     protect(saved.paths);
-    PathSet manifests(catalog.lookManifests.begin(),catalog.lookManifests.end());
-    manifests.insert(saved.manifests.begin(),saved.manifests.end());
+    PathSet manifests(saved.manifests.begin(),saved.manifests.end());
+    FindCatalogManifests(catalog.root,manifests);
     for(const auto& folder:sourceFolders)FindSiblingManifests(folder,manifests,true);
     for(const auto& manifest:manifests) {
         if(!fs::exists(manifest))continue;
