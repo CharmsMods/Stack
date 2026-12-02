@@ -1,4 +1,5 @@
 #include "GallerySort.h"
+#include "Editor/Internal/RawLab/GalleryFileTypeFilter.h"
 #include "FolderGalleryCatalog.h"
 #include "GalleryOrderPreferences.h"
 #include "Raw/RawGallerySimilarity.h"
@@ -76,7 +77,7 @@ GallerySortResult Build(const GallerySortRequest& request, const std::function<b
         if (!visible && !request.edit) continue;
         auto key = file.relativePath.generic_u8string();
         if (request.edit) allKeys.push_back(key);
-        if (visible) {
+        if (visible && Editor::RawLabInternal::GalleryFileTypeMatches(key,request.fileTypes)) {
             auto folder = parent.generic_u8string();
             sources.push_back({key, file.relativePath.filename().u8string(), folder,
                 file.modifiedTicks, i, file.modified, file.captured});
@@ -91,6 +92,10 @@ GallerySortResult Build(const GallerySortRequest& request, const std::function<b
     stacks = SortRawGalleryFilmstripStacks(std::move(stacks), sources, organization);
     if (obsolete()) return {};
     auto display = std::make_shared<GalleryPresentation>();
+    display->catalog=request.catalog;
+    display->originalCount=std::to_string(sources.size());
+    for (const auto& stack:stacks)
+        display->catalogPositions.emplace(entries[stack.anchorCatalogIndex].path,stack.anchorCatalogIndex);
     display->items.reserve(stacks.size());
     display->sourceKeys.reserve(stacks.size());
     const auto rootLabel=request.catalog->root.filename().empty() ? request.catalog->root.u8string() :
@@ -131,6 +136,7 @@ GallerySortResult Build(const GallerySortRequest& request, const std::function<b
         const auto& file = entries[stack.anchorCatalogIndex];
         const auto found = byMember.find(stack.sourceKeys.front());
         if (found == byMember.end()) {
+            if(request.bracketsOnly) continue;
             display->items.push_back({file.path, file.relativePath.filename().u8string(), false,
                 stack.folderKey.empty() ? rootLabel : std::move(stack.folderKey)});
             display->sourceKeys.push_back(std::move(stack.sourceKeys.front()));
@@ -141,6 +147,7 @@ GallerySortResult Build(const GallerySortRequest& request, const std::function<b
             } else append(request.catalog->root / std::filesystem::u8path(group->key), group, false);
         }
     }
+    display->bracketCount=std::to_string(emitted.size());
     display->Prepare();
     return {std::move(display), custom};
 }

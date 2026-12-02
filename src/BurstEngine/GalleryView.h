@@ -10,6 +10,8 @@
 #include <vector>
 
 namespace Stack::BurstEngine {
+struct FolderGalleryEntry;
+class GallerySidebar;
 
 class ThumbnailCache;
 struct FolderGalleryResult;
@@ -72,8 +74,12 @@ public:
 
     // Fills the current region. An activated finished file is returned for
     // the window to reveal. Source activation opens the fitted preview here.
-    std::optional<std::filesystem::path> Draw(ThumbnailCache& thumbnails, const char* emptyMessage = nullptr,
-                                              bool* layoutPicked = nullptr);
+    std::optional<std::filesystem::path> Draw(ThumbnailCache& thumbnails, const char* emptyMessage = nullptr);
+    bool PropertiesOpen() const;
+    void SetPropertiesOpen(bool open);
+    const FolderGalleryEntry* InspectorEntry() const;
+    const std::filesystem::path* FocusedPath() const;
+    friend class GallerySidebar;
 
 private:
     struct State;

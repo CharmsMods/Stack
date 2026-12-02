@@ -1,4 +1,5 @@
 #include "GalleryViewState.h"
+#include "FolderGalleryCatalog.h"
 #include "Library/LibraryControls.h"
 #include <algorithm>
 #include <utility>
@@ -26,6 +27,8 @@ void GalleryView::State::Adopt(std::shared_ptr<const GalleryPresentation> next) 
         const auto found = next->positions.find(display->items[index].path);
         return found == next->positions.end() ? -1 : found->second;
     };
+    dateJumpsReady=false;
+    hoveredCard=-1;
     IndexSelection(*next);
     const int oldFocus = focus;
     focus = remap(focus);
@@ -48,6 +51,7 @@ void GalleryView::State::Adopt(std::shared_ptr<const GalleryPresentation> next) 
 
 void GalleryView::State::SetMode(GalleryMode target) {
     if (mode == target) return;
+    hoveredCard=-1;
     mode = target;
     strip.glide.Reset(stripScroll);
     reveal = mode == GalleryMode::Grid ? !gridSeen : !stripSeen;
@@ -69,6 +73,23 @@ bool GalleryView::FocusSource(const std::filesystem::path& path) {
     s.SetMode(GalleryMode::Filmstrip);
     s.reveal = true;
     return true;
+}
+void GalleryView::SetPropertiesOpen(bool open) { state_->propertiesOpen=open; }
+bool GalleryView::PropertiesOpen() const { return state_->propertiesOpen; }
+const std::filesystem::path* GalleryView::FocusedPath() const {
+    const auto& s=*state_;
+    if(s.selectedSources.size()==1) return &*s.selectedSources.begin();
+    int i=s.focus;
+    if (!s.selected.empty() && !s.selected.count(i)) i=*s.selected.begin();
+    if(i<0 || (s.selected.empty() && s.mode==GalleryMode::Grid)) return nullptr;
+    return &s.display->items[i].path;
+}
+const FolderGalleryEntry* GalleryView::InspectorEntry() const {
+    const auto& s=*state_;
+    const auto* path=s.hoveredCard>=0 ? &s.display->items[s.hoveredCard].path : FocusedPath();
+    if (!path || !s.display->catalog) return nullptr;
+    const auto found=s.display->catalogPositions.find(*path);
+    return found==s.display->catalogPositions.end() ? nullptr : &s.display->catalog->entries[found->second];
 }
 bool GalleryView::Animating() const {
     return state_->focusNext || state_->reveal || state_->redrawOnce || state_->row.Animating() || state_->drag.settling ||
@@ -152,6 +173,7 @@ void GalleryView::State::Keys(int columns, int page) {
     else if (ImGui::IsKeyPressed(ImGuiKey_End)) next = int(items.size()) - 1;
     else return;
     interacted = true;
+    hoveredCard=-1;
     next = std::clamp(next, 0, int(items.size()) - 1);
     if (io.KeyCtrl && !io.KeyShift) focus = next;
     else Select(next, io.KeyShift, io.KeyCtrl);
@@ -172,8 +194,7 @@ std::optional<std::filesystem::path> GalleryView::DrawOutputs(ThumbnailCache& ca
     return std::exchange(s.activated,std::nullopt);
 }
 
-std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache, const char* emptyMessage,
-                                                       bool* layoutPicked) {
+std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache, const char* emptyMessage) {
     auto& s = *state_;
     if (s.lastFrame != ImGui::GetFrameCount() - 1) s.ResetInput();
     s.lastFrame = ImGui::GetFrameCount();
@@ -181,47 +202,19 @@ std::optional<std::filesystem::path> GalleryView::Draw(ThumbnailCache& cache, co
     s.redrawOnce = false;
     s.BeginInput();
     ImGui::PushID(&s);
-    const auto choose = [&](GalleryMode mode) {
-        if (layoutPicked) *layoutPicked = true;
-        s.interacted = true;
-        s.SetMode(mode);
-        s.keysHandledFrame = ImGui::GetFrameCount();
-        s.focusNext = true;
-    };
     const float unit=ImGui::GetFontSize()/16.f;
     const float available=std::max(1.f,ImGui::GetContentRegionAvail().x);
-    const float width=std::min(available,244*unit);
-    const auto origin=ImGui::GetCursorScreenPos();
-    const float optionsWidth = 38 * unit;
-    const bool separateOptions = s.catalog && available < width + 2 * (optionsWidth + 8 * unit);
-    const auto left=origin.x+(available-width)*.5f;
-    ImGui::SetCursorScreenPos({left,origin.y});
-    const auto colors=LibraryUi::GalleryColors(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg),
-        ImGui::GetStyleColorVec4(ImGuiCol_Text));
-    const auto layout=LibraryUi::GalleryLayoutSwitch(s.mode==GalleryMode::Grid,width,unit,colors);
-    if(layout==LibraryUi::GalleryLayoutAction::Grid) choose(GalleryMode::Grid);
-    if(layout==LibraryUi::GalleryLayoutAction::Filmstrip) choose(GalleryMode::Filmstrip);
-    float bottom=origin.y+36*unit;
-    if (s.catalog) {
-        ImGui::SetCursorScreenPos({origin.x,separateOptions ? bottom + 4 * unit : origin.y});
-        s.ViewOptions(unit);
-        if (separateOptions) bottom = ImGui::GetItemRectMax().y;
-    }
-    if (s.catalog || !s.selected.empty()) {
-        const float countLeft=left+width+12*unit;
-        if(origin.x+available-countLeft>=110*unit)
-            ImGui::SetCursorScreenPos({countLeft,origin.y+(36*unit-ImGui::GetTextLineHeight())*.5f});
-        else {
-            ImGui::SetCursorScreenPos({origin.x,bottom+4*unit});
-            bottom+=ImGui::GetTextLineHeight()+4*unit;
-        }
-        ImGui::TextDisabled("%zu selected", s.selectedSources.size());
-    }
-    ImGui::SetCursorScreenPos({origin.x,bottom+8*unit});
     if(!s.preferenceWarning.empty())ImGui::TextWrapped("%s",s.preferenceWarning.c_str());
     if ((s.folderBusy && s.hideWhileSorting) || !s.sortError.empty() || s.display->items.empty()) {
         if (!s.sortError.empty()) ImGui::TextWrapped("%s",s.sortError.c_str());
-        else ImGui::TextDisabled("%s",s.folderBusy ? "Organizing images…" : emptyMessage ? emptyMessage : s.catalog ? "No images in this folder." : "No project images.");
+        else {
+            const char* message=emptyMessage ? emptyMessage : "No images in this folder.";
+            if (s.folderBusy) message="Organizing images…";
+            else if (s.catalog && s.bracketsOnly) message="No complete brackets match this view.";
+            else if (s.catalog && s.fileTypes!=Editor::RawLabInternal::AllGalleryFileTypes)
+                message="No photos match the selected image formats.";
+            ImGui::TextDisabled("%s",message);
+        }
         s.reveal = s.focusNext = false;
     } else {
         const auto canvas = ImGui::GetCursorScreenPos();

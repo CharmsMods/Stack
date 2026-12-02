@@ -65,7 +65,7 @@ private:
     ReviewPanel review_;
     MergeSelectionReview mergeReview_;
     LookEditor editor_;
-    bool galleryPanelOpen_=false, projectPanelOpen_=true, panelInitialized_=false, hadLook_=false, forceClose_=false;
+    bool galleryControls_=true, galleryPanelOpen_=true, projectPanelOpen_=true, panelInitialized_=false, hadLook_=false, forceClose_=false;
     std::uint64_t panelProject_=0, closeTarget_=0;
     EditorTab editorTab_=EditorTab::Adjustments;
     BurstPage panelPage_=BurstPage::Folder;

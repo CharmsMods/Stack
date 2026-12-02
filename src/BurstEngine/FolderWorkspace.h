@@ -5,6 +5,9 @@
 #include "FolderFileActions.h"
 #include "FolderGalleryCatalog.h"
 #include "GalleryView.h"
+#include "GallerySidebar.h"
+#include "Editor/Internal/RawLab/RawLabGalleryDetails.h"
+#include "Animation/FrameTween.h"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -23,6 +26,7 @@ public:
     void Open(std::filesystem::path path, bool fromExplorer=false);
     void OpenContainingFolder(const std::vector<std::filesystem::path>& paths);
     void ShowExplorer();
+    void DrawSidebar(ImVec4 surface);
     const BatchOptions& MergeOptions() const { return mergeOptions_; }
     void SetMergeOptions(BatchOptions options) { mergeOptions_=std::move(options); }
     void Restore();
@@ -36,6 +40,16 @@ public:
     bool Animating() const;
 
 private:
+    void DrawProperties(ThumbnailCache&);
+    GallerySidebar sidebar_;
+    Editor::RawLabInternal::GalleryDetails details_;
+    Animation::FrameTween propertiesMotion_;
+    bool propertiesChosen_=false;
+    float propertiesAmount_=1.f;
+    struct InspectorSource;
+    std::shared_ptr<InspectorSource> inspector_;
+    GalleryCommand sidebarCommand_=GalleryCommand::None;
+    std::vector<std::filesystem::path> commandSources_;
     void Reload(const std::filesystem::path& path);
     void Merge(WindowSession&, std::vector<std::filesystem::path>);
     FolderAction DrawGallery(WindowSession&, ThumbnailCache&, ModelPicker&, const std::string& notice);

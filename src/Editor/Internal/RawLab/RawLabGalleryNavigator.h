@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GalleryNavigatorPanel.h"
 #include "RawLabGalleryFolderTree.h"
 #include "GalleryFilesystemBrowser.h"
 #include "GalleryFileTypeFilter.h"
@@ -22,11 +23,9 @@ struct GalleryNavigatorAction {
     ImVec2 browseMinimum{},browseMaximum{};
 };
 
-enum class GalleryNavigatorFooterAction { None, Grid, Filmstrip, Sort, Properties, More };
-
 // Presentation only: prepared counts/paths in, navigation intent out. The
 // editor owns folder/category changes; the shell owns panel width and saving.
-class GalleryNavigator {
+class GalleryNavigator : public GalleryNavigatorPanel {
 public:
     GalleryNavigatorAction Render(GalleryFolderTree& tree,
         RawWorkspace::GalleryContentMode category, const std::optional<std::string>& folder,
@@ -36,21 +35,8 @@ public:
         m_Filesystem.SetProtectionProvider(std::move(provider));
     }
     bool FileOperationBusy() const { return m_Filesystem.FileOperationBusy(); }
-    GalleryNavigatorFooterAction RenderFooter(bool grid, bool properties,
-        bool canSort, const char* sortLabel);
-
+    GalleryNavigatorFooterAction RenderFooter(bool grid,bool properties,bool canSort,const char* label);
 private:
     GalleryFilesystemBrowser m_Filesystem;
-    enum class ButtonLayout { Navigation, Folder, Centered, Sort };
-    void PreparePalette(ImVec4 surface);
-    bool Button(const char* id, const char* label, LibraryUi::Icon icon,
-        ImVec2 size, bool selected = false, const char* count = nullptr,
-        ButtonLayout layout = ButtonLayout::Navigation);
-    void Text(const char* text, ImVec2 minimum, ImVec2 maximum, bool secondary = false);
-    float m_Unit = 1.f;
-    bool m_PaletteReady = false;
-    std::array<ImVec4, 3> m_PaletteInputs{};
-    ImVec4 m_Surface{}, m_Secondary{};
-    LibraryUi::GalleryButtonColors m_Buttons;
 };
 } // namespace Stack::Editor::RawLabInternal

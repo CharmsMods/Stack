@@ -108,32 +108,43 @@ void WindowView::DrawPanel(WindowSession& session,ID3D11Device* device) {
             const auto tab=[&](const char* label,EditorTab id,bool active) {
                 if (Navigation::PanelTab(label,active,panel.panelSize.x)) editorTab_=id;
             };
+            if (gallery) {
+                if(Navigation::PanelTab("Gallery",galleryControls_,panel.panelSize.x)) galleryControls_=true;
+                ImGui::SameLine(0,8.f*unit);
+            }
             if (hadLook_) {
                 tab("Edit",EditorTab::Adjustments,editorTab_==EditorTab::Adjustments);
                 ImGui::SameLine(0,8.f*unit);
             }
             const bool merge=gallery || !hadLook_ || editorTab_==EditorTab::Merge;
-            tab("Merge settings",EditorTab::Merge,merge);
+            if (gallery) {
+                if(Navigation::PanelTab("Merge settings",!galleryControls_,panel.panelSize.x)) galleryControls_=false;
+            } else tab("Merge settings",EditorTab::Merge,merge);
             if (hadLook_) {
                 ImGui::SameLine(0,8.f*unit);
                 tab("Look tools",EditorTab::LookTools,editorTab_==EditorTab::LookTools);
             }
             ImGui::Spacing();
-            const auto active=gallery || !hadLook_ ? EditorTab::Merge : editorTab_;
-            ImGui::PushID(static_cast<int>(panelProject_));
-            ImGui::PushID(static_cast<int>(active));
-            const bool bodyVisible=Editor::BeginControlsPanelBody(transition,&animating_);
-            if (bodyVisible) {
-                if (active==EditorTab::Merge) DrawSettings(session,device);
-                else if (editor_.BoundTo(panelProject_)) {
-                    if (active==EditorTab::Adjustments) editor_.DrawAdjustments();
-                    else editor_.DrawLookTools();
+            if (gallery && galleryControls_) {
+                folder_.DrawSidebar(tint);
+                animating_|=folder_.Animating();
+            } else {
+                const auto active=gallery || !hadLook_ ? EditorTab::Merge : editorTab_;
+                ImGui::PushID(static_cast<int>(panelProject_));
+                ImGui::PushID(static_cast<int>(active));
+                const bool bodyVisible=Editor::BeginControlsPanelBody(transition,&animating_);
+                if (bodyVisible) {
+                    if (active==EditorTab::Merge) DrawSettings(session,device);
+                    else if (editor_.BoundTo(panelProject_)) {
+                        if (active==EditorTab::Adjustments) editor_.DrawAdjustments();
+                        else editor_.DrawLookTools();
+                    }
                 }
+                auto* body=ImGui::GetCurrentWindow();
+                ImGui::EndChild();
+                if (bodyVisible) Editor::DrawControlsPanelScrollbar(body,panel.panelPosition.x+panel.panelSize.x,&animating_);
+                ImGui::PopID();ImGui::PopID();
             }
-            auto* body=ImGui::GetCurrentWindow();
-            ImGui::EndChild();
-            if (bodyVisible) Editor::DrawControlsPanelScrollbar(body,panel.panelPosition.x+panel.panelSize.x,&animating_);
-            ImGui::PopID();ImGui::PopID();
             ImGui::EndDisabled();
             Editor::ApplyWindowDrawOpacity(ImGui::GetCurrentWindow(),fraction*fraction*(3.f-2.f*fraction));
         }

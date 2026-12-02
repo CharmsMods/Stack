@@ -22,6 +22,7 @@ ImVec2 Blend(ImVec2 from, ImVec2 to, float t) {
 }
 
 void GalleryView::State::ResetInput() {
+    hoveredCard=-1;
     drag = {};
     marquee = {};
     collapseOnRelease = -1;

@@ -2,6 +2,7 @@
 #include "FolderGalleryCatalog.h"
 #include "Library/LibraryControls.h"
 #include "Raw/RawGallerySimilarity.h"
+#include "Raw/GalleryDateLabels.h"
 #include <imgui_internal.h>
 #include <algorithm>
 #include <utility>
@@ -70,7 +71,7 @@ void GalleryView::SetFolderScope(std::filesystem::path scope) {
 void GalleryView::State::RequestSort(bool commit) {
     folderBusy = true;
     sortError.clear();
-    sorter->Request({catalog, scope, order, includeSubfolders, custom, edit, true, commit, expanded});
+    sorter->Request({catalog, scope, order, includeSubfolders, custom, edit, true, commit, expanded, {}, fileTypes, bracketsOnly});
     if(commit)edit.reset(); // The worker now owns this committed edit.
 }
 void GalleryView::UpdateFolder() {
@@ -136,8 +137,6 @@ void GalleryView::State::MoveSelection(std::size_t insertion, const std::vector<
     RequestSort(true);
 }
 void GalleryView::State::ViewOptions(float unit) {
-    if (LibraryUi::IconButton("View options",LibraryUi::Icon::Sort,
-                              ImGui::IsPopupOpen("##view-options"))) ImGui::OpenPopup("##view-options");
     const auto viewport = ImGui::GetWindowViewport()->WorkSize;
     const auto width = std::max(1.f, std::min(290.f * unit, viewport.x - 24.f * unit));
     ImGui::SetNextWindowSizeConstraints({width,0},{width,std::max(1.f,viewport.y-24.f*unit)});
@@ -183,6 +182,34 @@ void GalleryView::State::ViewOptions(float unit) {
     ImGui::SetNextItemWidth(-1);
     if (ImGui::SliderFloat("##ThumbnailSize",&thumbnailScale,.65f,1.75f,"%.1fx",ImGuiSliderFlags_AlwaysClamp))
         gridChanged = true;
+    ImGui::Checkbox("Image properties",&propertiesOpen);
+    ImGui::TextDisabled("Dates use your computer’s local calendar.");
+    if ((order==Mode::TimelineAll || order==Mode::TimelineOldestFirst) && !display->items.empty() &&
+        ImGui::BeginMenu("Jump to date")) {
+        const auto revision=RawWorkspace::GalleryCalendarRevision();
+        if (!dateJumpsReady || revision!=calendarRevision) {
+            dateJumps.clear();
+            std::unordered_set<std::string> seen;
+            for (int i=0;i<static_cast<int>(display->items.size());++i) {
+                const auto it=display->catalogPositions.find(display->items[i].path);
+                if(it==display->catalogPositions.end()) continue;
+                const auto& source=display->catalog->entries[it->second];
+                const auto& date=RawWorkspace::FriendlyGalleryDate(source.captured ? source.captured : source.modified);
+                if(seen.insert(date.key).second) dateJumps.push_back({date.label,date.exact,i});
+            }
+            calendarRevision=revision;
+            dateJumpsReady=true;
+        }
+        for(const auto& jump:dateJumps) {
+            if(ImGui::MenuItem(jump.label.c_str())) { focus=jump.index; reveal=true; }
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",jump.detail.c_str());
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::Button("Jump to start")) {
+        if (!display->items.empty()) { focus=0; reveal=true; }
+        ImGui::CloseCurrentPopup();
+    }
     ImGui::EndPopup();
 }
 float GalleryView::State::DragScroll(float pointer, float minimum, float maximum, float unit) {

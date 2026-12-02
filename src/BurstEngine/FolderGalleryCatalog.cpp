@@ -53,6 +53,8 @@ bool ListDirectory(FolderGalleryResult& result,const fs::path& folder,std::vecto
         item.path=path;
         item.relativePath=path.lexically_relative(result.root);
         item.relativeKey=RawWorkspace::RawGalleryPathOrderKey(item.relativePath.generic_u8string());
+        item.bytes=entry.file_size(error);
+        if(error) item.bytes=0;
         const auto modified=entry.last_write_time(error);
         if(!error){
             item.modifiedTicks=modified.time_since_epoch().count();
@@ -77,6 +79,15 @@ void ReadHeader(FolderGalleryEntry& item){
     if(metadata.hasCaptureTimestamp)item.captured=metadata.captureTimestamp;
     item.width=static_cast<unsigned>(std::max(0,metadata.visibleWidth));
     item.height=static_cast<unsigned>(std::max(0,metadata.visibleHeight));
+    auto info=std::make_shared<CaptureProperties>();
+    info->make=std::move(metadata.cameraMake);
+    info->model=std::move(metadata.cameraModel);
+    info->lens=std::move(metadata.lensModel);
+    if(metadata.hasIsoSpeed) info->iso=metadata.isoSpeed;
+    if(metadata.hasExposureTime) info->shutter=metadata.exposureTimeSeconds;
+    if(metadata.hasApertureFNumber) info->aperture=metadata.apertureFNumber;
+    if(metadata.hasFocalLength) info->focal=metadata.focalLengthMm;
+    item.properties=std::move(info);
     if(metadata.orientation>=5&&metadata.orientation<=8)std::swap(item.width,item.height);
 }
 }
@@ -176,6 +187,7 @@ private:
             try{
                 if(!startup)startup=GalleryLocationPreferences::Read();
                 result.restoredFilmstrip=startup->filmstrip;
+                result.restoredProperties=startup->properties;
                 if(restore && !startup->folder.empty()){
                     result.root=startup->folder;
                     result.locationOnly=true;
@@ -220,6 +232,7 @@ void FolderGalleryCatalog::SetWake(std::function<void()> wake){impl_->SetWake(st
 std::uint64_t FolderGalleryCatalog::Open(fs::path root,bool include){return impl_->Request(std::move(root),include);}
 std::uint64_t FolderGalleryCatalog::RestoreLastLocation(){return impl_->Request(fs::path{},false,true);}
 void FolderGalleryCatalog::RememberFolder(fs::path root){impl_->preferences.RememberFolder(std::move(root));}
+void FolderGalleryCatalog::RememberProperties(bool visible){impl_->preferences.RememberProperties(visible);}
 void FolderGalleryCatalog::RememberMode(bool filmstrip){impl_->preferences.RememberMode(filmstrip);}
 void FolderGalleryCatalog::Cancel(){impl_->Request(std::nullopt);}
 std::optional<FolderGalleryResult> FolderGalleryCatalog::Take(){return impl_->Take();}

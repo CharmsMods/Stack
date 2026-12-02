@@ -53,6 +53,10 @@ void GalleryView::State::DrawCard(ThumbnailCache& cache, int index, ImVec2 tile,
     if (labels) area.Expand(-4.f * unit);
     const auto thumb = cache.Request(item.path, ThumbnailTier::Tile);
     const ImRect image = FitPhoto(area, thumb.width, thumb.height);
+    if (hovered && !PointerBusy() && !drag.settling && hoveredCard!=index) {
+        hoveredCard=index;
+        if (!labels) redrawOnce=true; // The large preview is submitted before the filmstrip.
+    }
     HandlePhotoInput(index, hovered, image.Min, image.Max, thumb);
     if (catalog && !folderBusy) CardMenu(index);
     if (thumb.texture) {
@@ -148,6 +152,7 @@ void GalleryView::State::DrawGrid(ThumbnailCache& cache) {
         const auto visible = ComputeGalleryVisibleRange(rows, tile.y, rowGap, origin.y, clip.Min.y, clip.Max.y, 0);
         SubmitGalleryGrid(int(items.size()), columns, tile, gap, visible,
             [&](int index) { DrawCard(cache, index, tile, imageHeight, true); });
+        if (!ImGui::IsWindowHovered()) hoveredCard=-1;
         if (marquee.active) DrawMarquee(origin);
         if (drag.active) ProbeInsertionGap(origin, tile, {tile.x + gap, stride}, columns, int(items.size()));
     } else {
@@ -163,11 +168,13 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache) {
     const float desiredTileHeight = kRawLabFilmstripTileHeight * unit * thumbnailScale;
     const float railHeight = std::min(available * .5f, desiredTileHeight + 20.f * unit);
     const float previewHeight = std::max(1.f, available - railHeight - ImGui::GetStyle().ItemSpacing.y);
+    bool overPreview=false;
     if (ImGui::BeginChild("Photo preview", {0, previewHeight}, ImGuiChildFlags_None,
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs)) {
         const ImVec2 size = ImGui::GetContentRegionAvail();
         // Keep the preceding preview while a rail press can still become a drag.
-        const int hero = drag.pressed >= 0 ? drag.previousFocus : focus;
+        overPreview=ImGui::IsWindowHovered();
+        const int hero = drag.pressed >= 0 ? drag.previousFocus : hoveredCard>=0 ? hoveredCard : focus;
         if (hero >= 0 && size.x > 0 && size.y > 0) {
             const auto& item = items[hero];
             const float captionHeight = ImGui::GetTextLineHeightWithSpacing();
@@ -181,6 +188,8 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache) {
             if (catalog) {
                 const bool hovered = ImGui::IsItemHovered() && image.Contains(ImGui::GetIO().MousePos);
                 HandlePhotoInput(hero, hovered, image.Min, image.Max, texture);
+                if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && drag.pressed==hero)
+                    drag.previousFocus=hero;
             } else if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 Activate(hero);
             }
@@ -245,6 +254,10 @@ void GalleryView::State::DrawFilmstrip(ThumbnailCache& cache) {
         for (int i = visible.first; i < visible.lastExclusive; ++i) {
             ImGui::SetCursorScreenPos({origin + i * stride, start.y});
             DrawCard(cache, i, tile, h, false);
+        }
+        if (!overPreview && !ImGui::IsWindowHovered() && hoveredCard>=0) {
+            hoveredCard=-1;
+            redrawOnce=true;
         }
         if (drag.active) ProbeInsertionGap({origin,start.y},tile,{stride,tile.y},int(items.size()),int(items.size()));
         ImGui::SetCursorScreenPos(start);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GalleryView.h"
+#include "Editor/Internal/RawLab/GalleryFileTypeFilter.h"
 #include "GallerySort.h"
 #include "GalleryActionRow.h"
 #include "ThumbnailCache.h"
@@ -18,9 +19,16 @@ struct GalleryView::State {
     std::shared_ptr<const FolderGalleryResult> catalog;
     std::filesystem::path scope;
     GalleryOrder order;
+    struct DateJump { std::string label, detail; int index; };
+    std::vector<DateJump> dateJumps;
+    bool dateJumpsReady=false;
+    std::uint64_t calendarRevision=0;
     std::shared_ptr<const GalleryKeys> custom;
     std::shared_ptr<const GalleryOrderEdit> edit;
     std::string sortError, preferenceWarning;
+    std::uint64_t fileTypes = Editor::RawLabInternal::AllGalleryFileTypes;
+    bool propertiesOpen = true, bracketsOnly = false;
+    int hoveredCard = -1;
     bool includeSubfolders = false;
     float thumbnailScale = 1.f;
     bool folderBusy = false;

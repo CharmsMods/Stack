@@ -11,7 +11,13 @@
 
 namespace Stack::BurstEngine {
 
+struct CaptureProperties {
+    std::string make, model, lens;
+    float iso=0, shutter=0, aperture=0, focal=0;
+};
 struct FolderGalleryEntry {
+    std::shared_ptr<const CaptureProperties> properties;
+    std::uintmax_t bytes=0;
     std::filesystem::path path, relativePath;
     std::string relativeKey;
     std::int64_t captured=0, modified=0; // Unix seconds, zero when unknown.
@@ -23,7 +29,7 @@ struct FolderGalleryResult {
     std::filesystem::path root;
     std::uint64_t generation=0;
     std::vector<FolderGalleryEntry> entries;
-    std::optional<bool> restoredFilmstrip;
+    std::optional<bool> restoredFilmstrip, restoredProperties;
     bool locationOnly=false; // Startup address and view are ready, listing still pending.
     bool allDescendantsListed=false;
     bool complete=false, regularFile=false;
@@ -40,6 +46,7 @@ public:
     std::uint64_t Open(std::filesystem::path root, bool includeSubfolders=false);
     std::uint64_t RestoreLastLocation();
     void RememberFolder(std::filesystem::path root);
+    void RememberProperties(bool visible);
     void RememberMode(bool filmstrip);
     void Cancel();
     std::optional<FolderGalleryResult> Take();

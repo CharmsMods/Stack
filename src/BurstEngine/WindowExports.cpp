@@ -44,7 +44,7 @@ std::filesystem::path PickBurstFile(HWND window,BurstFileDialog kind) {
 std::string RevealExport(const std::filesystem::path& path) {
     ShellApartment apartment;
     PIDLIST_ABSOLUTE item = ILCreateFromPathW(path.c_str());
-    if (!item) return "Windows could not find the exported file.";
+    if (!item) return "Windows could not find the file.";
     PIDLIST_ABSOLUTE parent = ILCloneFull(item);
     HRESULT hr = E_FAIL;
     if (parent && ILRemoveLastID(parent)) {

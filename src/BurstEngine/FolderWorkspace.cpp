@@ -48,10 +48,12 @@ void FolderWorkspace::ShowExplorer() { openExplorer_=true; }
 void FolderWorkspace::Hide() {
     gallery_.CancelInteraction();
     openExplorer_=false;
+    sidebarCommand_=GalleryCommand::None;
+    commandSources_.clear();
     explorer_.Close();
 }
 bool FolderWorkspace::Animating() const {
-    return (explorer_.IsOpen() && explorer_.NeedsFrame()) || gallery_.Animating();
+    return openExplorer_ || sidebarCommand_!=GalleryCommand::None || propertiesMotion_.Active() || propertiesAmount_!=(gallery_.PropertiesOpen() ? 1.f : 0.f) || (explorer_.IsOpen() && explorer_.NeedsFrame()) || gallery_.Animating();
 }
 void FolderWorkspace::Restore() {
     restoring_=true;
@@ -83,6 +85,12 @@ std::optional<std::filesystem::path> FolderWorkspace::Update() {
     }
     auto result=catalog_.Take();
     if (!result || result->generation!=generation_) return {};
+    if (!propertiesChosen_ && result->restoredProperties.has_value()) {
+        propertiesChosen_=true;
+        gallery_.SetPropertiesOpen(*result->restoredProperties);
+        propertiesAmount_=gallery_.PropertiesOpen() ? 1.f : 0.f;
+        propertiesMotion_.Reset(propertiesAmount_);
+    }
     if (!modeChosen_ && result->restoredFilmstrip.has_value()) {
         gallery_.SetMode(*result->restoredFilmstrip ? GalleryMode::Filmstrip : GalleryMode::Grid);
         modeChosen_=true;
@@ -125,21 +133,40 @@ std::optional<std::filesystem::path> FolderWorkspace::Update() {
 FolderAction FolderWorkspace::DrawGallery(WindowSession& session, ThumbnailCache& thumbnails, ModelPicker& models,
                                           const std::string& notice) {
     const auto initialMode=gallery_.Mode();
-    bool layoutPicked=false;
-    const bool recursive=gallery_.IncludeSubfolders();
-    const float footer=ImGui::GetFrameHeightWithSpacing()+ImGui::GetTextLineHeightWithSpacing()+
-        ImGui::GetStyle().ItemSpacing.y*2.f+1.f;
-    if (ImGui::BeginChild("##source-gallery",{0,-footer},ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar)) {
+
+    const float footer=ImGui::GetTextLineHeightWithSpacing();
+    const auto space=ImGui::GetContentRegionAvail();
+    const float unit=ImGui::GetFontSize()/16.f;
+    const float target=gallery_.PropertiesOpen() ? 1.f : 0.f;
+    if(propertiesAmount_!=target || propertiesMotion_.Active())
+        propertiesMotion_.Update(propertiesAmount_,target,.24f,ImGui::GetTime(),ImGui::GetFrameCount(),LibraryUi::ReducedMotion());
+    const float fullWidth=std::min(320.f*unit,space.x*.34f);
+    const float detailsWidth=fullWidth*propertiesAmount_;
+    const float gutter=gallery_.Mode()==GalleryMode::Grid ? std::clamp(space.x*.025f,12.f*unit,36.f*unit)*propertiesAmount_ : 0.f;
+    const float height=std::max(1.f,space.y-footer);
+    if (ImGui::BeginChild("##source-gallery",{std::max(1.f,space.x-detailsWidth-gutter),height},ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar)) {
         const char* emptyMessage=snapshot_ ? "No original RAW captures in this folder." : restoring_ || !pendingPath_.empty() ?
             "Opening folder…" : "Choose a folder in Explorer to see its captures.";
-        gallery_.Draw(thumbnails,emptyMessage,&layoutPicked);
+        gallery_.Draw(thumbnails,emptyMessage);
     }
     ImGui::EndChild();
-    if (layoutPicked || initialMode!=gallery_.Mode()) {
+    if(detailsWidth>.5f) {
+        ImGui::SameLine(0,gutter);
+        if(ImGui::BeginChild("PropertiesClip",{detailsWidth,height},ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar)) {
+            if(ImGui::BeginChild("Properties",{fullWidth,height},ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar)) {
+                ImGui::BeginDisabled(target==0.f);
+                DrawProperties(thumbnails);
+                ImGui::EndDisabled();
+            }
+            ImGui::EndChild();
+        }
+        ImGui::EndChild();
+    }
+    if (initialMode!=gallery_.Mode()) {
         modeChosen_=true;
         catalog_.RememberMode(gallery_.Mode()==GalleryMode::Filmstrip);
     }
-    if (snapshot_ && recursive!=gallery_.IncludeSubfolders()) Reload(snapshot_->root);
+
     if (auto event=gallery_.TakeAction(); event && snapshot_) {
         switch(event->action) {
         case GalleryAction::Merge: Merge(session,std::move(event->paths)); break;
@@ -157,7 +184,8 @@ FolderAction FolderWorkspace::DrawGallery(WindowSession& session, ThumbnailCache
         default: break; // Group is handled within Gallery.
         }
     }
-    ImGui::Separator();
+    ImGui::TextDisabled("%zu selected",gallery_.SelectedCount());
+    ImGui::SameLine();
     if (!notice.empty()) ImGui::TextUnformatted(notice.c_str());
     else if (snapshot_ && !snapshot_->error.empty()) ImGui::TextUnformatted(snapshot_->error.c_str());
     else if (!message_.empty()) ImGui::TextUnformatted(message_.c_str());
@@ -165,13 +193,40 @@ FolderAction FolderWorkspace::DrawGallery(WindowSession& session, ThumbnailCache
         ImGui::TextDisabled("%zu captures  ·  %s",session.State().sources.size(),session.State().status.c_str());
     else if (snapshot_ && !snapshot_->complete)
         ImGui::TextDisabled("%zu captures  ·  Reading folder…",gallery_.VisibleCount());
-    else if (snapshot_ && gallery_.VisibleCount())
-        ImGui::TextDisabled("%zu captures  ·  Drag photos for actions",gallery_.VisibleCount());
+    else if (snapshot_) ImGui::TextDisabled("%zu captures   ·   %s",
+        gallery_.VisibleCount(),folderLabel_.c_str());
     else ImGui::Dummy({0,ImGui::GetTextLineHeight()});
-    if (ImGui::Button("Denoise photos…")) models.OpenDenoise(gallery_.SelectedPaths(true));
-    ImGui::SameLine();
-    models.DrawAlignment();
+    if(sidebarCommand_==GalleryCommand::Denoise) models.OpenDenoise(std::move(commandSources_));
+    if(sidebarCommand_==GalleryCommand::FindBursts) {
+        sidebarCommand_=GalleryCommand::None;
+        session.Select(std::move(commandSources_));
+        return FolderAction::ShowProject;
+    }
+    sidebarCommand_=GalleryCommand::None;
     return models.DrawDenoise(session) ? FolderAction::ShowProject : FolderAction::None;
+}
+
+void FolderWorkspace::DrawSidebar(ImVec4 surface) {
+    const bool subfolders=gallery_.IncludeSubfolders();
+    const bool properties=gallery_.PropertiesOpen();
+    const auto command=sidebar_.Draw(gallery_,surface);
+    if(command==GalleryCommand::Browse) ShowExplorer();
+    else if(command==GalleryCommand::Refresh && snapshot_) {
+        explorer_.Refresh();
+        Reload(snapshot_->root);
+    } else if(command==GalleryCommand::Denoise || command==GalleryCommand::FindBursts) {
+        commandSources_=gallery_.SelectedPaths(true);
+        sidebarCommand_=command;
+    }
+    if(properties!=gallery_.PropertiesOpen()) {
+        propertiesChosen_=true;
+        catalog_.RememberProperties(gallery_.PropertiesOpen());
+    }
+    if (command==GalleryCommand::Layout) {
+        modeChosen_=true;
+        catalog_.RememberMode(gallery_.Mode()==GalleryMode::Filmstrip);
+    }
+    if(snapshot_ && subfolders!=gallery_.IncludeSubfolders()) Reload(snapshot_->root);
 }
 
 FolderAction FolderWorkspace::Draw(WindowSession& session, ThumbnailCache& thumbnails, ModelPicker& models,
@@ -179,21 +234,9 @@ FolderAction FolderWorkspace::Draw(WindowSession& session, ThumbnailCache& thumb
     const bool focusSearch=!ImGui::GetIO().WantTextInput &&
         !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel) &&
         ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_F,ImGuiInputFlags_RouteGlobal);
-    if (ImGui::Button("Explorer…") || openExplorer_ || focusSearch) {
+    if (openExplorer_ || focusSearch) {
         openExplorer_=false;
         explorer_.Open(snapshot_ ? snapshot_->root : pendingPath_,focusSearch);
-    }
-    if (snapshot_) {
-        ImGui::SameLine();
-        if (ImGui::Button("Refresh")) {
-            explorer_.Refresh();
-            Reload(snapshot_->root);
-        }
-    }
-    if (!folderLabel_.empty()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s",folderLabel_.c_str());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",folderLabel_.c_str());
     }
     if (explorer_.IsOpen()) {
         if (auto folder=explorer_.Draw({float(monitorWorkSize.cx),float(monitorWorkSize.cy)})) {
