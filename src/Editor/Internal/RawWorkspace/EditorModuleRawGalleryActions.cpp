@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <array>
 #include <map>
-#include <cwctype>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -89,12 +88,11 @@ Stack::RawGalleryActions::Context EditorModule::CaptureRawGalleryActionContext(b
     std::unordered_set<std::wstring> captureKeys;
     const auto addCapture = [&](const std::filesystem::path& path) {
         if (editControlsOnly) return;
-        if (path.empty() || !Raw::RawLoader::IsRawPath(path.u8string())) return;
-        auto key = path.lexically_normal().generic_wstring();
-#if defined(_WIN32)
-        std::transform(key.begin(), key.end(), key.begin(),
-            [](wchar_t value) { return static_cast<wchar_t>(std::towlower(value)); });
-#endif
+        if (path.empty() || !Raw::RawLoader::IsRawPath(path.u8string())) {
+            context.incompleteBracketSelection = true;
+            return;
+        }
+        auto key = Stack::RawWorkspace::GalleryProcessingSources::Key(path);
         if (captureKeys.insert(std::move(key)).second) context.bracketSources.push_back(path);
     };
     auto sourceBegin = selectedSources.cbegin();
@@ -124,7 +122,10 @@ Stack::RawGalleryActions::Context EditorModule::CaptureRawGalleryActionContext(b
         const auto found = sourcesByKey.find(key);
         const auto* source = sourcesByKey.empty() ? FindGallerySource(m_RawWorkspace.sources, key)
             : found == sourcesByKey.end() ? nullptr : found->second;
-        if (!source || source->absolutePath.empty()) continue;
+        if (!source || source->absolutePath.empty()) {
+            context.incompleteBracketSelection = true;
+            continue;
+        }
         Stack::RawGalleryActions::Item item;
         item.path = source->absolutePath;
         item.sourceKey = key;
@@ -141,7 +142,10 @@ Stack::RawGalleryActions::Context EditorModule::CaptureRawGalleryActionContext(b
     }
     for (auto selected = projectBegin; selected != projectEnd; ++selected) {
         const auto& path = *selected;
-        if (path.empty()) continue;
+        if (path.empty()) {
+            context.incompleteBracketSelection = true;
+            continue;
+        }
         Stack::RawGalleryActions::Item item;
         item.kind = Kind::Project;
         item.path = path;
@@ -154,6 +158,7 @@ Stack::RawGalleryActions::Context EditorModule::CaptureRawGalleryActionContext(b
                 record.storageKind == Stack::Project::ProjectStorageKind::WorkingFile &&
                 !record.readOnlyRecovery && !record.needsAttention;
             if (!editControlsOnly) {
+                if (record.sources.empty()) context.incompleteBracketSelection = true;
                 for (const auto& indexedSource : record.sources) {
                     std::filesystem::path original = indexedSource.originalPath;
                     if (original.empty() && !indexedSource.fingerprint.empty()) {
@@ -163,6 +168,8 @@ Stack::RawGalleryActions::Context EditorModule::CaptureRawGalleryActionContext(b
                     addCapture(original);
                 }
             }
+        } else {
+            context.incompleteBracketSelection = true;
         }
         if (editControlsOnly || Stack::Project::SameProjectPath(path, m_RawWorkspaceLabFocusedProjectPath))
             context.focusedIndex = context.items.size();
@@ -195,6 +202,11 @@ bool EditorModule::ExecuteRawGalleryAction(Action action,
             "The Gallery folder changed. Select the items again.", "raw-gallery-action-stale");
         return false;
     }
+    // A menu keeps the initiating selection while live capabilities may change.
+    context.previewOnly = Stack::Workspace::IsPreview();
+    context.openAvailable = static_cast<bool>(m_RawGalleryOpenSelectionHandler);
+    context.queueAvailable = static_cast<bool>(m_RawGalleryQueueRequestHandler);
+    context.foregroundBusy = GetProjectFileCommandContext().busy || IsBracketingPresentationActive();
     // Recheck open sessions at execution, including queued native input.
     for (auto& item : context.items) {
         if (item.kind == Kind::Project)
@@ -207,23 +219,13 @@ bool EditorModule::ExecuteRawGalleryAction(Action action,
         return false;
     }
     switch (action) {
-    case Action::Open:
-    case Action::CreateCaptureSet: {
+    case Action::CreateCaptureSet:
+        // Drag and context commands share the same asynchronous source checks.
+        return QueueGalleryBurst(context.bracketSources);
+    case Action::Open: {
         RawGalleryOpenSelection selection;
         for (const auto& item : context.items) selection.items.push_back({item.path, item.kind == Kind::Project});
-        selection.bracketSources = context.bracketSources;
-        if (action == Action::CreateCaptureSet) {
-            for (const auto& path : selection.bracketSources) {
-                std::error_code error;
-                if (!std::filesystem::is_regular_file(path, error) || error) {
-                    PostNotification(UiNotificationSeverity::Error,
-                        "One selected original capture is unavailable: " + path.filename().u8string(),
-                        "gallery-bracket-source-unavailable");
-                    return false;
-                }
-            }
-        }
-        m_RawGalleryOpenSelectionHandler(std::move(selection), action == Action::CreateCaptureSet);
+        m_RawGalleryOpenSelectionHandler(std::move(selection), false);
         return true;
     }
     case Action::AddToQueue: {
@@ -429,31 +431,56 @@ bool EditorModule::ExecuteRawGalleryAction(Action action,
 }
 
 void EditorModule::RenderRawGalleryContextActions(const std::filesystem::path& focusedPath) {
-    auto context = CaptureRawGalleryActionContext();
-    for (std::size_t i = 0; i < context.items.size(); ++i)
-        if (Stack::Project::SameProjectPath(context.items[i].path, focusedPath)) context.focusedIndex = i;
+    // Resolve project originals, clipboard and catalog keys once when the menu opens.
+    const bool opening = ImGui::IsWindowAppearing() || !m_RawGalleryContextMenu;
+    if (opening) {
+        auto context = CaptureRawGalleryActionContext();
+        for (std::size_t i = 0; i < context.items.size(); ++i) {
+            if (context.items[i].path == focusedPath) {
+                context.focusedIndex = i;
+                break;
+            }
+        }
+        m_RawGalleryContextMenu = std::move(context);
+    }
+    const auto& context = *m_RawGalleryContextMenu;
     constexpr std::array actions {Action::Open, Action::CreateCaptureSet, Action::AddToQueue,
         Action::ApplyProject, Action::CopyEdits, Action::PasteEdits, Action::NewSavedVersion, Action::ShowInExplorer,
         Action::CopyPath, Action::Relink, Action::MoveToTrash, Action::RevertProjects};
+    // Keep the menu layout stable. Large selections are scanned only at opening
+    // and the chosen command rechecks live permissions and ownership on execution.
+    auto* storage = ImGui::GetStateStorage();
+    enum { Hidden, Disabled, Enabled };
     for (const auto action : actions) {
-        if (action == Action::ApplyProject && !UsesGalleryPresetPreviews()) continue;
-        if (action == Action::Relink && m_RawWorkspaceGalleryContentMode != Stack::RawWorkspace::GalleryContentMode::Unlinked) continue;
-        if (action == Action::CopyEdits && (context.focusedIndex >= context.items.size() ||
-                context.items[context.focusedIndex].kind != Kind::Project)) continue;
+        const auto label = Stack::RawGalleryActions::Label(action);
+        const auto id = ImGui::GetID(label);
+        if (opening) {
+            bool visible = true;
+            if (action == Action::ApplyProject) visible = UsesGalleryPresetPreviews();
+            if (action == Action::Relink)
+                visible = m_RawWorkspaceGalleryContentMode == Stack::RawWorkspace::GalleryContentMode::Unlinked;
+            if (action == Action::CopyEdits)
+                visible = context.focusedIndex < context.items.size() && context.items[context.focusedIndex].kind == Kind::Project;
+            if (action == Action::RevertProjects || action == Action::NewSavedVersion)
+                visible = std::any_of(context.items.begin(), context.items.end(),
+                    [](const auto& item) { return item.kind == Kind::Project; });
+            storage->SetInt(id, !visible ? Hidden :
+                Stack::RawGalleryActions::GetAvailability(context, action).enabled ? Enabled : Disabled);
+        }
+        const int state = storage->GetInt(id, Hidden);
+        if (state == Hidden) continue;
         if (action == Action::CopyEdits || action == Action::ShowInExplorer || action == Action::MoveToTrash)
             ImGui::Separator();
-        if ((action == Action::RevertProjects || action == Action::NewSavedVersion) &&
-            std::none_of(context.items.begin(), context.items.end(), [](const auto& item) { return item.kind == Kind::Project; }))
-            continue;
-        const auto available = Stack::RawGalleryActions::GetAvailability(context, action);
-        if (ImGui::MenuItem(Stack::RawGalleryActions::Label(action), nullptr, false, available.enabled))
+        if (ImGui::MenuItem(label, nullptr, false, state == Enabled)) {
             ExecuteRawGalleryAction(action, context);
-        if (!available.enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("%s", available.reason.c_str());
+            return;
+        }
     }
 }
 
 void EditorModule::HandleRawGalleryActionShortcuts() {
+    if (m_RawGalleryContextMenu && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
+        m_RawGalleryContextMenu.reset();
     if (m_RawGalleryShortcutFrame == ImGui::GetFrameCount()) return;
     const auto& io = ImGui::GetIO();
     if (io.WantTextInput || ImGui::IsAnyItemActive() ||

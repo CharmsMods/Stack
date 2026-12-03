@@ -217,6 +217,26 @@ bool EditorModule::CommitBracketingDraft(bool process,std::string* error) {
     m_Project->snapshot->projectName=ui.projectName;
     ui.selectionRestored=false;RestoreBracketingSelection();MarkDirty();
     if(process) {
+        if (ui.galleryBackground) {
+            // Keep the drop queued until its exact inputs are durable. The
+            // managed save owns disk I/O and the next normal tick starts work.
+            ++ui.galleryRecipeSaves;
+            ui.status = "Saving the selected captures...";
+            const std::weak_ptr<Stack::Editor::BracketingSession> owner = state;
+            const auto revision = m_Project->snapshot->hdrInputRevision;
+            return EnqueueCurrentProjectSave(Stack::Project::ProjectSaveReason::Autosave,{},
+                [this,owner,revision](bool saved) {
+                    const auto session = owner.lock();
+                    if (!session) return;
+                    --session->galleryRecipeSaves;
+                    if (saved || session != m_Bracketing || !m_Project->snapshot ||
+                        m_Project->snapshot->hdrInputRevision != revision) return;
+                    session->failed = true;
+                    session->pending = session->publishRequested = false;
+                    session->status = "Could not save the selected captures before merging.";
+                    PostNotification(UiNotificationSeverity::Error,session->status,"gallery-bracket-save");
+                });
+        }
         if(!SaveActiveMultiFrameRawProject(error))return false;
         return StartBracketingProcessing(true,error);
     }

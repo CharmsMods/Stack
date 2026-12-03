@@ -12,6 +12,14 @@
 
 namespace Stack::RawWorkspace {
 
+// UI-thread state shared by queued photos using the same model. Closing the
+// last waiting workspace also drops its request for a download prompt.
+struct GalleryModelApproval {
+    enum class State { Waiting, Ready, Canceled };
+    std::string model;
+    State state = State::Waiting;
+};
+
 struct GalleryMemoryGrant {
     std::uint64_t hostBytes = 0;
     unsigned workers = 0;

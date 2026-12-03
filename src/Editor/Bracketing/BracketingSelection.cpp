@@ -82,7 +82,7 @@ void EditorModule::CreateBracketingCaptureSet(const std::vector<std::filesystem:
 bool EditorModule::IsGalleryBracketProcessing() const {
     if (!m_Bracketing || !m_Bracketing->galleryBackground) return false;
     const auto& ui=*m_Bracketing;
-    if (ui.galleryResultSaves) return true;
+    if (ui.galleryRecipeSaves || ui.galleryResultSaves) return true;
     return !ui.failed && !ui.orientationReviewRequested &&
         (ui.processWhenMetadataReady || ui.metadataJob || !ui.awaitingProject.empty() ||
          ui.pending || ui.job || ui.waitingForMemory || ui.publishRequested);
@@ -114,7 +114,7 @@ void EditorModule::RestoreBracketingSelection() {
         if(source.sourceKey.empty()) {
             if (m_Project->store->StorageKind() == Stack::Project::ProjectStorageKind::PortableFile)
                 source.path=AppPaths::GetCacheDirectory()/"BracketingOriginals"/
-                    (asset->sha256+std::filesystem::path(asset->originalFilename).extension().string());
+                    (asset->sha256+std::filesystem::u8path(asset->originalFilename).extension().u8string());
             materialize.emplace_back(asset->assetId, source);
             Stack::RawWorkspace::SourceRecord record;
             source.sourceKey="bracket-original:"+ui.projectId+"/"+frame.id;
@@ -189,7 +189,7 @@ void EditorModule::SyncBracketingSelection() {
     ui.processRequired=true;ui.pending=!ui.newProject;ui.publishRequested=ui.pending;
     ui.status=ui.newProject?"Draft ready. Press Process to merge the selected captures.":
         "Updating bracket inputs...";
-    for(const auto& source:ui.sources)ui.frameLabels[source.frameId]=source.path.filename().string();
+    for(const auto& source:ui.sources)ui.frameLabels[source.frameId]=source.path.filename().u8string();
 }
 void EditorModule::SelectBracketingSources(const std::vector<std::string>& keys,bool toggle,bool range) {
     if(RequestAutoBracketForeground("change bracket inputs",[this,keys,toggle,range]{SelectBracketingSources(keys,toggle,range);}))return;
@@ -218,12 +218,14 @@ void EditorModule::SelectBracketingSources(const std::vector<std::string>& keys,
 void EditorModule::AddBracketingDraftFiles(const std::vector<std::filesystem::path>& paths) {
     BeginBracketingDraft();if(!m_Bracketing)return;
     const auto before=m_Bracketing->sources.size();
+    std::unordered_set<std::filesystem::path> existing;
+    existing.reserve(before + paths.size());
+    for (const auto& source : m_Bracketing->sources) existing.insert(source.path);
     for(const auto& path:paths) {
-        if(!Raw::RawLoader::IsRawPath(path.string()))continue;
-        if(std::any_of(m_Bracketing->sources.begin(),m_Bracketing->sources.end(),[&](const auto& s){return s.path==path;}))continue;
+        if(!Raw::RawLoader::IsRawPath(path.u8string()) || !existing.insert(path).second) continue;
         Stack::Editor::BracketingDraftSource source;
         source.frameId=Stack::Project::GenerateStableUuid();source.path=path;
-        m_Bracketing->frameLabels[source.frameId]=path.filename().string();
+        m_Bracketing->frameLabels[source.frameId]=path.filename().u8string();
         m_Bracketing->sources.push_back(std::move(source));
     }
     if(before==m_Bracketing->sources.size())return;
@@ -277,7 +279,7 @@ void EditorModule::TickBracketingDraft() {
                     if(job->canceled)break;
                     try {
                         Raw::RawMetadata metadata;
-                        if(Raw::RawLoader::LoadMetadata(source.path.string(),metadata)) {
+                        if(Raw::RawLoader::LoadMetadata(source.path.u8string(),metadata)) {
                             source.metadata=Stack::Project::BuildRawCaptureCompatibilitySummary(metadata);
                             source.error=source.metadata.rejectionReason;
                         } else source.error="Could not read capture metadata.";

@@ -1324,7 +1324,8 @@ bool EditorModule::StageRawWorkspaceProjectForSourcePreview(
     loadedProject->channels = 4;
     loadedProject->pipelineData =
         EditorNodeGraph::SerializeGraphPayload(nlohmann::json::array(), previewGraph);
-    loadedProject->pipelineData["rawLayerStack"] = Stack::Project::SerializeRawLayerStack(Stack::Project::RawLayerStackState{});
+    // A fresh in-memory original already starts with the default layer document.
+    // Persisted projects and rollback snapshots still serialize their authored layers.
     loadedProject->pipelineData["rawLayerSourceNodeUuid"] = previewGraph.FindNode(rawNodeId)->instanceUuid;
     StackBinaryFormat::ProjectDocument previewDocument;
     Stack::RawWorkspace::ApplyRawWorkspaceDataToProjectDocument(

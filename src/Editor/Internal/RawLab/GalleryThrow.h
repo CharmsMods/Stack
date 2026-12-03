@@ -7,6 +7,10 @@
 namespace Stack::Editor::RawLabInternal {
 enum class PhotoDrop { None, Group, Merge, Denoise, Export, NewFolder, Trash };
 
+// A collapsed card can represent a selection even when its cover is unselected.
+bool GalleryCardSelected(const std::vector<std::string>& selected, const std::string& key,
+                         const std::vector<std::string>* collapsedMembers);
+
 struct GalleryThrow {
     std::vector<std::string> keys;
     std::vector<std::filesystem::path> paths;

@@ -1556,29 +1556,22 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
             }
         }
         if (!queuePlaceholder && tileHovered && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
-            if (collapsedCaptureStack) selectCaptureStack();
-            ImGui::OpenPopup("RawGalleryEditContext");
-        }
-        if (!queuePlaceholder && ImGui::BeginPopup("RawGalleryEditContext")) {
             if (!activeProjectPath.empty()) {
                 if (!isProjectSelected(activeProjectPath)) {
-                    selectProject(
-                        activeProjectPath,
-                        activeProjectName,
-                        false,
-                        false);
+                    selectProject(activeProjectPath, activeProjectName, false, false);
                 } else {
                     m_RawWorkspaceLabFocusedProjectPath = activeProjectPath;
                     m_RawWorkspaceLabFocusedProjectName = activeProjectName;
                 }
-            } else if (std::find(
-                    m_RawWorkspace.selectedSourceKeys.begin(),
-                    m_RawWorkspace.selectedSourceKeys.end(),
-                    source.relativePathKey) ==
-                    m_RawWorkspace.selectedSourceKeys.end()) {
-                selectSource(source.relativePathKey, false, false, false);
+            } else if (!Stack::Editor::RawLabInternal::GalleryCardSelected(
+                    m_RawWorkspace.selectedSourceKeys, source.relativePathKey,
+                    collapsedCaptureStack ? filmstripTargetMembers : nullptr)) {
+                if (collapsedCaptureStack) selectCaptureStack();
+                else selectSource(source.relativePathKey, false, false, false);
             }
-
+            ImGui::OpenPopup("RawGalleryEditContext");
+        }
+        if (!queuePlaceholder && ImGui::BeginPopup("RawGalleryEditContext")) {
             if (stackedProjects && ImGui::BeginMenu("Open saved version")) {
                 for (std::size_t index = 0; index < projectCount; ++index) {
                     const auto* project = projectAt(index);

@@ -154,7 +154,7 @@ bool EditorModule::StartBracketingProcessing(bool publish,std::string* error) {
     TickBracketing();
     if(!m_Bracketing) return false;
     auto& ui=*m_Bracketing;
-    if (ui.galleryRequiredBytes) return !ui.failed;
+    if (ui.galleryRequiredBytes || ui.galleryRecipeSaves) return !ui.failed;
     if(ui.processRequired) {if(error)*error="The bracket has pending input changes. Press Process or discard them first.";return false;}
     ui.publishRequested|=publish;
     if(ui.job&&!ui.job->done) return true;
@@ -579,7 +579,8 @@ void EditorModule::TickBracketing(bool foreground) {
             if(!physicalReady || !commitReady)return;
         }
     }
-    if(Stack::Project::ShouldStartPendingBracketing(ui,ImGui::GetTime(),foreground && ImGui::IsAnyItemActive())) {
+    if(!ui.galleryRecipeSaves &&
+        Stack::Project::ShouldStartPendingBracketing(ui,ImGui::GetTime(),foreground && ImGui::IsAnyItemActive())) {
         ui.pending=false;
         StartBracketingProcessing(true,nullptr);
     }

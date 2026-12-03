@@ -204,6 +204,7 @@ void AppShell::ConfigureWorkspaceEditor(EditorModule& editor) {
                     if (target.kind == GalleryTabOpen::Kind::Denoise) {
                         target.processing = holdSources({item.path});
                         target.processing->denoiseModel = item.denoiseModel;
+                        target.processing->modelApproval = item.modelApproval;
                     }
                     target.transitionOrigin=!item.transitionOrigin.subject.empty()?item.transitionOrigin:
                         owner->CaptureGalleryTransitionOrigin(item.path);
@@ -211,7 +212,7 @@ void AppShell::ConfigureWorkspaceEditor(EditorModule& editor) {
                     target.sourceWorkspaceRoot = item.sourceWorkspaceRoot.empty()
                         ? owner->ResolveRawWorkspaceSourceFolder(item.path)
                         : item.sourceWorkspaceRoot;
-                    if(target.kind != GalleryTabOpen::Kind::Denoise && target.navigationGeneration && target.transitionOrigin.Valid())m_GalleryNavigationMotion->AwaitPreview(target.transitionOrigin);
+                    if(target.kind != GalleryTabOpen::Kind::Denoise && target.navigationGeneration)m_GalleryNavigationMotion->AwaitPreview(target.transitionOrigin);
                     m_GalleryTabOpenQueue.push_back(std::move(target));
                 }
                 if (selection.items.size() == 1 && !selection.items.front().project && selection.items.front().denoiseModel.empty()) {
@@ -381,6 +382,9 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
         auto* editor = workspace->editor.get();
         GalleryTabOpen& target = *m_PendingGalleryTabOpen;
         if (target.processing) {
+            if (m_PendingWorkspaceRetirement == workspace->id ||
+                ((m_WorkspaceTabAction == WorkspaceTabAction::Close || m_WorkspaceTabAction == WorkspaceTabAction::ForceClose) &&
+                 m_WorkspaceTabActionId == workspace->id)) return;
             auto* gallery = FindProjectWorkspace(m_GalleryWorkspaceId);
             if (!gallery) { m_PendingGalleryTabOpen.reset(); return; }
             std::string error;
@@ -424,6 +428,8 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
                 if (!error.empty()) PostUiNotification(gallery->editor->GetNotifier(),
                     UiNotificationSeverity::Error, error, "gallery-processing-capacity");
                 workspace->galleryOpening = false;
+                m_GalleryNavigationMotion->FinishWaiting(workspace->pendingSidebarSelection);
+                workspace->pendingSidebarSelection = 0;
                 m_GalleryNavigationMotion->FinishWaiting(target.navigationGeneration);
                 m_PendingGalleryTabOpen.reset();
                 if (!projectChanged) m_PendingWorkspaceRetirement = workspace->id;
@@ -500,6 +506,17 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
             ConfirmForceCloseWorkspace(id);
             return;
         }
+        if (action == WorkspaceTabAction::Select && id != m_ActiveProjectWorkspace) {
+            auto* selected = FindProjectWorkspace(id);
+            if (selected && (selected->galleryWaitingForAdmission || selected->galleryWork || selected->galleryOpening)) {
+                // Keep the visible editor usable until a requested sidebar project
+                // has its own image. Newer navigation supersedes this choice.
+                m_GalleryNavigationMotion->AwaitPreview({});
+                selected->pendingSidebarSelection = m_GalleryNavigationMotion->Intent();
+                selected->galleryOpenIntent = 0;
+                return;
+            }
+        }
         if (action == WorkspaceTabAction::Close && CloseAutoBracketWorkspace(id)) return;
         if (action == WorkspaceTabAction::Close && id != m_ActiveProjectWorkspace) {
             const auto closing = std::find_if(m_ProjectWorkspaces.begin(), m_ProjectWorkspaces.end(),
@@ -518,35 +535,32 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
         if (leavingCurrent && !m_Editor->FinishWorkspaceInteraction()) return;
         if (action == WorkspaceTabAction::Create && !m_GalleryTabOpenQueue.empty() &&
             !m_GalleryTabOpenQueue.front().bracketYield) {
-            if (m_Editor->FinishWorkspaceInteraction()) {
-                const auto& target = m_GalleryTabOpenQueue.front();
-                const auto createdId = CreateProjectWorkspace(target.sourceWorkspaceRoot,
-                    target.kind == GalleryTabOpen::Kind::Project);
-                const bool foreground=!target.openInSidebar && target.kind != GalleryTabOpen::Kind::Bracket &&
-                    target.navigationGeneration==m_GalleryNavigationMotion->Intent();
-                const bool staged=target.kind!=GalleryTabOpen::Kind::Bracket && target.navigationGeneration && target.transitionOrigin.Valid();
-                if (staged || !foreground || ActivateProjectWorkspace(createdId)) {
-                    m_PendingGalleryTabOpen =
-                        std::move(m_GalleryTabOpenQueue.front());
-                    m_GalleryTabOpenQueue.pop_front();
-                    m_PendingGalleryTabOpen->workspaceId = createdId;
-                    if(auto* created=FindProjectWorkspace(createdId)) {
-                        created->galleryWaitingForAdmission = bool(m_PendingGalleryTabOpen->processing);
-                        created->galleryOrigin=m_PendingGalleryTabOpen->transitionOrigin;
-                        created->galleryOpening=staged || m_PendingGalleryTabOpen->openInSidebar;
-                        created->galleryOpenIntent=m_PendingGalleryTabOpen->openInSidebar ? 0 : m_PendingGalleryTabOpen->navigationGeneration;
-                        created->galleryTileLoaderIntent=m_PendingGalleryTabOpen->navigationGeneration;
-                        created->galleryBracket=m_PendingGalleryTabOpen->kind==GalleryTabOpen::Kind::Bracket;
-                        created->galleryArrivalPending=(created->galleryBracket || m_PendingGalleryTabOpen->openInSidebar) && created->galleryOrigin.Valid();
-                        if (created->galleryBracket) created->rootTab=static_cast<int>(Stack::Workspace::Id::Graph);
-                        if (created->galleryBracket || m_PendingGalleryTabOpen->openInSidebar) {
-                            m_NavigationRail.visibleUntil=ImGui::GetTime()+2.;
-                            m_ScrollActiveProjectTabIntoView=true;
-                        }
-                    }
-                    openPendingGalleryTab();
+            const auto& target = m_GalleryTabOpenQueue.front();
+            const auto createdId = CreateProjectWorkspace(target.sourceWorkspaceRoot,
+                target.kind == GalleryTabOpen::Kind::Project);
+            // Tile bounds control the animation only. Even keyboard and offscreen
+            // opens wait for a usable preview before taking over the Gallery.
+            const bool staged = !target.processing && target.navigationGeneration;
+            m_PendingGalleryTabOpen =
+                std::move(m_GalleryTabOpenQueue.front());
+            m_GalleryTabOpenQueue.pop_front();
+            m_PendingGalleryTabOpen->workspaceId = createdId;
+            if(auto* created=FindProjectWorkspace(createdId)) {
+                created->galleryWaitingForAdmission = bool(m_PendingGalleryTabOpen->processing);
+                created->galleryOrigin=m_PendingGalleryTabOpen->transitionOrigin;
+                created->galleryOpening=staged || created->galleryWaitingForAdmission || m_PendingGalleryTabOpen->openInSidebar;
+                created->galleryOpenIntent=created->galleryWaitingForAdmission || m_PendingGalleryTabOpen->openInSidebar
+                    ? 0 : m_PendingGalleryTabOpen->navigationGeneration;
+                created->galleryTileLoaderIntent=m_PendingGalleryTabOpen->navigationGeneration;
+                created->galleryBracket=m_PendingGalleryTabOpen->kind==GalleryTabOpen::Kind::Bracket;
+                created->galleryArrivalPending=(created->galleryBracket || m_PendingGalleryTabOpen->openInSidebar) && created->galleryOrigin.Valid();
+                if (created->galleryBracket) created->rootTab=static_cast<int>(Stack::Workspace::Id::Graph);
+                if (created->galleryBracket || m_PendingGalleryTabOpen->openInSidebar) {
+                    m_NavigationRail.visibleUntil=ImGui::GetTime()+2.;
+                    m_ScrollActiveProjectTabIntoView=true;
                 }
             }
+            openPendingGalleryTab();
         } else if (action == WorkspaceTabAction::Create) {
             ActivateProjectWorkspace(CreateProjectWorkspace());
         } else if (ActivateProjectWorkspace(id)) {
@@ -566,7 +580,7 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
         workspace.editor->PumpNonRenderingWork(workBudget.ProgressSliceMs(
             foreground ? workBudget.Limits().projectApplyMs : 0.5), foreground);
         TickLibraryToEditorProjectLoadTransition(workspace);
-        if(workspace.galleryOpening) {
+        if(workspace.galleryOpening && !workspace.galleryWaitingForAdmission && !workspace.galleryWork) {
             const bool requested=workspace.galleryOpenIntent && workspace.galleryOpenIntent==m_GalleryNavigationMotion->Intent() &&
                 m_ActiveProjectWorkspace==m_GalleryWorkspaceId;
             if(!requested && workspace.galleryOpenIntent) {
@@ -580,10 +594,10 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
             if(workspace.editor->GalleryLoadFailed() || foreground) {
                 workspace.galleryOpening=false;
                 m_GalleryNavigationMotion->FinishWaiting(workspace.galleryTileLoaderIntent);
-            } else if(workspace.editor->GalleryOpeningPreviewReady()) {
+            } else if(workspace.editor->GalleryOpeningPreviewReady() &&
+                      (!requested || (CanSwitchProjectWorkspace() && ActivateProjectWorkspace(workspace.id)))) {
+                workspace.galleryOpening=false;
                 m_GalleryNavigationMotion->FinishWaiting(workspace.galleryTileLoaderIntent);
-                if (!requested || (CanSwitchProjectWorkspace() && ActivateProjectWorkspace(workspace.id)))
-                    workspace.galleryOpening=false;
             }
         }
         if(foreground && m_GalleryNavigationMotion->Waiting(workspace.id) &&
@@ -597,6 +611,19 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
         }
         if (workspace.galleryWork && !workspace.editor->IsGalleryBracketProcessing() &&
                 !workspace.editor->IsGalleryDenoiseProcessing()) workspace.galleryWork.reset();
+        if (workspace.pendingSidebarSelection) {
+            if (workspace.pendingSidebarSelection != m_GalleryNavigationMotion->Intent() ||
+                foreground || (!workspace.galleryOpening && workspace.editor->GalleryLoadFailed())) {
+                m_GalleryNavigationMotion->FinishWaiting(workspace.pendingSidebarSelection);
+                workspace.pendingSidebarSelection = 0;
+            } else if (!workspace.galleryWaitingForAdmission && !workspace.galleryWork && !workspace.galleryOpening &&
+                m_WorkspaceTabAction == WorkspaceTabAction::None && CanSwitchProjectWorkspace() &&
+                ActivateProjectWorkspace(workspace.id)) {
+                m_GalleryNavigationMotion->FinishWaiting(workspace.pendingSidebarSelection);
+                workspace.pendingSidebarSelection = 0;
+                RequestTabSwitch(static_cast<int>(Stack::Workspace::Id::Graph));
+            }
+        }
         workBudget.Charge(std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - started).count());
     };
@@ -666,6 +693,7 @@ void AppShell::FinishProjectWorkspaceRetirement() {
                 (*current)->editor->GetRawWorkspacePresentationPreferences(), true);
     }
     m_GalleryNavigationMotion->Retire(retiringId);
+    m_GalleryNavigationMotion->FinishWaiting((*current)->pendingSidebarSelection);
     m_GalleryNavigationMotion->FinishWaiting((*current)->galleryTileLoaderIntent);
     m_WorkspaceCompositor.ForgetProjectPreview(retiringId);
     auto retiring = std::move(*current);

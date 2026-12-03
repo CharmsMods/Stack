@@ -27,7 +27,7 @@ Availability GetAvailability(const Context& context, Action action) {
     case Action::CreateCaptureSet:
         if (!context.openAvailable) return disabled("Creating a capture set is unavailable in this view.");
         if (context.bracketSources.size() < 2u) return disabled("Select at least two original captures for a capture set.");
-        if (context.foregroundBusy) return disabled("Finish the current project operation before creating a capture set.");
+        if (context.incompleteBracketSelection) return disabled("Every selected item must resolve to camera RAW originals.");
         break;
     case Action::AddToQueue:
         if (!context.queueAvailable) return disabled("Queue is unavailable in this view.");

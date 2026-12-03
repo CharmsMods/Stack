@@ -1530,6 +1530,15 @@ void EditorModule::StartNodeBrowserThumbnailGenerationImpl(bool forceRefresh) {
 
     queueFallbackBatch(fallbackEntries);
 
+    // Creating a shared GLFW context blocks the UI even with asynchronous
+    // worker startup. Only pay for it when this tab needs graph thumbnails.
+    if (!snapshot.previews.empty() && !IsRawWorkspaceProjectActive() &&
+        m_DeferredGraphWorkerWindow && !m_ShutdownComplete) {
+        EnsureGraphWorkers();
+        m_NodeBrowserRenderWorkerAvailable =
+            m_NodeBrowserRenderWorker.Initialize(m_DeferredGraphWorkerWindow, false);
+        m_DeferredGraphWorkerWindow = nullptr;
+    }
     if (!snapshot.previews.empty() &&
         m_NodeBrowserRenderWorkerAvailable &&
         !IsRawWorkspaceProjectActive()) {

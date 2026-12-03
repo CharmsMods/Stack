@@ -45,6 +45,7 @@ struct BracketingSession : Project::BracketingState {
     bool selectionRestored = false, synchronizing = false;
     bool gradedResult = true;
     bool galleryBackground = false;
+    unsigned galleryRecipeSaves = 0;
     unsigned galleryResultSaves = 0;
     std::uint64_t galleryHostBytes = 0;
     std::optional<std::uint64_t> galleryMemoryRetryRevision;

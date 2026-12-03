@@ -20,6 +20,7 @@ struct GalleryWork {
     Review review = Review::Unchecked;
     std::size_t captureCount = 0;
     std::string denoiseModel;
+    std::shared_ptr<RawWorkspace::GalleryModelApproval> modelApproval;
     std::shared_ptr<RawWorkspace::GallerySourceClaim> sources;
     struct Dimensions {
         int width = 0, height = 0;

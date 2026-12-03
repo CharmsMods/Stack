@@ -51,7 +51,8 @@ bool EditorModule::IsCurrentGraphResult(const EditorRenderWorker::Result& result
 }
 
 bool EditorModule::GraphRenderBackendReady() {
-    if(m_Project->graph.IsOutputConnected() && (!IsRawWorkspaceProjectActive() || !m_RawWorkspaceRootTabActive))
+    // RAW tabs already have a client on the shared RAW render service.
+    if(m_Project->graph.IsOutputConnected() && !IsRawWorkspaceProjectActive())
         EnsureGraphWorkers();
     // Startup readiness is not a rendering failure.
     if(!IsRawWorkspaceProjectActive() && m_RenderWorkerAvailable && m_RenderWorker.IsInitializing())return false;

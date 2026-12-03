@@ -122,7 +122,13 @@ const char* DrawOnlineDenoiseModelChoice(const RawRecipe::RawRgbDenoiseRecipe& r
             if (status.state==DownloadState::Verifying) ImGui::TextDisabled("Verifying download…");
             else ImGui::ProgressBar(status.total ? static_cast<float>(static_cast<double>(status.downloaded)/status.total) : 0.f,
                                     {ImGui::GetFontSize()*16,0});
-            if (ImGui::Button("Cancel")) CancelOnlineModelDownload(model);
+            if (ImGui::Button("Cancel")) {
+                CancelOnlineModelDownload(model);
+                if (open) {
+                    *open = false;
+                    ImGui::CloseCurrentPopup();
+                }
+            }
             break;
         case DownloadState::Installed:
             if (open || storage->GetBool(useWhenReady) || ImGui::Button("Use model")) {

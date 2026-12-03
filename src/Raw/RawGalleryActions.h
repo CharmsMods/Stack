@@ -53,6 +53,7 @@ struct Context {
     bool foregroundBusy = false;
     bool previewOnly = false;
     bool aggregateView = false;
+    bool incompleteBracketSelection = false;
 };
 
 struct Availability {

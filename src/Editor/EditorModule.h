@@ -1340,6 +1340,7 @@ public:
         std::filesystem::path sourceWorkspaceRoot;
         Stack::Renderer::GalleryTransitionOrigin transitionOrigin;
         std::string denoiseModel;
+        std::shared_ptr<Stack::RawWorkspace::GalleryModelApproval> modelApproval;
     };
     struct RawGalleryOpenSelection {
         std::vector<RawGalleryOpenItem> items;
@@ -1864,6 +1865,7 @@ private:
     std::uint64_t m_GalleryDiscoveryGeneration = 0;
     std::uint64_t m_RawWorkspaceScanGeneration = 0;
     int m_RawGalleryShortcutFrame = -1;
+    std::optional<Stack::RawGalleryActions::Context> m_RawGalleryContextMenu;
     bool m_RawGalleryDeletionPending = false;
     mutable std::mutex m_RawWorkspaceScanMutex;
     RawWorkspaceScanSnapshot m_RawWorkspaceScanSnapshot;
@@ -2055,12 +2057,12 @@ private:
     RawGalleryQueueRequestHandler m_RawGalleryQueueRequestHandler;
     ProjectQueueRequestHandler m_ProjectQueueRequestHandler;
     RawGalleryOpenSelectionHandler m_RawGalleryOpenSelectionHandler;
-    std::vector<RawGalleryOpenItem> m_GalleryDenoiseAwaitingModel;
+    std::vector<std::weak_ptr<Stack::RawWorkspace::GalleryModelApproval>> m_GalleryDenoiseAwaitingModel;
     bool m_GalleryDenoiseInstallPrompt = false;
     bool m_GalleryDenoiseOpening = false;
     bool m_GalleryDenoiseRendering = false;
     bool m_GalleryDenoiseControlsOpen = false;
-    void RenderPendingGalleryDenoise();
+    void RenderPendingGalleryDenoise(bool allowPrompt = true);
     void RenderGalleryDenoiseControls();
     bool m_PermanentGalleryWorkspace = false;
     std::function<void()> m_GalleryNavigationHandler;

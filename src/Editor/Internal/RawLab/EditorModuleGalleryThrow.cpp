@@ -21,21 +21,24 @@ const Stack::RawWorkspace::SourceRecord* PresentedSource(const SourceViews& view
 
 } // namespace
 
+bool Stack::Editor::RawLabInternal::GalleryCardSelected(const std::vector<std::string>& selected,
+    const std::string& key, const std::vector<std::string>* collapsedMembers) {
+    if (std::find(selected.begin(), selected.end(), key) != selected.end()) return true;
+    if (!collapsedMembers || selected.empty()) return false;
+    const std::unordered_set<std::string_view> members(collapsedMembers->begin(), collapsedMembers->end());
+    return std::any_of(selected.begin(), selected.end(), [&](const auto& member) {
+        return members.count(member) != 0;
+    });
+}
+
 void EditorModule::BeginGalleryThrow(const std::string& key, const std::vector<std::string>* group,
                                     bool collapsed, const ImRect& bounds) {
     auto& drag = m_RawWorkspaceGalleryGridStacks.transfer;
     if (drag.active || drag.dispatching) return;
     drag.Clear();
     const auto& selected = m_RawWorkspace.selectedSourceKeys;
-    bool selectedCard = std::find(selected.begin(), selected.end(), key) != selected.end();
-    if (!selectedCard && collapsed && group && group->size() > 1 && !selected.empty()) {
-        // The visible cover can differ from the members explicitly selected inside the stack.
-        const std::unordered_set<std::string_view> members(group->begin(), group->end());
-        selectedCard = std::any_of(selected.begin(), selected.end(), [&](const auto& member) {
-            return members.count(member) != 0;
-        });
-    }
-    if (selectedCard) drag.keys = selected;
+    if (Stack::Editor::RawLabInternal::GalleryCardSelected(selected, key, collapsed ? group : nullptr))
+        drag.keys = selected;
     else if (collapsed && group && !group->empty()) drag.keys = *group;
     else drag.keys.push_back(key);
 

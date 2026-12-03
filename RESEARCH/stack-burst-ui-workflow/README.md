@@ -17,11 +17,35 @@ The first Filmstrip preview emerges from the center over 340 ms once the image i
 
 Filmstrip departure fades the preview (95 ms), then the numbers (70 ms), then the timeline and scrollbar (65 ms). Grid departure fades labels, numbers and section headings together over 95 ms. The photos move for 260 ms between those stages and the destination decorations return in reverse order. The layout preference records the requested destination immediately.
 
-Browse uses its live icon position as the narrow end of a curved window transition. The edge toward Browse draws in first, then the rest of the window follows. Opening reverses that shape. The motion reference was [Apple's window transition diagrams](https://patents.google.com/patent/US6396520B1/en).
+Browse bends along the line from the live button to the window center. Near and far edges move at different rates. Text, icons and thumbnails dissolve locally before they can compress into bright flecks. The shell remains briefly and blends into the actual button underneath. Opening reverses the motion. The motion reference was [Apple's window transition diagrams](https://patents.google.com/patent/US6396520B1/en).
 
-A focused offscreen Browse sample at 2560 × 1440 with 1,000 cached folders and a 240 Hz animation clock measured draw-list CPU p95 of 1.44 ms opening, 1.48 ms closing, 0.28 ms settled and 0.32 ms scrolling during a concurrent build. The curved geometry runs only during motion. The final zero-opacity shortcut followed this sample. Visual tuning is left for hands-on review.
+A focused offscreen Browse sample at 2560 × 1440 with 1,000 cached folders and a 240 Hz animation clock measured draw-list CPU p95 of 0.84 ms opening, 0.81 ms closing and 0.11 ms settled or scrolling. The curved geometry runs only during motion and skips invisible contents. The appearance of the final blend still needs hands-on review.
 
 The focused `gallery_switch` timing capture alternates Grid and Filmstrip twice. All four switches completed with 22 RAWs on the RTX 3060. In the warmed pass the layout geometry changed after 105 ms going to Filmstrip and 243 ms going to Grid. Both settled in about 0.60 seconds. Interface CPU p95 during the first 750 ms was 0.191 and 0.178 ms respectively (first pass 1.256 and 0.199 ms). The hidden 1280 × 831 diagnostic ran without VSync at roughly 18 ms between frames. These timings measure application work and sequence, with physical display cadence unmeasured.
+
+### Opening photos and processing in the background
+
+Gallery waits for a usable preview before switching into an opened photo, even without a visible source tile. A click on a pending sidebar project waits for its result. A newer navigation choice supersedes that click. RAW projects use the shared render service. A lightweight tab defers the separate node browser graphics context until a graph thumbnail batch needs it.
+
+Denoise claims the original and shows the queued project before model verification finishes. Admission waits for approval before reserving processing resources. Gallery merges save their initial recipe asynchronously and gate processing on completion. The right-click menu captures selection once and rechecks the chosen command on execution. Bracket uses the same explicit queue as a drop.
+
+The worker now carries the optional residual glow evidence request. Normal merges leave it off to avoid allocating an unused image plane. Reconstruction and finishing algorithms are unchanged. Stack keeps the explicit capture order. Standalone discovery sorts filenames, which can affect reference selection on ties.
+
+A fresh in-memory RAW preview starts with the default layer document installed by reset. This avoids serializing and repeatedly validating an empty editing setup. Saved RAW projects still require a complete layer graph and source binding before replacing live state. Final installation reads the authored layers directly.
+
+### Opening and worker checks
+
+The Windows Release worker check passed, including request round trips. The three-DNG fixture produced no optional glow plane, so its populated payload was not exercised. The paired standalone and worker comparison matched all 98,304 normalized CFA samples exactly. The Gallery merge separately retained just the two chosen originals. Denoise verified immediate dispatch, background rendering, the saved model and expansion into the normal editor. The RAW persistence check passed first save, versioning, reopen, Save As and background draft checks.
+
+The focused native diagnostics measured elapsed UI pump time in milliseconds, excluding sleep. They exercise Gallery commands and background editor work without the complete desktop shell, physical pointer gestures or monitor presentation.
+
+| Operation | Dispatch frame | Median | p95 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Open 42 MP ARW | 0.30 | 0.22 | 10.05 | 22.57 |
+| Merge two fixture DNGs | 0.40 | 1.62 | 2.76 | 13.08 |
+| Denoise one fixture DNG | 0.52 | 0.58 | 2.06 | 17.76 |
+
+Before removing redundant layer work, the same original recorded 23.08 ms p95 and 32.65 ms maximum. These are short samples. Initial render preparation and presentation can still exceed a 240 Hz frame budget. Broader engine settings, actual pointer interaction and continuous refresh-rate delivery remain unverified.
 
 ### Desktop verification
 

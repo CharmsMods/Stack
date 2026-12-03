@@ -174,6 +174,12 @@ GalleryJobAdmission::Result GalleryJobAdmission::Try(const std::shared_ptr<Galle
     const auto now = steady_clock::now();
     if (now < job->retryAt) return Result::Waiting;
     job->retryAt = now + milliseconds(240);
+    if (job->modelApproval) {
+        using Approval = RawWorkspace::GalleryModelApproval::State;
+        if (job->modelApproval->state == Approval::Waiting) return Result::Waiting;
+        if (job->modelApproval->state == Approval::Canceled) return Result::Failed;
+        job->modelApproval.reset();
+    }
     if (!job->dimensions) {
         job->dimensions = std::make_shared<GalleryWork::Dimensions>();
         if (!tasks.Submit("Reading capture dimensions", [dims=job->dimensions, captures=job->captures, cancel=job->canceled] {

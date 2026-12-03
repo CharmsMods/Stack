@@ -51,9 +51,7 @@ namespace {
 namespace StackFormat = StackBinaryFormat;
 
 bool ValidateWorkspacePayload(const nlohmann::json& payload, std::string& error,
-    EditorNodeGraph::Graph* validatedGraph = nullptr,
-    Stack::Project::RawLayerStackState* validatedLayers = nullptr, int installedLayerCount = -1,
-    nlohmann::json* validatedLayerRecords = nullptr) {
+    bool requireRawLayers = false, nlohmann::json* validatedLayerRecords = nullptr) {
     try {
         Stack::Project::WorkspaceMode mode;
         if (!payload.contains("nodeGraph") || !EditorNodeGraph::IsCurrentGraphPayload(payload)) {
@@ -70,19 +68,13 @@ bool ValidateWorkspacePayload(const nlohmann::json& payload, std::string& error,
         Stack::Timeline::DeserializeTimelineDocument(
             payload.value("editorTimeline", nlohmann::json::object()));
         EditorNodeGraph::Graph candidate;
-        EditorNodeGraph::DeserializeGraphPayload(payload,candidate,
-            installedLayerCount >= 0 ? installedLayerCount :
-                static_cast<int>(layerRecords.size()));
-        // Graph validation owns effect identity; the actual CPU-only adapter
-        // decoder also checks its field types before any live runtime reset.
-        if (installedLayerCount < 0) {
-            Stack::EditorPersistence::PreflightLayerParameters(layerRecords,
-                [](const std::string& type) { return LayerRegistry::CreateLayerFromTypeId(type); });
+        EditorNodeGraph::DeserializeGraphPayload(payload,candidate,static_cast<int>(layerRecords.size()));
+        Stack::EditorPersistence::PreflightLayerParameters(layerRecords,
+            [](const std::string& type) { return LayerRegistry::CreateLayerFromTypeId(type); });
+        if (requireRawLayers || payload.contains("rawLayerStack")) {
+            Stack::Project::RawLayerStackState layers;
+            if (!Stack::Project::ReadRawLayersFromPipeline(payload,layers,error,requireRawLayers)) return false;
         }
-        Stack::Project::RawLayerStackState layers;
-        if (!Stack::Project::ReadRawLayersFromPipeline(payload,layers,error,false)) return false;
-        if (validatedGraph) *validatedGraph = std::move(candidate);
-        if (validatedLayers) *validatedLayers = std::move(layers);
         if (validatedLayerRecords) *validatedLayerRecords = std::move(layerRecords);
     } catch (const std::exception& exception) {
         error = std::string("Cannot read project workspace: ") + exception.what(); return false;
@@ -297,21 +289,25 @@ bool EditorModule::DeserializeSinglePipelineLayer(const nlohmann::json& layerDat
 }
 
 bool EditorModule::FinalizeDeserializedPipeline(const nlohmann::json& serialized, bool restoreSourceFromGraphState) {
-    std::string workspaceError;
+    // Every entry point preflights the complete document before resetting live
+    // state. Install against the actual layer count without repeating that
+    // graph-wide validation or serializing the decoded layers back to JSON.
     EditorNodeGraph::Graph validatedGraph;
-    Stack::Project::RawLayerStackState rawLayers;
-    if (!ValidateWorkspacePayload(serialized,workspaceError, &validatedGraph, &rawLayers,
-            static_cast<int>(m_Project->layers.size()))) {
-        PostNotification(UiNotificationSeverity::Error,workspaceError,"unsupported-project-version");
+    try {
+        EditorNodeGraph::DeserializeGraphPayload(serialized,validatedGraph,static_cast<int>(m_Project->layers.size()));
+        if (const auto layers = serialized.find("rawLayerStack"); layers != serialized.end()) {
+            std::string error;
+            if (!m_Project->rawLayers.Load(*layers,error)) {
+                PostNotification(UiNotificationSeverity::Error,error,"unsupported-project-version");
+                return false;
+            }
+        }
+    } catch (const std::exception& error) {
+        PostNotification(UiNotificationSeverity::Error,error.what(),"unsupported-project-version");
         return false;
     }
     Stack::Project::WorkspaceMode restoredMode = Stack::Project::WorkspaceMode::View;
     Stack::Project::ParseWorkspaceMode(serialized.value("workspaceMode",std::string("view")),restoredMode);
-    std::string rawLayerError;
-    if (!m_Project->rawLayers.Load(Stack::Project::SerializeRawLayerStack(rawLayers), rawLayerError)) {
-        std::cerr << rawLayerError << '\n';
-        return false;
-    }
     m_SelectedLayerIndex = m_Project->layers.empty() ? -1 : 0;
 
     int sourceWidth = 0;
@@ -368,10 +364,6 @@ bool EditorModule::FinalizeDeserializedPipeline(const nlohmann::json& serialized
 void EditorModule::DeserializePipeline(const nlohmann::json& serialized) {
     std::string workspaceError;
     if (!ValidateWorkspacePayload(serialized,workspaceError)) throw std::runtime_error(workspaceError);
-    Stack::Project::RawLayerStackState rawLayers;
-    std::string rawLayerError;
-    if (!Stack::Project::ReadRawLayersFromPipeline(serialized, rawLayers, rawLayerError))
-        throw std::runtime_error(rawLayerError);
     ResetForPipelineDeserialization();
     const nlohmann::json layers = EditorNodeGraph::ExtractLayerArray(serialized);
     if (!layers.is_array()) return;
@@ -457,14 +449,9 @@ void EditorModule::LoadSourceFromImagePayload(
 
 bool EditorModule::ApplyLoadedProject(const LoadedProjectData& projectData) {
     std::string workspaceError;
-    if (!ValidateWorkspacePayload(projectData.pipelineData,workspaceError)) {
+    if (!ValidateWorkspacePayload(projectData.pipelineData,workspaceError,
+            projectData.projectKind == StackBinaryFormat::kRawProjectKind)) {
         PostNotification(UiNotificationSeverity::Error,workspaceError,"unsupported-project-version"); return false;
-    }
-    Stack::Project::RawLayerStackState rawLayers;
-    std::string rawLayerError;
-    if (!Stack::Project::ReadRawLayersFromPipeline(projectData.pipelineData, rawLayers, rawLayerError, projectData.projectKind == StackBinaryFormat::kRawProjectKind)) {
-        std::cerr << rawLayerError << '\n';
-        return false;
     }
     const bool hasSharedSource = !projectData.sourcePixelsShared.empty();
     const bool lazySource =
@@ -775,16 +762,14 @@ bool EditorModule::BeginDeferredLoadedProjectApply(
 
     nlohmann::json layerArray;
     std::string workspaceError;
+    const bool freshOriginal = projectData->transientRawPreview && projectData->initializeRawOpeningExposure &&
+        !projectData->projectStore && !projectData->rawProjectSnapshot && !projectData->pipelineData.contains("rawLayerStack");
     if (!ValidateWorkspacePayload(projectData->pipelineData, workspaceError,
-            nullptr, nullptr, -1, &layerArray))
+            projectData->projectKind == StackBinaryFormat::kRawProjectKind && !freshOriginal, &layerArray))
         return rejectCandidate(workspaceError);
     if (!layerArray.is_array()) {
         return rejectCandidate("Failed to read the project's editor state.");
     }
-    Stack::Project::RawLayerStackState rawLayers;
-    std::string rawLayerError;
-    if (!Stack::Project::ReadRawLayersFromPipeline(projectData->pipelineData, rawLayers, rawLayerError, projectData->projectKind == StackBinaryFormat::kRawProjectKind))
-        return rejectCandidate(rawLayerError);
 
     if (HasOpenProjectSession()) {
         auto rollbackProject = std::make_shared<LoadedProjectData>();
@@ -1278,15 +1263,10 @@ void EditorModule::PumpNonRenderingWork(double projectApplyBudgetMs, bool foregr
         m_LastNonRenderingPumpFrame = frame;
     }
 
-    // First use checks the local model off-thread. A tab switch while it is
-    // checking must still let the original Gallery request reach the queue.
-    if (!foreground && !m_GalleryDenoiseAwaitingModel.empty()) {
-        const auto* model = Stack::OnlineDenoise::FindOnlineModel(m_GalleryDenoiseAwaitingModel.front().denoiseModel);
-        if (model && Stack::OnlineDenoise::GetOnlineModelStatus(*model).state == Stack::OnlineDenoise::DownloadState::Installed) {
-            m_GalleryDenoiseInstallPrompt = false;
-            RenderPendingGalleryDenoise();
-        }
-    }
+    // Model verification can finish while another project or Queue is visible.
+    // Only the visible Gallery draws the optional download prompt.
+    if ((!foreground || !m_RawWorkspaceRootTabActive) && !m_GalleryDenoiseAwaitingModel.empty())
+        RenderPendingGalleryDenoise(false);
 
     const bool deferGraphPanWork = foreground &&
         m_ActiveSubWindow == EditorSubWindow::NodeGraph &&

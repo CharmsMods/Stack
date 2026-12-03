@@ -27,21 +27,26 @@ void AppShell::RenderProjectPills(const ImVec2& position, const ImVec2& size) {
     ImGui::BeginDisabled(!enabled);
     for (const auto& workspace : m_ProjectWorkspaces) {
         if (workspace->id == m_GalleryWorkspaceId ||
-            (workspace->galleryOpening && workspace->galleryOpenIntent &&
+            (workspace->galleryOpening && workspace->galleryOrigin.Valid() && workspace->galleryOpenIntent &&
              workspace->galleryOpenIntent==m_GalleryNavigationMotion->Intent())) continue;
         const auto id = workspace->id;
         if ((m_WorkspaceTabAction==WorkspaceTabAction::Close && m_WorkspaceTabActionId==id) ||
             m_PendingWorkspaceRetirement==id ||
             (m_PendingFileAction==PendingFileAction::CloseWorkspace && m_ActiveProjectWorkspace==id)) continue;
         ImGui::PushID(static_cast<int>(id));
-        const bool selected = id == m_ActiveProjectWorkspace;
+        const bool requested = workspace->pendingSidebarSelection &&
+            workspace->pendingSidebarSelection == m_GalleryNavigationMotion->Intent();
+        const bool selected = id == m_ActiveProjectWorkspace || requested;
+        const bool loading = workspace->galleryOpening || workspace->galleryWaitingForAdmission || workspace->galleryWork || requested;
         const bool dirty = workspace->editor->NeedsWorkspaceSaveBeforeTransition();
         unsigned texture=0; int width=0,height=0;
         auto& editor=*workspace->editor;
         const bool automatic=editor.IsAutoBracketWorkspace();
         const char* name=automatic ? "Auto bracket" : editor.GetCurrentProjectName().empty()
             ? "Untitled project" : editor.GetCurrentProjectName().c_str();
-        if (!automatic && !editor.TryGetViewportPreviewOverview(texture,width,height)) {
+        // The captured cover already owns a small texture. While work is queued
+        // or running, avoid polling render geometry or requesting another decode.
+        if (!loading && !automatic && !editor.TryGetViewportPreviewOverview(texture,width,height)) {
             Stack::Renderer::ViewportPreviewGeometry geometry;
             const bool partial=editor.TryGetViewportPreviewGeometry(geometry) && geometry.resident.Partial();
             if (!partial && !editor.TryGetActiveRawWorkspacePresentationTexture(texture,width,height) &&
@@ -57,7 +62,7 @@ void AppShell::RenderProjectPills(const ImVec2& position, const ImVec2& size) {
                 texture = cover->texture;
                 width = cover->width;
                 height = cover->height;
-            } else if (ImGui::IsRectVisible(ImVec2(size.x, size.x * 2.f))) {
+            } else if (!loading && ImGui::IsRectVisible(ImVec2(size.x, size.x * 2.f))) {
                 editor.TryGetBracketSidebarTexture(texture, width, height);
             }
         }
@@ -111,7 +116,7 @@ void AppShell::RenderProjectPills(const ImVec2& position, const ImVec2& size) {
                 if (origin.thumbnail)
                     ImGui::GetForegroundDrawList()->AddImageRounded((ImTextureID)(intptr_t)origin.thumbnail->texture,
                         flying.Min,flying.Max,origin.uvMinimum,origin.uvMaximum,IM_COL32_WHITE,3.f*rail.scale);
-                if(workspace->galleryOpening || workspace->galleryWaitingForAdmission || workspace->galleryWork)
+                if(loading)
                     Stack::Navigation::GalleryNavigationTransition::DrawLoader(*ImGui::GetForegroundDrawList(),flying,1.f,reduced);
             }
             if (t >= 1.f) {
@@ -121,8 +126,8 @@ void AppShell::RenderProjectPills(const ImVec2& position, const ImVec2& size) {
         }
         if (ImGui::IsItemVisible() && !workspace->galleryArrivalPending && !ImGui::IsItemClicked(ImGuiMouseButton_Middle))
             Stack::Navigation::DrawProjectEntry(draw,min,max,rail.scale,texture,width,height,
-                automatic ? "Auto" : name,selected,dirty);
-        if (ImGui::IsItemVisible() && !workspace->galleryArrivalPending && (workspace->galleryOpening || workspace->galleryWaitingForAdmission || workspace->galleryWork)) {
+                loading && !texture ? "" : automatic ? "Auto" : name,selected,dirty);
+        if (ImGui::IsItemVisible() && !workspace->galleryArrivalPending && loading) {
             Stack::Navigation::GalleryNavigationTransition::DrawLoader(*draw,{min,max},1.f,Stack::Notifications::SystemReducedMotion());
         }
         // Resolve command status only while this particular menu is open.
@@ -138,7 +143,8 @@ void AppShell::RenderProjectPills(const ImVec2& position, const ImVec2& size) {
         // Include the opening frame, and release the hold after selection,
         // Escape or an outside click. The reveal update consumes this next frame.
         rail.projectMenuOpen |= ImGui::IsPopupOpen("ProjectActions");
-        if ((selected || workspace->galleryArrivalPending) && m_ScrollActiveProjectTabIntoView) ImGui::SetScrollHereY(.5f);
+        if ((selected || workspace->galleryArrivalPending || workspace->galleryWaitingForAdmission) &&
+            m_ScrollActiveProjectTabIntoView) ImGui::SetScrollHereY(.5f);
         ImGui::PopID();
     }
     ImGui::EndDisabled();

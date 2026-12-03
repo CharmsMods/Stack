@@ -125,27 +125,52 @@ bool EditorModule::QueueGalleryDenoise(const std::filesystem::path& capture) {
     item.denoiseModel = LastGalleryDenoiseModel();
     const auto* model = OnlineDenoise::FindOnlineModel(item.denoiseModel);
     if (!model) return false;
-    if (OnlineDenoise::GetOnlineModelStatus(*model).state == OnlineDenoise::DownloadState::Installed) {
-        RawGalleryOpenSelection selection;
-        selection.items.push_back(std::move(item));
-        m_RawGalleryOpenSelectionHandler(std::move(selection),false);
-    } else {
+    if (OnlineDenoise::GetOnlineModelStatus(*model).state != OnlineDenoise::DownloadState::Installed) {
+        for (const auto& weak : m_GalleryDenoiseAwaitingModel) {
+            const auto pending = weak.lock();
+            if (pending && pending->model == item.denoiseModel) {
+                item.modelApproval = pending;
+                break;
+            }
+        }
+        if (!item.modelApproval) {
+            item.modelApproval = std::make_shared<RawWorkspace::GalleryModelApproval>();
+            item.modelApproval->model = item.denoiseModel;
+            m_GalleryDenoiseAwaitingModel.push_back(item.modelApproval);
+        }
         OnlineDenoise::InspectOnlineModel(*model);
-        m_GalleryDenoiseAwaitingModel.push_back(std::move(item));
     }
+    // The shell can display the project and claim the original immediately.
+    // Admission waits for verification without reserving processing resources.
+    RawGalleryOpenSelection selection;
+    selection.items.push_back(std::move(item));
+    m_RawGalleryOpenSelectionHandler(std::move(selection),false);
     return true;
 }
 
-void EditorModule::RenderPendingGalleryDenoise() {
+void EditorModule::RenderPendingGalleryDenoise(bool allowPrompt) {
     using namespace OnlineDenoise;
-    const auto& first = m_GalleryDenoiseAwaitingModel.front();
-    const auto* model = FindOnlineModel(first.denoiseModel);
-    if (!model) { m_GalleryDenoiseAwaitingModel.clear(); return; }
+    using Approval = RawWorkspace::GalleryModelApproval::State;
+    auto& waiting = m_GalleryDenoiseAwaitingModel;
+    const auto first = waiting.front().lock();
+    if (!first) {
+        waiting.erase(waiting.begin());
+        m_GalleryDenoiseInstallPrompt = false;
+        return;
+    }
+    const auto* model = FindOnlineModel(first->model);
+    if (!model) {
+        first->state = Approval::Canceled;
+        waiting.erase(waiting.begin());
+        m_GalleryDenoiseInstallPrompt = false;
+        return;
+    }
     const auto state = GetOnlineModelStatus(*model).state;
     if (state == DownloadState::Checking || state == DownloadState::Unchecked) return;
     bool ready = state == DownloadState::Installed;
+    if (!allowPrompt && !ready) return;
     bool open = true;
-    if (!ready || m_GalleryDenoiseInstallPrompt) {
+    if (allowPrompt && (!ready || m_GalleryDenoiseInstallPrompt)) {
         RawRecipe::RawRgbDenoiseRecipe selection;
         const int request = m_GalleryDenoiseInstallPrompt ? -1 : static_cast<int>(model-Models().data());
         ready = DrawOnlineDenoiseInstall(selection,request,&open);
@@ -153,15 +178,8 @@ void EditorModule::RenderPendingGalleryDenoise() {
     }
     if (!ready && open) return;
     m_GalleryDenoiseInstallPrompt = false;
-    RawGalleryOpenSelection approved;
-    auto pending = std::move(m_GalleryDenoiseAwaitingModel);
-    m_GalleryDenoiseAwaitingModel.clear();
-    for (auto& item : pending) {
-        if (item.denoiseModel != model->sha256) m_GalleryDenoiseAwaitingModel.push_back(std::move(item));
-        else if (ready) approved.items.push_back(std::move(item));
-    }
-    if (!approved.items.empty() && m_RawGalleryOpenSelectionHandler)
-        m_RawGalleryOpenSelectionHandler(std::move(approved),false);
+    first->state = ready ? Approval::Ready : Approval::Canceled;
+    waiting.erase(waiting.begin());
 }
 
 void EditorModule::StartGalleryDenoise(const std::filesystem::path& root, const std::filesystem::path& capture,

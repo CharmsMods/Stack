@@ -1306,7 +1306,7 @@ void EditorModule::Initialize(GLFWwindow* sharedWindow, StackAppearance::Appeara
     m_CompositePreviewPipeline.Initialize();
     m_Sidebar.Initialize();
     m_Viewport.Initialize();
-    m_DeferredGraphWorkerWindow=sharedWindow;
+    m_DeferredGraphWorkerWindow=lightweightView ? sharedWindow : nullptr;
     m_DeferredGraphWorkers=lightweightView && sharedWindow;
     m_RenderWorkerAvailable = !lightweightView && sharedWindow && m_RenderWorker.Initialize(sharedWindow);
     m_RawRenderClientId = sharedWindow
@@ -1340,7 +1340,7 @@ void EditorModule::EnsureGraphWorkers() {
     if(!m_DeferredGraphWorkers || m_ShutdownComplete)return;
     m_DeferredGraphWorkers=false;
     m_RenderWorkerAvailable=m_RenderWorker.Initialize(m_DeferredGraphWorkerWindow,false);
-    m_NodeBrowserRenderWorkerAvailable=m_NodeBrowserRenderWorker.Initialize(m_DeferredGraphWorkerWindow,false);
+    // The separate node-browser context is only needed for a preview batch.
 }
 
 void EditorModule::EnterSingleOutputPreviewMode() {

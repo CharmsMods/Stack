@@ -14,7 +14,7 @@ bool EditorModule::IsViewMode() const { return GetWorkspaceMode() == WorkspaceMo
 bool EditorModule::SetWorkspaceMode(WorkspaceMode mode) {
     if(mode!=WorkspaceMode::View) {m_WhiteBalancePickerArmed=false;ExitFocusedNodeEditor();}
     if (mode != GetWorkspaceMode() && IsBracketingPresentationActive()) return false;
-    if (mode == WorkspaceMode::Graph && IsViewMode()) EnsureGraphWorkers();
+    if (mode == WorkspaceMode::Graph && IsViewMode() && !IsRawWorkspaceProjectActive()) EnsureGraphWorkers();
     if (mode == WorkspaceMode::Graph) {
         m_Project->workspace.graphPanelOpen = false;
         m_Sidebar.GetNodeGraphUI().CloseTransientDrawers();

@@ -1,4 +1,5 @@
 #include "Editor/EditorModule.h"
+#include "Editor/Bracketing/BracketingSession.h"
 #include <algorithm>
 #include "Hdr/Presentation.h"
 
@@ -26,12 +27,13 @@ Stack::Renderer::GalleryTransitionOrigin EditorModule::CaptureGalleryTransitionO
         return origin;
     }
     Stack::Renderer::GalleryTransitionOrigin origin;
-    origin.subject=subject.lexically_normal().generic_u8string();
+    const auto normalized=subject.lexically_normal();
+    origin.subject=normalized.generic_u8string();
     std::string key=explicitKey;
     if(key.empty()) {
         // Resolve only on an actual navigation request, never per rendered tile.
         if(const auto source=std::find_if(m_RawWorkspace.sources.begin(),m_RawWorkspace.sources.end(),
-            [&](const auto& item){return item.absolutePath.lexically_normal()==subject.lexically_normal();});
+            [&](const auto& item){return item.absolutePath==subject || item.absolutePath.lexically_normal()==normalized;});
             source!=m_RawWorkspace.sources.end())key=source->relativePathKey;
         else {
             const auto& projects=GetRawWorkspaceGalleryPresentation().projects;
@@ -83,7 +85,13 @@ bool EditorModule::GalleryOpeningPreviewReady() {
 }
 
 bool EditorModule::GalleryLoadFailed() const {
-    return m_RenderPresentation.failed || m_GraphRenderBackendFailureReported ||
+    const bool stoppedMerge = m_Bracketing && m_Bracketing->galleryBackground &&
+        !IsGalleryBracketProcessing() && (m_Bracketing->failed || !m_Bracketing->result);
+    using Phase = Stack::EditorRendering::FullQualityRenderRequestState::Phase;
+    const bool stoppedDenoise = m_GalleryDenoiseRendering &&
+        (m_FullQualityRenderRequest.phase == Phase::Failed || m_FullQualityRenderRequest.phase == Phase::Canceled);
+    return stoppedMerge || stoppedDenoise ||
+        m_RenderPresentation.failed || m_GraphRenderBackendFailureReported ||
         m_Project->files->load.state==Async::TaskState::Failed ||
         m_RawWorkspaceProjectLoadTaskState==Async::TaskState::Failed ||
         m_SourceLoadTaskState==Async::TaskState::Failed ||
