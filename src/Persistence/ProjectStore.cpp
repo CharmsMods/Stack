@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -148,6 +149,18 @@ std::string FileNameForStagedAsset() {
 std::filesystem::path PortableStagingRoot(const std::filesystem::path& path) {
     std::filesystem::path staging = path;
     staging += ".staging";
+#if defined(_WIN32)
+    // The private transaction and asset names can push a valid project path
+    // past MAX_PATH. Keep the public/persisted project spelling untouched.
+    std::error_code error;
+    auto absolute = std::filesystem::absolute(staging,error).lexically_normal();
+    if (!error) {
+        const auto native = absolute.make_preferred().native();
+        if (native.rfind(L"\\\\?\\",0)==0 || native.rfind(L"\\\\.\\",0)==0) return native;
+        if (native.rfind(L"\\\\",0)==0) return L"\\\\?\\UNC\\" + native.substr(2);
+        if (absolute.is_absolute()) return L"\\\\?\\" + native;
+    }
+#endif
     return staging;
 }
 
@@ -920,7 +933,8 @@ public:
             return Finish(errorMessage, error, false);
         }
         if (!output) {
-            error = "Could not create the project staging file.";
+            error = "Could not create the project staging file for " + m_Path.filename().u8string() +
+                ": " + std::error_code(errno,std::generic_category()).message() + ".";
             return Finish(errorMessage, error, false);
         }
         if (!CopyStream(input, output, &copied) || copied != record.byteLength) {
@@ -1015,7 +1029,7 @@ public:
         std::uint64_t copied = 0;
         if (!output) {
             error = "Could not create the project staging file for " +
-                expectedRecord.assetId + ".";
+                expectedRecord.assetId + ": " + std::error_code(errno,std::generic_category()).message() + ".";
             return Finish(errorMessage, error, false);
         }
         if (!CopyStream(source, output, &copied, stagedRecord.byteLength) ||
