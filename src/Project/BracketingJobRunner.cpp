@@ -94,7 +94,7 @@ Raw::Bracketing::BracketingResult RunBracketingJob(const BracketingJobRequest& j
         // Background work limits concurrency, never the alignment quality plan.
         request.memoryBudgetBytes=job.memoryBudgetBytes
             ? std::min(job.memoryBudgetBytes,budget.budgetBytes) : budget.budgetBytes;
-        request.automaticMemoryBudget=true;
+        request.automaticMemoryBudget=!job.memoryBudgetBytes;
         request.terminateOnCancel=job.backgroundProcessing;
         request.workerCount=ResolveBracketingWorkerCount(request.memoryBudgetBytes,job.workerLimit);
         request.preferGpuRegistration=true;request.executeOpenGlTask=job.executeOpenGlTask;

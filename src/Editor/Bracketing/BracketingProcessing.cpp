@@ -20,6 +20,7 @@
 #include "Raw/MultiFrameDenoise/MemoryPolicy.h"
 #include "Async/TaskSystem.h"
 #include <charconv>
+#include <cmath>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -41,6 +42,23 @@ std::optional<std::uint64_t> ReportedMiB(std::string_view message, std::string_v
 std::uint64_t GalleryRetryBytes(std::string_view message, std::uint64_t reserved, std::uint64_t attempted) {
     if (message.find("AI alignment needs at least 2 GiB of processing memory") != std::string_view::npos)
         return std::max(reserved, 2048 * mib);
+    constexpr std::string_view srPrefix = "Super-resolution needs approximately ";
+    constexpr std::string_view srSeparator = " GiB more memory; ";
+    const auto sr = message.find(srPrefix);
+    if (sr != std::string_view::npos) {
+        double needed = 0, available = 0;
+        const char* end = message.data() + message.size();
+        const auto first = std::from_chars(message.data() + sr + srPrefix.size(), end, needed);
+        if (first.ec != std::errc{} ||
+            message.substr(first.ptr - message.data(),srSeparator.size()) != srSeparator) return reserved;
+        const auto second = std::from_chars(first.ptr + srSeparator.size(),end,available);
+        if (second.ec != std::errc{} || message.substr(second.ptr - message.data(),4) != " GiB" ||
+            !std::isfinite(needed) || !std::isfinite(available) || needed < available || available < 0) return reserved;
+        // The engine reports additional memory and headroom to the nearest 0.01 GiB.
+        const auto extraMiB = std::ceil((needed - available + .01) * 1024);
+        if (extraMiB >= static_cast<double>((UINT64_MAX - attempted) / mib)) return UINT64_MAX;
+        return std::max(reserved,attempted + static_cast<std::uint64_t>(extraMiB) * mib);
+    }
     const auto needed = ReportedMiB(message,"needs an estimated ");
     const auto available = ReportedMiB(message,"the current memory budget is ");
     if (!needed || !available || *needed < *available) return reserved;
