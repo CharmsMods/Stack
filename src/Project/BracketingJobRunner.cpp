@@ -115,7 +115,7 @@ Raw::Bracketing::BracketingResult RunBracketingJob(const BracketingJobRequest& j
             if (ownedPath.empty() && job.store->StorageKind() == Project::ProjectStorageKind::WorkingFile)
                 throw std::runtime_error("Locate the original capture before reprocessing: " + asset->originalFilename);
             request.sources.push_back({frame.frameId,asset->sha256,asset->byteLength,
-                ownedPath.empty() ? sourcesDirectory/(asset->sha256+std::filesystem::path(asset->originalFilename).extension().string()) : ownedPath,
+                ownedPath.empty() ? sourcesDirectory/(asset->sha256+std::filesystem::u8path(asset->originalFilename).extension().u8string()) : ownedPath,
                 asset->originalFilename});
         }
         const bool reuse=Stack::BurstEngine::HasLiveSession(request.analysis)&&

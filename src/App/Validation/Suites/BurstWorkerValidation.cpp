@@ -1,6 +1,7 @@
 #include "BracketingDiagnosticInputs.h"
 #include "Async/TaskSystem.h"
 #include "BurstEngine/Client.h"
+#include "BurstEngine/WireData.h"
 #include "Project/BracketingState.h"
 #include "Raw/Bracketing/ResultSerialization.h"
 #include "Raw/MultiFrameDenoise/MemoryPolicy.h"
@@ -29,6 +30,20 @@ bool ValidateBurstWorker(const std::filesystem::path& inputs, const std::filesys
         require(LoadBracketingDiagnosticFolder(inputs, request, error), error);
         require(request.sources.size() >= 2 && request.sources.size() <= 8,
             "This focused check requires two to eight real RAW captures.");
+        // Exercise the same optional recipe fields and evidence flag as a real
+        // request without adding another reconstruction to this diagnostic.
+        auto options = request;
+        options.recipe.aiAlignment = true;
+        options.recipe.alignmentMode = AlignmentMode::AutomaticLocal;
+        options.recipe.reconstruction = ReconstructionMode::Adaptive;
+        options.recipe.smoothing = BurstSmoothing::All;
+        options.recipe.clippedHighlights = ClippedHighlightMode::EstimateColor;
+        options.retainLookEvidence = true;
+        const auto decoded = BurstEngine::Wire::Request(BurstEngine::Wire::Request(options));
+        require(decoded.retainLookEvidence && Identity(decoded.recipe) == Identity(options.recipe),
+            "The worker request changed the optional bracket settings.");
+        require(!BurstEngine::Wire::Request(BurstEngine::Wire::Request(request)).retainLookEvidence,
+            "Ordinary bracket requests must keep optional glow evidence disabled.");
         const auto memory = Raw::Mfd::ResolveMfdProcessingMemoryBudget(0, Raw::Mfd::QueryPhysicalMemorySnapshot());
         require(memory.valid, memory.message);
         request.memoryBudgetBytes = memory.budgetBytes;
@@ -62,6 +77,7 @@ bool ValidateBurstWorker(const std::filesystem::path& inputs, const std::filesys
         cancel = false;
         request.terminateOnCancel = false;
         request.cacheDirectory = output / "process-cache";
+        request.retainLookEvidence = true;
         request.reportProgress = [&](double fraction, const std::string& stage) {
             if (progressEvents.fetch_add(1) % 12 == 0)
                 std::cout << "Burst worker: " << int(fraction * 100) << "% " << stage << '\n' << std::flush;
@@ -145,6 +161,9 @@ bool ValidateBurstWorker(const std::filesystem::path& inputs, const std::filesys
         require(restored.raw && restored.raw->normalizedMosaicBuffer &&
             *restored.raw->normalizedMosaicBuffer == *state.result->raw->normalizedMosaicBuffer,
             "Measurement samples changed during persistence round-trip.");
+        require(bool(restored.lookHaloFraction) == bool(state.result->lookHaloFraction) &&
+            (!restored.lookHaloFraction || *restored.lookHaloFraction == *state.result->lookHaloFraction),
+            "Optional glow measurements changed during persistence.");
         auto restoredRequest = request;
         restoredRequest.analysis.reset();
         restoredRequest.preparationOnly = true;
@@ -170,6 +189,7 @@ bool ValidateBurstWorker(const std::filesystem::path& inputs, const std::filesys
             {"presentationEvents", presentationEvents.load()}, {"workerCount", request.workerCount},
             {"recipeIdentity", Identity(request.recipe)}, {"analysisIdentity", state.result->analysis->identity},
             {"stageSeconds", state.result->analysis->stageSeconds}, {"originalsUnchanged", true},
+            {"requestOptionsRoundTrip", true}, {"glowEvidencePresent", bool(restored.lookHaloFraction)},
             {"measurementRoundTripExact", true}, {"stackResultAdopted", true},
             {"cancellationPassed", true}, {"inspectionPassed", true}, {"savedResultImportPassed", true}
         };

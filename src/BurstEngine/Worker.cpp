@@ -35,7 +35,7 @@ void LoadResult(const std::filesystem::path& path,std::size_t groups,BracketingR
 int RunWorker(HANDLE input,HANDLE output,HANDLE cancellation,const std::filesystem::path& directory){
     GpuContext gpu;std::mutex outputMutex;
     const auto send=[&](Json message){std::lock_guard<std::mutex> lock(outputMutex);WriteMessage(output,message);};
-    auto hello=Version();hello["type"]="hello";hello["gpuAvailable"]=gpu.Available();send(hello);
+    auto hello=Version();hello["type"]="hello";hello["gpuAvailable"]=gpu.Available();hello["retainLookEvidence"]=true;send(hello);
     std::map<std::uint64_t,BracketingResult> retained;
     std::map<std::pair<std::uint64_t,std::string>,BracketingResult> importedResults;
     for(;;){

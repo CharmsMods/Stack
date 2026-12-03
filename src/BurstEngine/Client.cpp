@@ -94,6 +94,8 @@ public:
         while(!lock.try_lock_for(std::chrono::milliseconds(40)))if(Canceled(request.shouldCancel))throw std::runtime_error("Canceled");
         if(Canceled(request.shouldCancel))throw std::runtime_error("Canceled");
         if(!Alive())throw std::runtime_error("The burst engine session exited. Process the captures again.");
+        if(request.retainLookEvidence&&!supportsLookEvidence_)
+            throw std::runtime_error("Install a matching StackBurst.exe to retain highlight evidence.");
         const auto id=++sequence_;ResetEvent(cancel_.Get());
         Json command=extra.is_object()?std::move(extra):Json::object();command["protocol"]=ProtocolVersion;command["id"]=id;
         command["operation"]=operation;command["base"]=base;command["request"]=Wire::Request(request);
@@ -201,7 +203,9 @@ private:
         const auto hello=ReadMessage(output_.Get());
         if(hello.value("type",std::string())!="hello"||hello.value("product",std::string())!="StackBurst"||hello.value("protocol",0u)!=ProtocolVersion)
             throw std::runtime_error("StackBurst.exe has an incompatible protocol. Install a matching engine.");
+        supportsLookEvidence_=hello.value("retainLookEvidence",false);
     }
+    bool supportsLookEvidence_=false;
     std::shared_ptr<ScratchDirectory> scratch_;
     std::filesystem::path directory_;Handle input_,output_,cancel_,job_,process_;std::timed_mutex mutex_;std::uint64_t sequence_=0;
     std::set<std::pair<std::uint64_t,std::string>> imports_;

@@ -65,6 +65,7 @@ Json Request(const ProcessingRequest& r){
         {"maximumOutputDimension",r.maximumOutputDimension},{"preparationOnly",r.preparationOnly},{"reviewOnly",r.reviewOnly},{"workerCount",r.workerCount},
         {"preferGpuRegistration",r.preferGpuRegistration},{"preferGpuCombining",r.preferGpuCombining},{"presentationPass",r.presentationPass},
         {"progress",bool(r.reportProgress)},{"presentation",bool(r.reportPresentation)}};
+    if(r.retainLookEvidence)j["retainLookEvidence"]=true;
     j["sources"]=Json::array();for(const auto& s:r.sources)j["sources"].push_back({{"frameId",s.frameId},{"sha256",s.sha256},
         {"bytes",s.bytes},{"path",PathText(s.path)},{"displayName",s.displayName}});
     if(!r.alignmentProposals.empty())for(const auto& p:r.alignmentProposals) {
@@ -82,6 +83,7 @@ ProcessingRequest Request(const Json& j){
     r.cacheDirectory=TextPath(j.at("cacheDirectory"));r.memoryBudgetBytes=j.at("memoryBudgetBytes");
     r.automaticMemoryBudget=j.at("automaticMemoryBudget");r.maximumOutputDimension=j.at("maximumOutputDimension");
     r.preparationOnly=j.at("preparationOnly");r.reviewOnly=j.value("reviewOnly",false);r.workerCount=j.at("workerCount");r.preferGpuRegistration=j.at("preferGpuRegistration");r.preferGpuCombining=j.value("preferGpuCombining",true);r.presentationPass=j.at("presentationPass");
+    r.retainLookEvidence=j.value("retainLookEvidence",false);
     if(j.at("sources").size()>100000)throw std::runtime_error("Too many burst source files.");
     for(const auto& s:j.at("sources"))r.sources.push_back({s.at("frameId"),s.at("sha256"),s.at("bytes"),TextPath(s.at("path")),s.at("displayName")});
     if(j.contains("alignmentProposals")) {
