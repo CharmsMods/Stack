@@ -3125,6 +3125,17 @@ void AppShell::RenderUI() {
             }
     }
     {
+        if (m_CurrentTabId == static_cast<int>(Stack::Workspace::Id::Graph) &&
+            !m_BackgroundGalleryTabOpens.empty()) {
+            const auto* active = FindProjectWorkspace(m_ActiveProjectWorkspace);
+            if (active && active->galleryBracket && active->galleryWaitingForAdmission) {
+                const char* status = "Bracket queued";
+                const auto label = ImGui::CalcTextSize(status);
+                ImGui::GetForegroundDrawList()->AddText(
+                    {viewport->Pos.x + (viewport->Size.x-label.x)*.5f, viewport->Pos.y + viewport->Size.y-62.f},
+                    ImGui::GetColorU32(ImGuiCol_Text), status);
+            }
+        }
         if(glfwGetWindowAttrib(m_Window,GLFW_ICONIFIED)!=GLFW_TRUE)
             m_Editor->RenderBracketingPresentation(
                 m_Appearance?m_Appearance->GetClearColor():ImVec4(.08f,.08f,.08f,1),

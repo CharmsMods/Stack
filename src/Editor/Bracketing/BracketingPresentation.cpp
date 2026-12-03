@@ -19,16 +19,25 @@ void EditorModule::CancelBracketingPresentation() {
     if (ui.job) {ui.job->canceled=true;ui.status="Canceling...";}
 }
 void EditorModule::RenderBracketingPresentation(ImVec4,ImVec2 position,ImVec2 size) {
-    if (!m_Bracketing || (!m_Bracketing->waitingForMemory && (!m_Bracketing->job || m_Bracketing->job->done))) return;
+    if (!m_Bracketing) return;
+    const bool running=m_Bracketing->job && !m_Bracketing->job->done;
+    if (!running && !m_Bracketing->waitingForMemory && !IsGalleryBracketProcessing()) return;
     const float width=std::min(360.f,std::max(1.f,size.x-32.f));
     ImGui::SetNextWindowPos({position.x+(size.x-width)*.5f,position.y+size.y-66.f});
     ImGui::SetNextWindowSize({width,0});
     if (ImGui::Begin("Bracket progress",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|
         ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoDocking|ImGuiWindowFlags_NoFocusOnAppearing)) {
         const auto job=m_Bracketing->job;
-        ImGui::ProgressBar(job?float(std::clamp(job->progress.load(),0.,1.)):0.f,{-1,5},"");
-        ImGui::TextUnformatted(m_Bracketing->waitingForMemory?"Waiting for memory":"Processing bracket");ImGui::SameLine();
-        if (ImGui::SmallButton("Cancel")) CancelBracketingPresentation();
+        if (running) {
+            const float progress=float(std::clamp(job->progress.load(),0.,1.));
+            ImGui::ProgressBar(progress,{-1,5},"");
+            ImGui::Text("Processing bracket  %.0f%%",progress*100.f);
+        } else ImGui::TextUnformatted(m_Bracketing->waitingForMemory ? "Waiting for memory" :
+            m_Bracketing->galleryResultSaves ? "Saving bracket" : "Preparing bracket");
+        if (running || m_Bracketing->waitingForMemory) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Cancel")) CancelBracketingPresentation();
+        }
     }
     ImGui::End();
 }

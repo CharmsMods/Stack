@@ -70,6 +70,11 @@ void EditorModule::SubmitRenderIfReadyImpl() {
     // turning optional scope work into another export submission.
     if (m_RawWorkspaceExportRenderRequested &&
         m_RawWorkspaceExportRenderGeneration != 0) return;
+    // A newly imported bracket has an output socket before it has pixels.
+    // Keep the dirty request intact until reconstruction publishes a source.
+    // Existing results and live intermediate previews can still render.
+    if (IsGalleryBracketProcessing() && !GetActiveRawWorkspacePreviewSourceHash() &&
+        !m_FullQualityRenderRequest.Pending() && !m_RawWorkspaceExportRenderRequested) return;
     const bool rawWorkspaceActive = IsRawWorkspaceProjectActive();
     // A newly opened photo tab can be waiting for its first source. Keep its
     // dirty revision for when an output is attached and a worker is needed.

@@ -34,12 +34,16 @@ struct Funnel {
                                    std::abs(direction.y) * bounds.GetHeight());
         low = ImDot(center, direction) - extent;
         step = std::max(1.f, extent * 2.f) / bands;
-        const float nearScale = amount * amount;
-        const float farScale = amount * (2.f - amount);
+        // Carry every slice toward Browse along its own displacement. Keep
+        // slices behind the anchor together so the neck cannot fold over.
+        const float spread = .72f * amount * (1.f - amount);
+        const float reach = std::max(1.f, length + extent);
         for (int i = 0; i <= bands; ++i) {
             const float u = float(i) / bands;
-            const float width = ImLerp(nearScale, farScale, Smooth(u));
-            const float distance = ImLerp((length - extent) * nearScale, (length + extent) * farScale, u);
+            const float offset = length - extent + u * step * bands;
+            const float travel = amount + spread * (2.f * Smooth(offset / reach) - 1.f);
+            const float distance = offset * travel;
+            const float width = travel * (.68f + .32f * travel);
             const float reveal = ImLerp(amount, width, .40f);
             // Dissolve detail before it can collapse to bright subpixel flecks.
             // The shell then mixes directly into the live icon and its actual

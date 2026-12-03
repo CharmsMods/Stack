@@ -244,6 +244,9 @@ static bool ValidateGallery(const std::string& rawPath, const std::string& scrat
             job.reset();
             editor->RefreshGalleryProcessingVisibility();
             editor->SetRawGalleryOpenSelectionHandler({});
+            for (const auto& notice : notices->Snapshot())
+                if (notice.content.message.find("Preview retained as stale") != std::string::npos)
+                    throw std::runtime_error(notice.content.message);
             reportOpen("Merge");
             std::cout << "PASS public Gallery merge, resource admission, background import and worker result with precisely the two dropped originals.\n";
         } else if (denoise) {

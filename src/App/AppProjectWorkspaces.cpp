@@ -298,7 +298,7 @@ bool AppShell::ActivateProjectWorkspace(std::uint64_t id, bool preserveNavigatio
         !(*next)->galleryOrigin.subject.empty()) {
         auto origin=(*next)->galleryOpening && (*next)->galleryOpenIntent==m_GalleryNavigationMotion->Intent()
             ? (*next)->galleryOrigin : m_Editor->CaptureGalleryTransitionOrigin(std::filesystem::u8path((*next)->galleryOrigin.subject));
-        if(origin.Valid()) {
+        if(origin.Valid() && !(*next)->galleryWaitingForAdmission && !(*next)->galleryWork) {
             const auto& rail=m_NavigationRail;
             m_GalleryNavigationMotion->BeginImage(std::move(origin),id,
                 {rail.bodyPosition,{rail.bodyPosition.x+rail.bodySize.x,rail.bodyPosition.y+rail.bodySize.y}});
@@ -508,9 +508,10 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
         }
         if (action == WorkspaceTabAction::Select && id != m_ActiveProjectWorkspace) {
             auto* selected = FindProjectWorkspace(id);
-            if (selected && (selected->galleryWaitingForAdmission || selected->galleryWork || selected->galleryOpening)) {
-                // Keep the visible editor usable until a requested sidebar project
-                // has its own image. Newer navigation supersedes this choice.
+            if (selected && !selected->galleryBracket &&
+                (selected->galleryWaitingForAdmission || selected->galleryWork || selected->galleryOpening)) {
+                // Brackets have a progress view even while queued.
+                // Other projects need a drawable preview first.
                 m_GalleryNavigationMotion->AwaitPreview({});
                 selected->pendingSidebarSelection = m_GalleryNavigationMotion->Intent();
                 selected->galleryOpenIntent = 0;

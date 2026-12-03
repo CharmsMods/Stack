@@ -17,21 +17,23 @@ The first Filmstrip preview emerges from the center over 340 ms once the image i
 
 Filmstrip departure fades the preview (95 ms), then the numbers (70 ms), then the timeline and scrollbar (65 ms). Grid departure fades labels, numbers and section headings together over 95 ms. The photos move for 260 ms between those stages and the destination decorations return in reverse order. The layout preference records the requested destination immediately.
 
-Browse bends along the line from the live button to the window center. Near and far edges move at different rates. Text, icons and thumbnails dissolve locally before they can compress into bright flecks. The shell remains briefly and blends into the actual button underneath. Opening reverses the motion. The motion reference was [Apple's window transition diagrams](https://patents.google.com/patent/US6396520B1/en).
+Browse bends along the line from the live button to the window center. Near and far edges move at different rates. Each slice travels toward the anchor with a narrower transverse profile so that the contents follow the shell. Text, icons and thumbnails dissolve locally before they can compress into bright flecks. The shell remains briefly and blends into the actual button underneath. Opening reverses the motion. The motion reference was [Apple's window transition diagrams](https://patents.google.com/patent/US6396520B1/en).
 
-A focused offscreen Browse sample at 2560 × 1440 with 1,000 cached folders and a 240 Hz animation clock measured draw-list CPU p95 of 0.84 ms opening, 0.81 ms closing and 0.11 ms settled or scrolling. The curved geometry runs only during motion and skips invisible contents. The appearance of the final blend still needs hands-on review.
+Before the narrower profile adjustment, a focused offscreen Browse sample at 2560 × 1440 with 1,000 cached folders and a 240 Hz animation clock measured draw-list CPU p95 of 0.84 ms opening, 0.81 ms closing and 0.11 ms settled or scrolling. The curved geometry runs only during motion and skips invisible contents. The appearance of the final blend still needs hands-on review.
 
 The focused `gallery_switch` timing capture alternates Grid and Filmstrip twice. All four switches completed with 22 RAWs on the RTX 3060. In the warmed pass the layout geometry changed after 105 ms going to Filmstrip and 243 ms going to Grid. Both settled in about 0.60 seconds. Interface CPU p95 during the first 750 ms was 0.191 and 0.178 ms respectively (first pass 1.256 and 0.199 ms). The hidden 1280 × 831 diagnostic ran without VSync at roughly 18 ms between frames. These timings measure application work and sequence, with physical display cadence unmeasured.
 
 ### Opening photos and processing in the background
 
-Gallery waits for a usable preview before switching into an opened photo, even without a visible source tile. A click on a pending sidebar project waits for its result. A newer navigation choice supersedes that click. RAW projects use the shared render service. A lightweight tab defers the separate node browser graphics context until a graph thumbnail batch needs it.
+Gallery waits for a usable preview before switching into an opened photo, even without a visible source tile. A click on a bracket sidebar project opens it immediately, including while queued. Preparation, processing percentage and saving appear in the project. Other pending projects wait for a usable image. A newer navigation choice supersedes that click. RAW projects use the shared render service. A lightweight tab defers the separate node browser graphics context until a graph thumbnail batch needs it.
 
 Denoise claims the original and shows the queued project before model verification finishes. Admission waits for approval before reserving processing resources. Gallery merges save their initial recipe asynchronously and gate processing on completion. The right-click menu captures selection once and rechecks the chosen command on execution. Bracket uses the same explicit queue as a drop.
 
 The worker now carries the optional residual glow evidence request. Normal merges leave it off to avoid allocating an unused image plane. Reconstruction and finishing algorithms are unchanged. Stack keeps the explicit capture order. Standalone discovery sorts filenames, which can affect reference selection on ties.
 
 A fresh in-memory RAW preview starts with the default layer document installed by reset. This avoids serializing and repeatedly validating an empty editing setup. Saved RAW projects still require a complete layer graph and source binding before replacing live state. Final installation reads the authored layers directly.
+
+A Gallery merge can have a connected graph before the worker publishes pixels. Submitting that graph produced a stale-preview notification even on a successful merge. Ordinary preview submission now keeps the dirty request pending until the active bracket supplies an interactive or adopted source. Explicit export and full-quality requests retain their own error paths. The Gallery merge diagnostic checks for the spurious notification as well as a saved result and a usable preview.
 
 ### Opening and worker checks
 
