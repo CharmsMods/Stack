@@ -32,6 +32,8 @@ struct GalleryWork {
     std::chrono::steady_clock::time_point retryAt{};
     std::uint64_t hostBytes = 0, graphicsBytes = 0;
     unsigned workers = 0;
+    unsigned retryWorkerLimit = 0;
+    std::uint64_t minimumHostBytes = 0;
 };
 
 // All decisions and reservations belong to the shell thread. Header reads and
@@ -41,6 +43,8 @@ public:
     enum class Result { Waiting, Review, Ready, Failed };
     static void RequestReview(const std::shared_ptr<GalleryWork>& job, const Notifications::Notifier& notifier);
     Result Try(const std::shared_ptr<GalleryWork>& job, Async::TaskGroup& tasks, std::string& error);
+    RawWorkspace::GalleryMemoryGrant Readmit(const std::shared_ptr<GalleryWork>& job,
+        std::uint64_t minimumHostBytes, Async::TaskGroup& tasks);
 private:
     struct Capacity {
         Raw::Mfd::PhysicalMemorySnapshot host;

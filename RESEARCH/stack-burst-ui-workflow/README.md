@@ -1,10 +1,44 @@
-# Stack Burst gallery workflow
+# Stack Gallery and Burst processing
 
-## Implementation history
+## Main Stack desktop integration
+
+The desktop editor is Stack.exe. It owns the Gallery, editable projects, graph, error history and scheduling. Its existing StackBurst.exe worker still processes bracket reconstruction. The standalone Burst finishing controls and its saved-look project format remain in their original implementation. This integration targets new Stack projects.
+
+- Grid, Filmstrip and the large Filmstrip image capture a drag selection at threshold. The caption holds six floating actions. The extended left rail accepts a drop or a directed throw. One supported camera RAW or DNG starts a single-image denoise project. Rendered originals such as JPEG or PNG retain the file and grouping actions. Two or more supported camera captures start one bracket project from the captured paths. Up to three existing thumbnail leases draw the drag and transition to the project pill. Reduced motion uses the Windows setting.
+- Folder browsing and ordinary selection stay in the permanent Gallery. Manual grouping operates on photo identities. Queued or running bracket and single-image denoise projects temporarily claim their originals across folder switches. Finishing, failure and cancellation release them. Export submits the original to the existing output queue. New folder and Trash use confirmation and check file dependencies.
+- Job admission checks available physical RAM and Windows commit headroom first, followed by CPU and graphics capacity. If the worker reports a higher concrete memory requirement, the queue can release its first reservation and wait for the revised request while the project retains its source selection. Input checks and project import run on workers. Missing metadata and exposure differences alone do not prompt. A review shows flagged filenames and reasons. A strong time or lens discrepancy can be accepted. Structural incompatibility or an identical input needs correction. Import and reconstruction retain their definitive checks.
+- The denoise project starts immediately with the last selected model. A missing model opens the download choice in Gallery. A compact project displays the original, its denoiser and output. Open Full Editor expands the normal adjustment chain. The four existing AI models operate on decoded RGB. Their source-stage connections are pinned and labeled in the graph. This migration includes no new CFA model, Burst finishing node or legacy project importer.
+- Routine failures go to the bottom Errors command in the S menu. Its file-backed history coalesces repeats and retains up to 128 entries. The S indicates unread errors. Critical notifications and explicit decisions remain available.
+- Brackets and Denoise can be selected together with the chain control. Ordinary saved Stack projects are available from the Gallery menu. The S menu opens the full Project library. The permanent Gallery starts with its folder filters and saves its last Grid or Filmstrip choice. The shared Browse window animates from its current button geometry and provides its existing asynchronous folder navigation, search, sort and list/grid options.
+
+### Desktop verification
+
+The public Gallery Merge action submitted the third and first captures from a three-DNG folder. The shipping worker produced one DNG master and one native Stack project. Reopening it from disk found the durable merge result and precisely those two originals. All three original files retained their SHA-256 hashes. The Gallery now holds the job through its result save. The same check passed in a nested photo folder where a 179-character public project path requires a 267-character private staging path. A separate native staging check reached 352 characters. Direct worker verification also passed on three DNGs and on the selected pair. A single-image run with installed SCUNet produced a full-resolution 512 × 384 output while its project stayed in the background. It checked saved source and model identity, three-node graph, incompatible connection refusal and full-editor expansion. A native Windows command sequence on the main app restored a maximized 2560 × 1440 window with its content visible. The black-window report was originally observed in the standalone Burst window, which uses a different renderer.
+
+A native offscreen pointer test delivered the two selected DNGs exactly once to Merge from both the real large Filmstrip preview and the two-member cover. It also exercised Grid selection and group/member opening. Focused offscreen checks exercised direct, thrown, neutral, canceled and ineligible caption drops, overlapping source claims, conservative mismatch checks, folder/project categories, repeated error persistence, and rectangle selection in a 60,000-card grid. An eligibility run exercised single DNG, an all-RAW selection, JPEG and mixed RAW/JPEG through the caption and rail. Processing accepted the eligible sets, Export accepted the mixed set and the drag invoked no decode or metadata reads. With 2,000 selected paths, the caption and thumbnail clump took 0.0076 ms median and 0.0080 ms p95 across 600 warmed submissions. The compact model panel took 0.0293 ms at p95 over 120 warm submissions in the integrated Release. An open 128-entry Errors history took 0.0054 ms at p95. These offscreen component timings exclude the rest of the application, display and GPU.
+
+Eighteen deterministic resource checks used the shipping admission logic and controlled host readings. Two jobs fit together. A job that needed more memory released its execution reservations, retained its photo claims and allowed a smaller job to start. When capacity returned, that same project reacquired 7,415 MiB, up from 1,270 MiB, with a three-worker limit. An impossible request and a repeated failure without progress reached a terminal error. Sustained pressure with many full-resolution camera jobs was not load-tested.
+
+A separate offscreen check exercised the shared Browse window with 1,000 cached folder rows and 1,000 grid entries at 2560 × 1440. Over ten cycles, time to build the UI draw lists at p95 was 0.218 ms while opening, 0.176 ms while settled, 0.180 ms while scrolling the tree and grid, and 0.211 ms while closing. Both scroll offsets changed. The check included the foreground edge fade and a 240 Hz input clock. It excluded disk access, thumbnail loading, GPU submission and physical display.
+
+Twenty equal-length Sony RAWs in the 22-photo performance folder totaled 929,628,160 bytes. Sampling at most three 4 KiB regions per candidate distinguished all of them in 20.97 ms on the worker. Full-file identity checks remain at import, and preflight can also compare full identities if samples collide. The native Gallery preferences check round-tripped both layouts, the last folder and manual group removal. The Trash check retained same-named originals from different folders, refused a shared asset, and reopened a trashed native project.
+
+Two visible 22-RAW Gallery captures used the same 2560 × 1440, 240 Hz monitor, RTX 3060 and VSync. The compositor now omits the redundant clear when an opaque presentation covers the entire window. It still clears partially covered surfaces. The private-desktop maximize, minimize and restore check matched all 1,054 bright client samples, 107 bright header samples and 214 distinct shades on the restored frame.
+
+| Warm Gallery measurement | Initial capture (10,067 frames) | Revised compositor (12,777 frames) |
+| --- | --- | --- |
+| App frame interval, median / p95 | 5.013 / 8.599 ms | 4.165 / 4.183 ms |
+| Interface CPU, median / p95 | 0.173 / 0.360 ms | 0.104 / 0.241 ms |
+| Gallery CPU, median / p95 | 0.006 / 0.066 ms | 0.003 / 0.040 ms |
+| Presentation including synchronization, median / p95 | 4.547 / 8.024 ms | 3.751 / 3.823 ms |
+
+The 240 Hz refresh interval is 4.167 ms. The revised run included 988 moving frames with application intervals of 4.165 ms median and 4.181 ms p95. Five of the 12,777 warmed intervals exceeded two refresh periods. The warmed input log recorded 11 presented actions, 72 interrupted measurements and 10 timeouts. Browse and its return did not produce a completed interaction measurement. These frame intervals alone cannot establish input-to-display latency or verify each gesture. Cache warmth and system load can vary between runs. The HDR bridge handled all 26,607 presentation calls in the latter capture, including calls that reused a previous frame. Windows denied access to the PresentMon trace, so physical display timing could not be measured. Local captures are under `_workspace/main-gallery-timing-20261202/capture` and `capture-final`.
+
+## Standalone Burst implementation history
 
 Draft PR #13 supplied the starting history through `47eb3c52`, including the project identity and saved-look job-status improvements. The Windows build was verified with the implementation through `844ada86`. The user subsequently chose a single main-branch workflow for the local checkout and GitHub. Main includes the full development history through `fac5fb2f`.
 
-## Browsing and selection
+### Browsing and selection
 
 - An ordinary launch restores the last browsed folder and the last Grid or Filmstrip choice. A saved subfolder from an older version becomes the actual browsed folder. The layout and folder are saved independently, including when multiple Burst windows are open. An unavailable location opens an empty Gallery in the saved layout.
 - **Browse** in the Gallery side panel opens a centered folder window over the Gallery. Ctrl+F opens it with folder search focused. It reuses Stack's folder tree, address field and history. Choosing a directory immediately loads its original RAW captures into the Gallery and keeps Explorer open for further navigation. Closing Explorer reveals those photos in the current Gallery layout.
@@ -17,13 +51,13 @@ Draft PR #13 supplied the starting history through `47eb3c52`, including the pro
 - A drag can start on a Grid tile, a Filmstrip thumbnail or the large Filmstrip photo. It captures paths once at the threshold. Up to four already displayed images gather at the pointer with an exact count, including offscreen captures. The drag reuses the displayed textures at thumbnail size. Reduced motion snaps transitions and idle galleries do not schedule animation frames for the action row.
 - Five labeled icons appear together during dragging. Their enlarged hit regions remain stationary while the icons rise and brighten. The Group, Merge, Export, New folder and Trash targets have no surrounding toolbar or individual button backgrounds. The clump leaves the hovered label visible and settles on release. Right-click and Shift+F10 expose equivalent selection commands.
 
-## Manual groups
+### Manual groups
 
 Dropping on another photo or group groups the union without starting a job. The Group icon groups the captured selection. The folder worker recognizes saved memberships and checks nearby, compatible captures with Stack’s embedded-preview similarity grouping. Manual groups and ungroup gestures take precedence. A collapsed Filmstrip group shows up to two thumbnail edges behind its cover. Expanding it opens an individual vertical stack at the same horizontal position. Collapsed cards carry their members, expanded cards expose individual captures, and the context menu offers expansion, collapse, ungrouping and detaching selected members. Custom-order insertion gaps and card edges retain their reorder meaning.
 
 Manual membership uses the existing per-root organization preference and survives sorting and reopening. A view containing only part of a group shows the available members individually. A subfolder opened as its own root has its own organization. Groups previously saved at a parent root are available when browsing that parent with **Include subfolders**. Renaming or physically moving a file changes its relative path identity.
 
-## Direct merge
+### Direct merge
 
 Dropping the photos on **Merge** submits their captured paths through `WindowSession::MergeSelection`. The right-click menu also offers **Merge**. Each request keeps one project ID from preparation through the existing queue and `RunBatch`. The normal path stays in Gallery and uses the options selected in its **Merge settings** tab. The initial defaults write a DNG to a new output folder. Automatic discovery is a separate **Find bursts automatically** command in the selection's context menu.
 
@@ -31,7 +65,7 @@ Explicit preparation reads RAW metadata, checks structural compatibility and cal
 
 The conservative advisory uses a 24-hour separation from a majority clustered within two minutes, or a 24-hour separation corroborated by a twofold focal-length change. Missing metadata and exposure differences alone never trigger this check. The manual path skips image-similarity descriptors and automatic splitting. Batch decoding revalidates identities and source geometry. Reconstruction, highlight recognition, dynamic-range analysis, alignment and processing math retain their existing implementations.
 
-## Projects and editor controls
+### Projects and editor controls
 
 The sidebar puts the panel toggle first, followed by the Stack logo/menu, Gallery, All exports and open project cards. Folder browsing, Grid and Filmstrip belong to Gallery. An ordinary launch starts with zero open projects. Saved history still supplies export matches and the All exports list. Use the Stack menu to reopen a saved project.
 
@@ -39,19 +73,19 @@ Middle-click targets the project under the pointer. Right-click opens Stack's pr
 
 The resizable editor panel sits between the sidebar and the preview. Gallery's **Merge settings** apply to subsequent drops. A saved project's **Edit** tab holds its curve and adjustments. **Look tools** is the temporary home for Natural/Protect Highlights, SDR/HDR display choice, presets and Collect originals. **Merge settings** is available as a separate project tab. Burst shares Stack's panel tab, scroll and resize behavior and keeps the active tab and open state per project within the session.
 
-## Queue admission
+### Queue admission
 
 The standalone scheduler checks available physical RAM and Windows commit headroom, subtracts active job reservations and requires enough memory for at least the one-worker estimate before starting a merge. It then checks available CPU time and the processing adapter's graphics-memory budget. A waiting job can start with fewer workers. Up to two jobs can overlap when their estimates fit. A request whose minimum exceeds the machine's processing allowance reports that limit.
 
 Unavailable graphics-memory telemetry limits admission to a single graphics reservation. The scheduler samples host capacity on demand and wakes blocked jobs as capacity changes. Getting an estimate to fit cannot guarantee a subsequent driver or system allocation. The existing retry and cancellation paths still apply.
 
-## Export and file organization
+### Export and file organization
 
 - Export opens the existing look-export controls for a matching saved merge. A selection matching multiple saved merges offers a choice. Unmerged originals explain how to produce a result. Known finished files use the existing output interfaces.
 - New folder previews the selected paths, count, parent and folder name. Confirmation submits a no-overwrite move on a Burst worker using the shared file organization operations. Trash previews the captured selection and calls the Windows Recycle Bin's recycle-only operation after confirmation. A partial recycle reports its count and stopping path. Catalog refresh follows actual filesystem changes.
 - File operations check source identity, protected storage, active work, saved references and Windows file aliases. They refuse physical organization on non-fixed or redirected storage, while another Stack instance may hold private references, or when a known live manifest cannot be inspected. Detached projects outside the browsed catalog, standard output locations and known history cannot be exhaustively discovered.
 
-## Verification
+### Verification
 
 | Focused Windows check | Observed result |
 | --- | --- |

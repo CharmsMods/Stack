@@ -324,7 +324,8 @@ public:
     bool QueueGalleryBurst(const std::vector<std::filesystem::path>& captures);
     void CreateBracketingCaptureSet(const std::vector<std::filesystem::path>& paths, bool background = false,
         std::uint64_t hostBytes = 0, unsigned workerLimit = 0,
-        const std::filesystem::path& sourceRoot = {}, const std::map<int,int>& orientationOverrides = {});
+        const std::filesystem::path& sourceRoot = {}, const std::map<int,int>& orientationOverrides = {},
+        Stack::RawWorkspace::GalleryMemoryReadmission readmit = {});
     bool IsGalleryBracketProcessing() const;
     void SyncBracketingSelection();
     void SelectBracketingSources(const std::vector<std::string>& keys, bool toggle, bool range);

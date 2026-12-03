@@ -434,7 +434,13 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
         if (target.kind == GalleryTabOpen::Kind::Bracket) {
             editor->CreateBracketingCaptureSet(target.bracketSources, true,
                 target.processing->hostBytes, target.processing->workers, target.sourceWorkspaceRoot,
-                target.processing->dimensions->orientationOverrides);
+                target.processing->dimensions->orientationOverrides,
+                [this, weak = std::weak_ptr<Stack::App::GalleryWork>(target.processing)](std::uint64_t required) {
+                    const auto job = weak.lock();
+                    const auto* gallery = FindProjectWorkspace(m_GalleryWorkspaceId);
+                    if (!job || !gallery) return Stack::RawWorkspace::GalleryMemoryGrant{0,0,"The Gallery job was closed."};
+                    return m_GalleryJobAdmission.Readmit(job,required,gallery->editor->ProjectTasks());
+                });
         } else if (target.kind == GalleryTabOpen::Kind::Denoise) {
             editor->StartGalleryDenoise(target.sourceWorkspaceRoot, target.path, target.denoiseModel);
         } else if (target.kind == GalleryTabOpen::Kind::Project) {

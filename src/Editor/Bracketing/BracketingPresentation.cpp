@@ -10,6 +10,7 @@ void EditorModule::CancelBracketingPresentation() {
     auto& ui=*m_Bracketing;
     ui.pending=false;ui.publishRequested=false;ui.previewDirty=false;
     if(ui.waitingForMemory) {
+        ui.galleryRequiredBytes=0;
         ui.waitingForMemory=false;ui.failed=true;ui.status="Canceled. Previous result retained.";
         ui.activityNotifier.CancelActivity(ui.activity,"Bracket processing cancelled.");
         ui.activityLease.reset();

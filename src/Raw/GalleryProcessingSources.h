@@ -4,12 +4,21 @@
 #include <cstdint>
 #include <cwctype>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace Stack::RawWorkspace {
+
+struct GalleryMemoryGrant {
+    std::uint64_t hostBytes = 0;
+    unsigned workers = 0;
+    std::string error;
+};
+// A zero grant with no error is queued for another capacity sample.
+using GalleryMemoryReadmission = std::function<GalleryMemoryGrant(std::uint64_t)>;
 
 // UI-thread ownership. A pending open and its eventual workspace share a claim.
 // The last holder releases the originals, including abandoned opens and closes.

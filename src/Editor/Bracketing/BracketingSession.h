@@ -1,11 +1,13 @@
 #pragma once
 #include "BurstEngine/ReviewPanel.h"
 #include "Project/BracketingState.h"
+#include "Raw/GalleryProcessingSources.h"
 #include "ProcessingPresentation.h"
 #include "Notifications/AsyncActivity.h"
 #include <imgui.h>
 #include <array>
 #include <limits>
+#include <optional>
 #include <unordered_map>
 
 namespace Stack::Editor {
@@ -45,6 +47,10 @@ struct BracketingSession : Project::BracketingState {
     bool galleryBackground = false;
     unsigned galleryResultSaves = 0;
     std::uint64_t galleryHostBytes = 0;
+    std::optional<std::uint64_t> galleryMemoryRetryRevision;
+    bool galleryMemoryResizeAttempted = false;
+    std::uint64_t galleryRequiredBytes = 0;
+    RawWorkspace::GalleryMemoryReadmission readmitGalleryMemory;
     unsigned galleryWorkerLimit = 0;
     std::filesystem::path gallerySourceRoot;
     std::shared_ptr<std::atomic_bool> galleryImportCancel;

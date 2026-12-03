@@ -19,8 +19,59 @@
 #include "App/WorkspacePresentation.h"
 #include "Raw/MultiFrameDenoise/MemoryPolicy.h"
 #include "Async/TaskSystem.h"
+#include <charconv>
+#include <string_view>
 #include <thread>
 #include <utility>
+
+namespace {
+constexpr std::uint64_t mib = 1024ull * 1024;
+
+std::optional<std::uint64_t> ReportedMiB(std::string_view message, std::string_view label) {
+    const auto at = message.find(label);
+    if (at == std::string_view::npos) return {};
+    const auto begin = at + label.size();
+    std::uint64_t value = 0;
+    const auto number = std::from_chars(message.data() + begin, message.data() + message.size(), value);
+    if (number.ec != std::errc{} || value > UINT64_MAX / mib ||
+        message.substr(number.ptr - message.data(), 4) != " MiB") return {};
+    return value;
+}
+
+std::uint64_t GalleryRetryBytes(std::string_view message, std::uint64_t reserved, std::uint64_t attempted) {
+    if (message.find("AI alignment needs at least 2 GiB of processing memory") != std::string_view::npos)
+        return std::max(reserved, 2048 * mib);
+    const auto needed = ReportedMiB(message,"needs an estimated ");
+    const auto available = ReportedMiB(message,"the current memory budget is ");
+    if (!needed || !available || *needed < *available) return reserved;
+    // The stage budget excludes other live buffers. Grow the total by the
+    // measured shortfall, with one MiB for the engine's rounded-up diagnostics.
+    const auto shortfall = *needed - *available;
+    if (shortfall >= (UINT64_MAX - attempted) / mib) return UINT64_MAX;
+    return std::max({reserved, *needed * mib, attempted + (shortfall + 1) * mib});
+}
+
+bool CanRetryReservedMerge(Stack::Editor::BracketingSession& ui, const Stack::Project::BracketingJob& job) {
+    if (!ui.galleryBackground || !ui.galleryHostBytes) return true;
+    const auto memory = Raw::Mfd::ResolveMfdProcessingMemoryBudget(0, job.memoryAtAttempt);
+    const auto required = GalleryRetryBytes(ui.status, ui.galleryHostBytes, std::min(ui.galleryHostBytes, memory.budgetBytes));
+    const bool needsResize = required > ui.galleryHostBytes;
+    const bool retried = ui.galleryMemoryRetryRevision == job.revision;
+    if ((!retried || (needsResize && !ui.galleryMemoryResizeAttempted)) &&
+        (!needsResize || ui.readmitGalleryMemory)) {
+        ui.galleryMemoryRetryRevision = job.revision;
+        ui.galleryMemoryResizeAttempted = needsResize;
+        if (needsResize) ui.galleryRequiredBytes = required;
+        return true;
+    }
+    ui.status += " Gallery reserved " + std::to_string(ui.galleryHostBytes / mib) + " MiB for this merge. " +
+        (required > ui.galleryHostBytes ? "The working set still exceeds that reservation." :
+            "Memory was still unavailable after the automatic retry.");
+    ui.publishRequested = false;
+    ui.pending = false;
+    return false;
+}
+}
 
 void EditorModule::OfferBracketGraphMasks(const Raw::RawImageData& raw) {
     if((!raw.reconstructionDepth || raw.reconstructionDepth->masks.empty()) &&
@@ -68,7 +119,7 @@ void EditorModule::CommitBracketingEdit() {
         IsBracketingActive()?m_Project->snapshot.get():nullptr,
         ImGui::IsAnyItemActive(),ImGui::GetTime());
     if(!outcome.changed)return;
-    if(ui.waitingForMemory) {
+    if(ui.waitingForMemory && !ui.galleryRequiredBytes) {
         ui.waitingForMemory=false;
         ui.activityNotifier.CancelActivity(ui.activity,"Bracket inputs changed while waiting for memory.");
         ui.activityLease.reset();
@@ -85,6 +136,7 @@ bool EditorModule::StartBracketingProcessing(bool publish,std::string* error) {
     TickBracketing();
     if(!m_Bracketing) return false;
     auto& ui=*m_Bracketing;
+    if (ui.galleryRequiredBytes) return !ui.failed;
     if(ui.processRequired) {if(error)*error="The bracket has pending input changes. Press Process or discard them first.";return false;}
     ui.publishRequested|=publish;
     if(ui.job&&!ui.job->done) return true;
@@ -144,7 +196,7 @@ bool EditorModule::StartBracketingProcessing(bool publish,std::string* error) {
             [&] {
                 job->memoryAtAttempt=Raw::Mfd::QueryPhysicalMemorySnapshot();
                 job->memoryCompletionGeneration=Stack::AutoBracket::ForegroundBurstCompletionGeneration();
-                return Stack::Project::RunBracketingJob(request);
+                return Stack::Project::RunBracketingJob(request, request.memoryBudgetBytes ? &job->memoryAtAttempt : nullptr);
             }, request.shouldCancel,
             [&](const char* message) { request.reportProgress(0, message); });
         Raw::Bracketing::ProcessingProgress terminal;
@@ -348,9 +400,9 @@ void EditorModule::TickBracketing(bool foreground) {
                         ui.activityMeaningful && !job->restoredFromProject);
                 }
             } else if(job->result.status==Raw::Bracketing::BracketingResult::Status::Failed &&
-                Stack::AutoBracket::IsBurstMemoryFailure(ui.status)) {
+                Stack::AutoBracket::IsBurstMemoryFailure(ui.status) && CanRetryReservedMerge(ui,*job)) {
                 ui.waitingForMemory=true;ui.failed=false;ui.pending=true;
-                ui.nextMemoryRetryCheck=ImGui::GetTime()+1.;
+                ui.nextMemoryRetryCheck=ui.galleryRequiredBytes ? 0. : ImGui::GetTime()+1.;
                 ui.memoryAtFailure=job->memoryAtAttempt;
                 const bool graphicsMemory=ui.status.find("GL_OUT_OF_MEMORY")!=std::string::npos ||
                     ui.status.find("GPU")!=std::string::npos;
@@ -360,6 +412,8 @@ void EditorModule::TickBracketing(bool foreground) {
                 ui.memoryCompletionGeneration=job->memoryCompletionGeneration;
                 ui.status=graphicsMemory ? "Waiting for graphics memory. Processing will retry automatically.":
                     "Waiting for memory. Processing will resume when other work releases memory.";
+                if (ui.galleryRequiredBytes)
+                    ui.status="Queued for " + std::to_string(ui.galleryRequiredBytes / mib) + " MiB of working memory.";
                 ui.activityNotifier.UpdateActivity(ui.activity,ui.status);
                 m_MultiFrameGraphProcessingTaskState=Async::TaskState::Running;
             } else {
@@ -472,19 +526,40 @@ void EditorModule::TickBracketing(bool foreground) {
         const auto now=ImGui::GetTime();
         if(now<ui.nextMemoryRetryCheck)return;
         ui.nextMemoryRetryCheck=now+1.;
-        const auto memory=Raw::Mfd::QueryPhysicalMemorySnapshot();
-        const auto gained=[](std::uint64_t before,std::uint64_t after) {
-            return after>before && after-before>=256ull*1024*1024;
-        };
-        const bool anotherCompleted=Stack::AutoBracket::ForegroundBurstCompletionGeneration()>ui.memoryCompletionGeneration;
-        const bool gainedPhysical=memory.valid && (!ui.memoryAtFailure.valid ||
-            gained(ui.memoryAtFailure.availablePhysicalBytes,memory.availablePhysicalBytes));
-        const bool gainedCommit=memory.commitLimitKnown && (!ui.memoryAtFailure.commitLimitKnown ||
-            gained(ui.memoryAtFailure.availableCommitBytes,memory.availableCommitBytes));
-        const bool probeReady=ui.memoryRetryProbeAt>0 && now>=ui.memoryRetryProbeAt;
-        const bool physicalReady=gainedPhysical || gainedCommit || anotherCompleted || probeReady;
-        const bool commitReady=!memory.commitLimitKnown || memory.availableCommitBytes>=512ull*1024*1024;
-        if(!physicalReady || !commitReady)return;
+        if (ui.galleryRequiredBytes) {
+            auto grant = ui.readmitGalleryMemory(ui.galleryRequiredBytes);
+            if (!grant.error.empty()) {
+                ui.status = std::move(grant.error);
+                ui.galleryRequiredBytes = 0;
+                ui.waitingForMemory = ui.publishRequested = ui.pending = false;
+                ui.failed = true;
+                ui.activityNotifier.FailActivity(ui.activity,"Bracket processing failed.",ui.status);
+                ui.activityLease.reset();
+                m_MultiFrameGraphProcessingTaskState = Async::TaskState::Failed;
+                m_MultiFrameGraphProcessingStatusText = ui.status;
+                return;
+            }
+            if (!grant.hostBytes) return;
+            ui.galleryRequiredBytes = 0;
+            ui.galleryHostBytes = grant.hostBytes;
+            ui.galleryWorkerLimit = grant.workers;
+            // A granted retry can be deferred briefly by a live control gesture.
+            ui.memoryRetryProbeAt = now;
+        } else {
+            const auto memory=Raw::Mfd::QueryPhysicalMemorySnapshot();
+            const auto gained=[](std::uint64_t before,std::uint64_t after) {
+                return after>before && after-before>=256ull*1024*1024;
+            };
+            const bool anotherCompleted=Stack::AutoBracket::ForegroundBurstCompletionGeneration()>ui.memoryCompletionGeneration;
+            const bool gainedPhysical=memory.valid && (!ui.memoryAtFailure.valid ||
+                gained(ui.memoryAtFailure.availablePhysicalBytes,memory.availablePhysicalBytes));
+            const bool gainedCommit=memory.commitLimitKnown && (!ui.memoryAtFailure.commitLimitKnown ||
+                gained(ui.memoryAtFailure.availableCommitBytes,memory.availableCommitBytes));
+            const bool probeReady=ui.memoryRetryProbeAt>0 && now>=ui.memoryRetryProbeAt;
+            const bool physicalReady=gainedPhysical || gainedCommit || anotherCompleted || probeReady;
+            const bool commitReady=!memory.commitLimitKnown || memory.availableCommitBytes>=512ull*1024*1024;
+            if(!physicalReady || !commitReady)return;
+        }
     }
     if(Stack::Project::ShouldStartPendingBracketing(ui,ImGui::GetTime(),foreground && ImGui::IsAnyItemActive())) {
         ui.pending=false;

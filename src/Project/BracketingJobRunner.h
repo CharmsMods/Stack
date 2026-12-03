@@ -2,6 +2,8 @@
 #include "Persistence/ProjectStore.h"
 #include "Raw/Bracketing/Processor.h"
 
+namespace Raw::Mfd { struct PhysicalMemorySnapshot; }
+
 namespace Stack::Project {
 struct BracketingJobRequest {
     Project::ProjectStoreHandle store;
@@ -30,6 +32,7 @@ struct BracketingJobRequest {
 Raw::Bracketing::BracketingResult OpenOrRegenerateBracket(const BracketingJobRequest&);
 
 // Worker-only execution. No editor state, selection, or document adoption.
-Raw::Bracketing::BracketingResult RunBracketingJob(const BracketingJobRequest&);
+Raw::Bracketing::BracketingResult RunBracketingJob(const BracketingJobRequest&,
+    const Raw::Mfd::PhysicalMemorySnapshot* attemptMemory = nullptr);
 
 }

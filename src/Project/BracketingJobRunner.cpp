@@ -72,7 +72,8 @@ Raw::Bracketing::BracketingResult OpenOrRegenerateBracket(const BracketingJobReq
     return flight->result.get();
 }
 
-Raw::Bracketing::BracketingResult RunBracketingJob(const BracketingJobRequest& job) {
+Raw::Bracketing::BracketingResult RunBracketingJob(const BracketingJobRequest& job,
+    const Raw::Mfd::PhysicalMemorySnapshot* attemptMemory) {
     using namespace Raw::Bracketing;
     BracketingResult result;
     std::filesystem::path sourcesDirectory;
@@ -87,7 +88,8 @@ Raw::Bracketing::BracketingResult RunBracketingJob(const BracketingJobRequest& j
         if(job.cacheRoot.empty())throw std::runtime_error("The bracket cache root is unavailable.");
         ProcessingRequest request;
         request.recipe=job.recipe;request.analysis=job.analysis;request.preparationOnly=job.preparationOnly;
-        const auto budget=Raw::Mfd::ResolveMfdProcessingMemoryBudget(0,Raw::Mfd::QueryPhysicalMemorySnapshot());
+        const auto budget=Raw::Mfd::ResolveMfdProcessingMemoryBudget(0,
+            attemptMemory ? *attemptMemory : Raw::Mfd::QueryPhysicalMemorySnapshot());
         if(!budget.valid)throw std::runtime_error(budget.message);
         // Background work limits concurrency, never the alignment quality plan.
         request.memoryBudgetBytes=job.memoryBudgetBytes

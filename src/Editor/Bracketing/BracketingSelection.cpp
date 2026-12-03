@@ -57,7 +57,7 @@ void EditorModule::BeginBracketingDraft(bool fresh, bool useGallerySelection) {
 }
 void EditorModule::CreateBracketingCaptureSet(const std::vector<std::filesystem::path>& paths, bool background,
     std::uint64_t hostBytes, unsigned workerLimit, const std::filesystem::path& sourceRoot,
-    const std::map<int,int>& orientationOverrides) {
+    const std::map<int,int>& orientationOverrides, Stack::RawWorkspace::GalleryMemoryReadmission readmit) {
     BeginBracketingDraft(true, false);
     AddBracketingDraftFiles(paths);
     if(!m_Bracketing)return;
@@ -65,6 +65,7 @@ void EditorModule::CreateBracketingCaptureSet(const std::vector<std::filesystem:
     m_Bracketing->gallerySourceRoot=sourceRoot;
     m_Bracketing->recipe.orientationOverrides=orientationOverrides;
     m_Bracketing->galleryHostBytes=hostBytes;
+    m_Bracketing->readmitGalleryMemory=std::move(readmit);
     m_Bracketing->galleryWorkerLimit=workerLimit;
     m_Bracketing->processWhenMetadataReady=true;
     m_Bracketing->status="Reading captures before processing...";

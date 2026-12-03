@@ -229,7 +229,7 @@ GalleryJobAdmission::Result GalleryJobAdmission::Try(const std::shared_ptr<Galle
     bool denoiseActive=false, directMlActive=false;
     active_.erase(std::remove_if(active_.begin(), active_.end(), [&](const auto& reference) {
         const auto active = reference.lock();
-        if (!active) return true;
+        if (!active || !active->workers) return true;
         hostReserved += active->hostBytes;
         graphicsReserved += active->graphicsBytes;
         cpuReserved += active->workers;
@@ -249,8 +249,8 @@ GalleryJobAdmission::Result GalleryJobAdmission::Try(const std::shared_ptr<Galle
             const auto pixels = std::uint64_t(width) * unsigned(height);
             return pixels > (UINT64_MAX-fixed)/88 ? UINT64_MAX : fixed + pixels*88;
         }
-        return std::max(512*capacity::MiB, Raw::Bracketing::EstimateBracketingPeakResidentBytes(
-            width, height, job->captureCount, job->captureCount, workers, true));
+        return std::max({job->minimumHostBytes, 512*capacity::MiB, Raw::Bracketing::EstimateBracketingPeakResidentBytes(
+            width, height, job->captureCount, job->captureCount, workers, true)});
     };
     const auto minimum = required(1);
     if (capacity_->host.valid && minimum > capacity::MaximumHostBytes(capacity_->host)) {
@@ -267,6 +267,7 @@ GalleryJobAdmission::Result GalleryJobAdmission::Try(const std::shared_ptr<Galle
     const auto cpu = capacity_->cpu.AvailableWorkers(cpuReserved);
     if (!cpu) return Result::Waiting;
     unsigned workers = denoise ? 1u : std::min(cpu, std::max(1u, (capacity_->cpu.processors-1)/2));
+    if (job->retryWorkerLimit) workers = std::min(workers, job->retryWorkerLimit);
     while (workers > 1 && required(workers) > available) --workers;
     const auto host = required(workers);
     const auto graphics = denoise && model && model->provider == OnlineDenoise::ModelProvider::Cpu
@@ -277,5 +278,25 @@ GalleryJobAdmission::Result GalleryJobAdmission::Try(const std::shared_ptr<Galle
     job->graphicsBytes = graphics.reservation;
     active_.emplace_back(job);
     return Result::Ready;
+}
+
+RawWorkspace::GalleryMemoryGrant GalleryJobAdmission::Readmit(const std::shared_ptr<GalleryWork>& job,
+    std::uint64_t minimumHostBytes, Async::TaskGroup& tasks) {
+    RawWorkspace::GalleryMemoryGrant grant;
+    if (job->workers) {
+        // The worker has exited. Return all execution reservations immediately;
+        // the same job still owns the original captures and their visibility.
+        job->retryWorkerLimit = job->workers;
+        job->workers = 0;
+        job->hostBytes = job->graphicsBytes = 0;
+        job->minimumHostBytes = minimumHostBytes;
+        job->retryAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+        return grant;
+    }
+    if (Try(job,tasks,grant.error) == Result::Ready) {
+        grant.hostBytes = job->hostBytes;
+        grant.workers = job->workers;
+    }
+    return grant;
 }
 }
