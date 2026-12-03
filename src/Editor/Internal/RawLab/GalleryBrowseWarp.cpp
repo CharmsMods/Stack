@@ -12,60 +12,63 @@ float Smooth(float x) {
     return x * x * (3.f - 2.f * x);
 }
 
-// Bend the edge facing Browse into the button, then pull the opposite edge
-// through the same narrowing curve. Opening traverses these poses backwards.
+// Measure each slice along the actual path between Browse and the panel.
+// The near end moves ahead of the far end continuously, including when the
+// anchor is inside the expanded window or the host changes aspect ratio.
 struct Funnel {
     static constexpr int bands = 48;
-    std::array<float, bands + 1> scales;
-    int axis;
-    float low, step, start, stride, crossTarget, opacity;
+    struct Slice {
+        float distance, width, shellAlpha, contentAlpha;
+    };
+    std::array<Slice, bands + 1> slices;
+    ImVec2 anchor, direction;
+    float low, step;
+    bool shell = false;
 
-    Funnel(ImRect bounds, ImVec2 anchor, float amount, float unit) {
+    Funnel(ImRect bounds, ImVec2 target, float amount) : anchor(target) {
         const auto center = bounds.GetCenter();
-        const auto size = bounds.GetSize();
-        axis = std::abs(anchor.x - center.x) * size.y >= std::abs(anchor.y - center.y) * size.x ? 0 : 1;
-        const int cross = 1 - axis;
-        low = bounds.Min[axis];
-        step = std::max(1.f, size[axis]) / bands;
-        crossTarget = anchor[cross];
-        opacity = Smooth(amount / .14f);
-        const float closed = 1.f - amount;
-        const float bend = Smooth(closed / .52f);
-        const float pull = Smooth((closed - .19f) / .81f);
-        const bool towardLow = anchor[axis] < center[axis];
-        const float radius = 7.f * unit;
-        const float endScale = std::min(1.f, radius * 2.f / std::max(1.f, size[cross]));
-        // Ordered endpoints avoid folds when the anchor lies inside the panel.
-        start = ImLerp(low, anchor[axis] - radius, towardLow ? bend : pull);
-        const float end = ImLerp(bounds.Max[axis], anchor[axis] + radius, towardLow ? pull : bend);
-        stride = (end - start) / bands;
+        const ImVec2 delta{center.x - anchor.x, center.y - anchor.y};
+        const float length = std::hypot(delta.x, delta.y);
+        direction = length > .001f ? ImVec2(delta.x / length, delta.y / length) : ImVec2(1.f, 0.f);
+        const float extent = .5f * (std::abs(direction.x) * bounds.GetWidth() +
+                                   std::abs(direction.y) * bounds.GetHeight());
+        low = ImDot(center, direction) - extent;
+        step = std::max(1.f, extent * 2.f) / bands;
+        const float nearScale = amount * amount;
+        const float farScale = amount * (2.f - amount);
         for (int i = 0; i <= bands; ++i) {
             const float u = float(i) / bands;
-            const float along = ImLerp(pull, 1.f, towardLow ? 1.f - u : u);
-            const float pinch = bend * (.5f - .5f * std::cos(IM_PI * along));
-            scales[i] = ImLerp(1.f, endScale, pinch);
+            const float width = ImLerp(nearScale, farScale, Smooth(u));
+            const float distance = ImLerp((length - extent) * nearScale, (length + extent) * farScale, u);
+            const float reveal = ImLerp(amount, width, .40f);
+            // Dissolve detail before it can collapse to bright subpixel flecks.
+            // The shell then mixes directly into the live icon and its actual
+            // themed background through alpha, including the hover state.
+            slices[i] = {distance, width, Smooth((reveal - .035f) / .65f),
+                         Smooth((reveal - .38f) / .59f)};
         }
     }
 
-    ImVec2 Map(ImVec2 p) const {
-        const float band = std::clamp((p[axis] - low) / step, 0.f, float(bands));
-        const int i = std::min(int(band), bands - 1);
-        const float t = band - i;
-        p[axis] = start + stride * band;
-        p[1 - axis] = ImLerp(crossTarget, p[1 - axis], ImLerp(scales[i], scales[i + 1], t));
-        return p;
+    float Alpha(int i) const {
+        return shell ? slices[i].shellAlpha : slices[i].contentAlpha;
     }
 
     void Write(ImDrawList& list, const ImDrawVert& v) const {
-        const ImU32 alpha = ImU32((v.col >> IM_COL32_A_SHIFT) * opacity);
-        list.PrimWriteVtx(Map(v.pos), v.uv, (v.col & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT));
+        const float band = std::clamp((ImDot(v.pos, direction) - low) / step, 0.f, float(bands));
+        const int i = std::min(int(band), bands - 1);
+        const float t = band - i;
+        const float along = ImLerp(slices[i].distance, slices[i + 1].distance, t);
+        const float across = ((v.pos.y - anchor.y) * direction.x - (v.pos.x - anchor.x) * direction.y) *
+            ImLerp(slices[i].width, slices[i + 1].width, t);
+        const ImVec2 p{anchor.x + direction.x * along - direction.y * across,
+                       anchor.y + direction.y * along + direction.x * across};
+        const ImU32 alpha = ImU32((v.col >> IM_COL32_A_SHIFT) * ImLerp(Alpha(i), Alpha(i + 1), t) + .5f);
+        list.PrimWriteVtx(p, v.uv, (v.col & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT));
     }
 };
 
-ImDrawVert Intersect(const ImDrawVert& a, const ImDrawVert& b, int axis, float edge) {
-    const float t = (edge - a.pos[axis]) / (b.pos[axis] - a.pos[axis]);
+ImDrawVert Intersect(const ImDrawVert& a, const ImDrawVert& b, float t) {
     ImDrawVert result{ImLerp(a.pos, b.pos, t), ImLerp(a.uv, b.uv, t), a.col};
-    result.pos[axis] = edge;
     if (a.col != b.col) {
         result.col = 0;
         for (int shift = 0; shift < 32; shift += 8) {
@@ -83,17 +86,19 @@ struct Polygon {
     ImDrawVert points[9];
     int count = 0;
 
-    void Cut(int axis, float edge, bool keepAbove, Polygon& out) const {
+    void Cut(ImVec2 normal, float edge, bool keepAbove, Polygon& out) const {
         out.count = 0;
         if (!count) return;
         auto previous = points[count - 1];
+        float a = ImDot(previous.pos, normal) - edge;
         for (int i = 0; i < count; ++i) {
             const auto& next = points[i];
-            const float a = previous.pos[axis] - edge, b = next.pos[axis] - edge;
+            const float b = ImDot(next.pos, normal) - edge;
             if ((a < 0 && b > 0) || (a > 0 && b < 0))
-                out.points[out.count++] = Intersect(previous, next, axis, edge);
+                out.points[out.count++] = Intersect(previous, next, a / (a - b));
             if (keepAbove ? b >= 0 : b <= 0) out.points[out.count++] = next;
             previous = next;
+            a = b;
         }
     }
 
@@ -119,10 +124,17 @@ void BendTriangle(ImDrawList& list, const Funnel& warp, ImVec4 clip, const ImDra
     const ImVec2 lo = ImMin(a.pos, ImMin(b.pos, c.pos));
     const ImVec2 hi = ImMax(a.pos, ImMax(b.pos, c.pos));
     if (hi.x <= clip.x || hi.y <= clip.y || lo.x >= clip.z || lo.y >= clip.w) return;
+    const float pa = ImDot(a.pos, warp.direction);
+    const float pb = ImDot(b.pos, warp.direction);
+    const float pc = ImDot(c.pos, warp.direction);
+    const float firstPosition = std::min({pa, pb, pc});
+    const float lastPosition = std::max({pa, pb, pc});
+    const int last = std::clamp(int(std::ceil((lastPosition - warp.low) / warp.step)), 0, Funnel::bands);
+    if (warp.Alpha(last) == 0.f) return;
     // Most glyphs and icons fit one short span. Share their mapped vertices
     // within the current index range, even across adjacent texture commands.
     if (lo.x >= clip.x && lo.y >= clip.y && hi.x <= clip.z && hi.y <= clip.w &&
-        hi[warp.axis] - lo[warp.axis] <= warp.step && list._VtxCurrentIdx < 65532) {
+        lastPosition - firstPosition <= warp.step && list._VtxCurrentIdx < 65532) {
         const unsigned base = list._CmdHeader.VtxOffset;
         int fresh = 0;
         for (int i = 0; i < 3; ++i) fresh += mapped[face[i]] <= base;
@@ -139,30 +151,30 @@ void BendTriangle(ImDrawList& list, const Funnel& warp, ImVec4 clip, const ImDra
     }
     Polygon triangle{{a,b,c},3};
     Polygon scratch;
-    triangle.Cut(0, clip.x, true, scratch);
-    scratch.Cut(0, clip.z, false, triangle);
-    triangle.Cut(1, clip.y, true, scratch);
-    scratch.Cut(1, clip.w, false, triangle);
+    triangle.Cut({1,0}, clip.x, true, scratch);
+    scratch.Cut({1,0}, clip.z, false, triangle);
+    triangle.Cut({0,1}, clip.y, true, scratch);
+    scratch.Cut({0,1}, clip.w, false, triangle);
     if (triangle.count < 3) return;
-    const int first = std::max(0, int(std::floor((lo[warp.axis] - warp.low) / warp.step)));
-    for (int i = first; i < Funnel::bands; ++i) {
+    const int first = std::max(0, int(std::floor((firstPosition - warp.low) / warp.step)));
+    for (int i = first; i < last; ++i) {
         const float edge = warp.low + i * warp.step;
-        if (edge >= hi[warp.axis]) break;
+        if (warp.Alpha(i + 1) == 0.f) continue;
         Polygon strip;
-        triangle.Cut(warp.axis, edge, true, scratch);
-        scratch.Cut(warp.axis, edge + warp.step, false, strip);
+        triangle.Cut(warp.direction, edge, true, scratch);
+        scratch.Cut(warp.direction, warp.low + (i + 1) * warp.step, false, strip);
         strip.Emit(list, warp);
     }
 }
 }
 
-void GalleryBrowseWarp::Draw(ImGuiWindow& popup, ImVec2 anchor, float amount, float unit) {
-    const Funnel warp(popup.Rect(), anchor, amount, unit);
+void GalleryBrowseWarp::Draw(ImGuiWindow& popup, ImVec2 anchor, float amount, unsigned shellIndices) {
+    Funnel warp(popup.Rect(), anchor, amount);
     const auto* viewport = ImGui::GetMainViewport();
     const auto bend = [&](auto&& self, ImGuiWindow& window) -> void {
         auto& list = *window.DrawList;
         if (list.IdxBuffer.Size) {
-            if (warp.opacity > 0.f) {
+            if (warp.slices.back().contentAlpha > 0.f || (&window == &popup && warp.slices.back().shellAlpha > 0.f)) {
                 vertices.assign(list.VtxBuffer.begin(), list.VtxBuffer.end());
                 indices.assign(list.IdxBuffer.begin(), list.IdxBuffer.end());
                 mapped.assign(vertices.size(), 0);
@@ -184,9 +196,12 @@ void GalleryBrowseWarp::Draw(ImGuiWindow& popup, ImVec2 anchor, float amount, fl
                     continue;
                 }
                 if (!cmd.ElemCount) continue;
+                if (warp.slices.back().contentAlpha == 0.f && cmd.IdxOffset >= shellIndices) continue;
                 list.PushTexture(cmd.TexRef);
                 const auto* source = vertices.data() + cmd.VtxOffset;
                 for (unsigned i = 0; i < cmd.ElemCount; i += 3) {
+                    warp.shell = &window == &popup && cmd.IdxOffset + i < shellIndices;
+                    if (!warp.shell && warp.slices.back().contentAlpha == 0.f) break;
                     const auto* face = indices.data() + cmd.IdxOffset + i;
                     BendTriangle(list, warp, cmd.ClipRect, source, face, mapped.data() + cmd.VtxOffset);
                 }

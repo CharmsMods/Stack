@@ -112,6 +112,9 @@ GalleryFilesystemView::Action GalleryFilesystemView::RenderPopup(ImVec2 monitorW
     if(ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar |
             ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar)) {
         auto& s=*state_;
+#ifndef STACK_BURST_PRODUCT
+        const unsigned shellIndices = ImGui::GetWindowDrawList()->IdxBuffer.Size;
+#endif
         if(animateFromBrowse) {
             const float target=s.closeRequested ? 0.f : 1.f;
 #ifdef STACK_BURST_PRODUCT
@@ -199,7 +202,7 @@ GalleryFilesystemView::Action GalleryFilesystemView::RenderPopup(ImVec2 monitorW
 #ifdef STACK_BURST_PRODUCT
             TransformPicker(ImGui::GetCurrentWindow(),browseAnchor,popupAmount_);
 #else
-            s.browseWarp.Draw(*ImGui::GetCurrentWindow(), browseAnchor, popupAmount_, unit);
+            s.browseWarp.Draw(*ImGui::GetCurrentWindow(), browseAnchor, popupAmount_, shellIndices);
 #endif
         }
         if(s.closeRequested && !FileOperationBusy() && (!animateFromBrowse || popupAmount_==0.f)) {
