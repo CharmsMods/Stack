@@ -2774,6 +2774,9 @@ void AppShell::RenderUI() {
         m_QueueRendererStatusForwarded = m_QueueRenderer.StatusText();
         m_Queue.SetStatusText(m_QueueRenderer.StatusText());
     }
+    const auto* activeProject = m_ActiveProjectWorkspace == m_GalleryWorkspaceId ? nullptr : FindProjectWorkspace(m_ActiveProjectWorkspace);
+    const bool openingBracket = activeProject && activeProject->galleryBracket && activeProject->galleryOpening;
+    const bool queuedBracket = openingBracket && activeProject->galleryWaitingForAdmission;
     const bool loadTransitionActive = ActiveProjectLoadPhase() != LibraryToEditorProjectLoadPhase::None;
 
 #if defined(_WIN32)
@@ -2929,7 +2932,7 @@ void AppShell::RenderUI() {
         ImGui::BeginDisabled();
     }
     {
-        const bool lockPanel = loadTransitionActive || m_RootTabBodyFadeActive ||
+        const bool lockPanel = (openingBracket && rootTabBodyRenderTabId == RootTabEditor) || loadTransitionActive || m_RootTabBodyFadeActive ||
             RawMaskToolbarOwnsInput() ||
             (IsRawProjectWorkspaceRootTab(rootTabBodyRenderTabId) && m_Editor->IsRawWorkspaceLockedByEditorProject());
         Stack::Workspace::InputScope panelInput(lockPanel || m_Editor->IsNodeOpenTransitionActive() ||
@@ -2955,6 +2958,10 @@ void AppShell::RenderUI() {
             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         m_Editor->RenderAutoBracketWorkspace();
         ImGui::EndChild();
+    } else if (openingBracket && rootTabBodyRenderTabId == RootTabEditor) {
+        // The workspace pump owns initial rendering. Keep the progress overlay,
+        // rail and panel live without entering Library or driving a second viewport.
+        ImGui::Dummy(ImGui::GetContentRegionAvail());
     } else if (loadTransitionActive) {
         const ImVec2 bodyPos = ImGui::GetCursorScreenPos();
         const ImVec2 bodySize = ImGui::GetContentRegionAvail();
@@ -3125,16 +3132,12 @@ void AppShell::RenderUI() {
             }
     }
     {
-        if (m_CurrentTabId == static_cast<int>(Stack::Workspace::Id::Graph) &&
-            !m_BackgroundGalleryTabOpens.empty()) {
-            const auto* active = FindProjectWorkspace(m_ActiveProjectWorkspace);
-            if (active && active->galleryBracket && active->galleryWaitingForAdmission) {
-                const char* status = "Bracket queued";
-                const auto label = ImGui::CalcTextSize(status);
-                ImGui::GetForegroundDrawList()->AddText(
-                    {viewport->Pos.x + (viewport->Size.x-label.x)*.5f, viewport->Pos.y + viewport->Size.y-62.f},
-                    ImGui::GetColorU32(ImGuiCol_Text), status);
-            }
+        if (queuedBracket && m_CurrentTabId == RootTabEditor) {
+            const char* status = "Bracket queued";
+            const auto label = ImGui::CalcTextSize(status);
+            ImGui::GetForegroundDrawList()->AddText(
+                {viewport->Pos.x + (viewport->Size.x-label.x)*.5f, viewport->Pos.y + viewport->Size.y-62.f},
+                ImGui::GetColorU32(ImGuiCol_Text), status);
         }
         if(glfwGetWindowAttrib(m_Window,GLFW_ICONIFIED)!=GLFW_TRUE)
             m_Editor->RenderBracketingPresentation(

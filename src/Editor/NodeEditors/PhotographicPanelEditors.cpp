@@ -188,7 +188,25 @@ void DrawMissingPanelControls(int order,bool colorTab) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{ImGui::GetStyle().ItemSpacing.x,2.f*scale});
     const auto row=[](const char* label) {PanelRollerPlaceholder(label);};
     if(order==0) {row("Exposure");for(const auto* tone:tones)row(tone);}
-    else if(order==1) {ImGui::TextUnformatted(colorTab?"Red   Green   Blue":"Luminance");ImGui::Dummy({0,180.f*scale});}
+    else if(order==1) {
+        ImGui::TextUnformatted(colorTab?"Red   Green   Blue":"Luminance");
+        // Before a node exists, show the neutral transfer curve in the same
+        // space. No image histogram or editable node is implied.
+        const auto a=ImGui::GetCursorScreenPos();
+        const ImVec2 size{std::max(1.f,ImGui::GetContentRegionAvail().x),180.f*scale};
+        ImGui::Dummy(size);
+        if (ImGui::IsItemVisible()) {
+            auto* draw=ImGui::GetWindowDrawList();
+            const ImVec2 b{a.x+size.x,a.y+size.y};
+            const auto grid=ImGui::GetColorU32(ImGuiCol_Text,.18f);
+            for(int i=0;i<=4;++i) {
+                const float x=a.x+size.x*i*.25f,y=a.y+size.y*i*.25f;
+                draw->AddLine({x,a.y},{x,b.y},grid);
+                draw->AddLine({a.x,y},{b.x,y},grid);
+            }
+            draw->AddLine({a.x,b.y},{b.x,a.y},ImGui::GetColorU32(ImGuiCol_Text),1.5f*scale);
+        }
+    }
     else if(order==3) {
         const float width=ImGui::GetContentRegionAvail().x,nameWidth=48.f*scale,gap=6.f*scale;
         const float column=(width-nameWidth-gap)*.5f,start=ImGui::GetCursorScreenPos().x;

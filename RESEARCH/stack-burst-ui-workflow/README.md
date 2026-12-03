@@ -35,6 +35,12 @@ A fresh in-memory RAW preview starts with the default layer document installed b
 
 A Gallery merge can have a connected graph before the worker publishes pixels. Submitting that graph produced a stale-preview notification even on a successful merge. Ordinary preview submission now keeps the dirty request pending until the active bracket supplies an interactive or adopted source. Explicit export and full-quality requests retain their own error paths. The Gallery merge diagnostic checks for the spurious notification as well as a saved result and a usable preview.
 
+### Viewing an unfinished bracket
+
+Selecting a queued bracket opens View and keeps the same project selected during loading. The normal workspace pump prepares its first preview on the background budget. The shell draws progress and disables the panel until the image is usable. The Light panel can display the authored Tone curve without an input histogram. A missing node has a neutral disabled curve. The pending project skips descriptor analysis without source pixels, full viewport work and the ordinary return-to-Gallery failure fallback. Processing errors remain visible through Errors.
+
+A focused hidden Windows shell check invoked the Gallery merge and sidebar selection commands. Both a small DNG pair and disposable copies of DSC02416/17.ARW stayed selected through the first usable preview. The latter ran about 92 seconds. After startup, instrumented frame work measured 1.99 ms p95, with a 170 ms peak in render submission. This leaves a short hitch to investigate. The check did not reproduce a sustained freeze or an automatic return to Gallery. It did not exercise physical clicks or assess styling. The subsequent adjustment allows a current adopted preview to unlock while its result saves. The regular Gallery diagnostic draws the disabled panel and progress during processing.
+
 ### Opening and worker checks
 
 The Windows Release worker check passed, including request round trips. The three-DNG fixture produced no optional glow plane, so its populated payload was not exercised. The paired standalone and worker comparison matched all 98,304 normalized CFA samples exactly. The Gallery merge separately retained just the two chosen originals. Denoise verified immediate dispatch, background rendering, the saved model and expansion into the normal editor. The RAW persistence check passed first save, versioning, reopen, Save As and background draft checks.

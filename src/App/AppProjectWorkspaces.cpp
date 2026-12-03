@@ -555,7 +555,10 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
                 created->galleryTileLoaderIntent=m_PendingGalleryTabOpen->navigationGeneration;
                 created->galleryBracket=m_PendingGalleryTabOpen->kind==GalleryTabOpen::Kind::Bracket;
                 created->galleryArrivalPending=(created->galleryBracket || m_PendingGalleryTabOpen->openInSidebar) && created->galleryOrigin.Valid();
-                if (created->galleryBracket) created->rootTab=static_cast<int>(Stack::Workspace::Id::Graph);
+                if (created->galleryBracket) {
+                    created->rootTab=static_cast<int>(Stack::Workspace::Id::Graph);
+                    created->editor->SetWorkspaceMode(Stack::Project::WorkspaceMode::View);
+                }
                 if (created->galleryBracket || m_PendingGalleryTabOpen->openInSidebar) {
                     m_NavigationRail.visibleUntil=ImGui::GetTime()+2.;
                     m_ScrollActiveProjectTabIntoView=true;
@@ -578,9 +581,16 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
     if (m_PendingWorkspaceRetirement) FinishProjectWorkspaceRetirement();
     const auto pumpWorkspace = [&](ProjectWorkspace& workspace, bool foreground) {
         const auto started = std::chrono::steady_clock::now();
+        // Selecting a running bracket changes presentation, not its loading policy.
+        const bool interactive = foreground && !(workspace.galleryBracket && workspace.galleryOpening);
         workspace.editor->PumpNonRenderingWork(workBudget.ProgressSliceMs(
-            foreground ? workBudget.Limits().projectApplyMs : 0.5), foreground);
+            interactive ? workBudget.Limits().projectApplyMs : 0.5), interactive);
         TickLibraryToEditorProjectLoadTransition(workspace);
+        if (workspace.galleryOpening && workspace.galleryBracket && workspace.galleryWork &&
+            workspace.editor->GalleryOpeningPreviewReady()) {
+            // Keep the job and source claims until persistence finishes.
+            workspace.galleryOpening = false;
+        }
         if(workspace.galleryOpening && !workspace.galleryWaitingForAdmission && !workspace.galleryWork) {
             const bool requested=workspace.galleryOpenIntent && workspace.galleryOpenIntent==m_GalleryNavigationMotion->Intent() &&
                 m_ActiveProjectWorkspace==m_GalleryWorkspaceId;
@@ -592,7 +602,7 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
                     m_ScrollActiveProjectTabIntoView=true;
                 }
             }
-            if(workspace.editor->GalleryLoadFailed() || foreground) {
+            if(workspace.editor->GalleryLoadFailed() || (foreground && !workspace.galleryBracket)) {
                 workspace.galleryOpening=false;
                 m_GalleryNavigationMotion->FinishWaiting(workspace.galleryTileLoaderIntent);
             } else if(workspace.editor->GalleryOpeningPreviewReady() &&
@@ -601,7 +611,7 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
                 m_GalleryNavigationMotion->FinishWaiting(workspace.galleryTileLoaderIntent);
             }
         }
-        if(foreground && m_GalleryNavigationMotion->Waiting(workspace.id) &&
+        if(foreground && !workspace.galleryBracket && m_GalleryNavigationMotion->Waiting(workspace.id) &&
             workspace.editor->GalleryLoadFailed())
             QueueWorkspaceTabAction(WorkspaceTabAction::Select,m_GalleryWorkspaceId);
         if (workspace.id!=m_ActiveProjectWorkspace) {

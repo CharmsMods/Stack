@@ -71,6 +71,11 @@ Stack::Renderer::GalleryTransitionOrigin EditorModule::CaptureGalleryTransitionO
 }
 
 bool EditorModule::GalleryOpeningPreviewReady() {
+    // Saving the first result can outlast its render. Reveal only the adopted
+    // bracket's own preview, never an intermediate inspection or old texture.
+    if (IsGalleryBracketProcessing() &&
+        (!m_Bracketing->galleryResultSaves || !m_HdrAdoptedRawResult ||
+         !HasCurrentRawWorkspacePresentation())) return false;
     if(IsRawWorkspaceProjectLoadBusy() || Async::IsBusy(GetProjectLoadTaskState()))return false;
     if(m_OpenEditorTabRequested && !GetNodeGraph().IsOutputConnected())
         return HasDeferredLoadedProjectFirstRenderReady();

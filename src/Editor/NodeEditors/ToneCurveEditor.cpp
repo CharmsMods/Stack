@@ -63,7 +63,10 @@ bool Draw(EditorModule& editor,RawWorkspaceEditContext& context,bool settings) {
         else ImGui::TextWrapped("%s",feedback==context.uniformParameters.end()
             ? "Waiting for the connected curve parameter." : feedback->second.reason.c_str());
     }
-    if (!input.colorRelationships) {
+    // The disabled panel can display the authored curve without input pixels.
+    // Keep the domain check for interactive editing and genuinely incompatible inputs.
+    const bool pendingPanel = panel && !context.canEdit && (editor.IsGalleryBracketProcessing() || editor.IsBracketingActive());
+    if (!input.colorRelationships && !pendingPanel) {
         ImGui::TextWrapped("%s", input.colorUnavailableReason.c_str());
         return changed;
     }

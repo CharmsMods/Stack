@@ -90,6 +90,9 @@ void EditorModule::BindRawOperationContext(RawWorkspaceEditContext& context) con
     const auto describeCurveInput=[&] {
         const auto* selected=selectedNode;
         if (!selected || !context.nodeTarget) return;
+        // A pending bracket can display authored parameters without compiling
+        // input descriptors or requesting pixel analysis for an absent image.
+        if (IsGalleryBracketProcessing() && !GetActiveRawWorkspacePreviewSourceHash()) return;
         BindNodeInputContext(context);
         if (selected->kind!=EditorNodeGraph::NodeKind::RawOperation ||
             selected->rawOperation.kind!=GraphOperationKind::ToneCurve) return;

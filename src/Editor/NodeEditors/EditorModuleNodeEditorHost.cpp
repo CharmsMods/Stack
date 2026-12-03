@@ -168,7 +168,7 @@ void EditorModule::RefreshNodeEditorPanel() {
     const auto& state=m_Project->rawLayers.State();
     // Ordinary documents can retain unused RAW defaults. Match the renderer's
     // lowering rule so these never masquerade as connected editing controls.
-    const bool ownsRawLayers=IsRawWorkspaceProjectActive() || IsMultiFrameRawProjectActive();
+    const bool ownsRawLayers=IsRawWorkspaceProjectActive() || IsMultiFrameRawProjectActive() || IsGalleryBracketProcessing();
     const std::size_t ownerCount=ownsRawLayers?state.layers.size()+2:1;
     bool current=panel.document==document && panel.structure.size()==ownerCount;
     std::size_t index=0;
@@ -420,7 +420,7 @@ void EditorModule::RenderNodeEditorPanel() {
                     RawWorkspaceEditContext context;
                     if (BeginNodeEditorContext(target,context)) {
                         context.presentation=NodeEditorPresentation::Panel;
-                        context.canEdit &= enabled.value_or(true);
+                        context.canEdit &= enabled.value_or(true) && !(ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled);
                         const bool needsAnalysis=definition->panelAnalysis!=RawDevelopmentGraphScopeStage::None ||
                             (definition->legacyTool==RawLabTool::Color && HslNeedsAnalysis(context.State<HslSelectionEditorState>())) ||
                             (context.State<PanelControlState>().settingsOpen && definition->inputAnalysis!=RawDevelopmentGraphScopeStage::None);

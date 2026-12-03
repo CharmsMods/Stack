@@ -135,6 +135,11 @@ static bool ValidateGallery(const std::string& rawPath, const std::string& scrat
                 const auto size = ImGui::GetContentRegionAvail();
                 editor->SetGraphReturnBounds(origin, {origin.x+size.x, origin.y+size.y});
                 editor->RenderUI();
+            } else if (directBurst && editor->IsGalleryBracketProcessing()) {
+                ImGui::BeginDisabled();
+                editor->RenderRawWorkspaceSectionPanel({0,0},{340,650},340,{});
+                ImGui::EndDisabled();
+                editor->RenderBracketingPresentation({}, {340,0}, {660,650});
             } else if (!immediateOpen && !denoise) editor->RenderRawWorkspaceLabUI();
             ImGui::End();
             if (renderGraphics) {
