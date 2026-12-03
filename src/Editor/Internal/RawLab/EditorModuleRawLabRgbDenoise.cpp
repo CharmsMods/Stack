@@ -124,6 +124,7 @@ bool EditorModule::RenderRawWorkspaceLabRgbDenoiseSurface(
     LabTooltip("Choose a local filter or download a photographic RGB denoiser.");
     if (DrawOnlineDenoiseInstall(denoise,requestedModel)) {
         changed=true;
+        RememberGalleryDenoiseModel(denoise.modelSha256);
         // Reinstalling the files can also restore an already pinned recipe.
         MarkRenderRefreshDirty();
     }

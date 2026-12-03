@@ -153,12 +153,33 @@ void AppShell::ConfigureWorkspaceEditor(EditorModule& editor) {
     editor.SetRawGalleryOpenSelectionHandler(
         [this, owner](EditorModule::RawGalleryOpenSelection selection,
                       bool bracket) {
-            if (owner != m_Editor) return;
-            const auto intent=m_GalleryNavigationMotion->NewIntent();
-            if(m_PendingGalleryTabOpen) {
+            const bool processing = bracket || std::any_of(selection.items.begin(),selection.items.end(),
+                [](const auto& item) { return !item.denoiseModel.empty(); });
+            const bool foreground = owner == m_Editor;
+            if (!foreground) {
+                const auto* gallery = FindProjectWorkspace(m_GalleryWorkspaceId);
+                if (!processing || !gallery || owner != gallery->editor.get()) return;
+            }
+            const auto fileOperation = [](const auto& workspace){return workspace->editor->GalleryFileOperationBusy();};
+            if (processing && (std::any_of(m_ProjectWorkspaces.begin(),m_ProjectWorkspaces.end(),fileOperation) ||
+                    std::any_of(m_RetiredProjectWorkspaces.begin(),m_RetiredProjectWorkspaces.end(),fileOperation))) {
+                PostUiNotification(owner->GetNotifier(),UiNotificationSeverity::Error,
+                    "A Gallery file operation is still running. Retry this selection after it finishes.", "gallery-processing-file-operation");
+                return;
+            }
+            const auto intent=foreground ? m_GalleryNavigationMotion->NewIntent() : 0;
+            if(foreground && m_PendingGalleryTabOpen) {
                 m_BackgroundGalleryTabOpens.push_back(std::move(*m_PendingGalleryTabOpen));
                 m_PendingGalleryTabOpen.reset();
             }
+            const auto holdSources = [this](const std::vector<std::filesystem::path>& sources) {
+                auto job = std::make_shared<Stack::App::GalleryWork>();
+                job->captures = sources;
+                job->captureCount = sources.size();
+                if (auto* gallery = FindProjectWorkspace(m_GalleryWorkspaceId))
+                    job->sources = gallery->editor->HoldGallerySources(sources);
+                return job;
+            };
             if (bracket) {
                 if (selection.bracketSources.size() < 2u) return;
                 GalleryTabOpen target;
@@ -168,26 +189,32 @@ void AppShell::ConfigureWorkspaceEditor(EditorModule& editor) {
                 // Resolve now: Gallery may navigate while this open is queued.
                 target.sourceWorkspaceRoot = owner->ResolveRawWorkspaceSourceFolder(selection.bracketSources.front());
                 target.transitionOrigin = owner->CaptureGalleryTransitionOrigin(selection.bracketSources.front());
+                target.processing = holdSources(selection.bracketSources);
                 target.bracketSources = std::move(selection.bracketSources);
                 m_GalleryTabOpenQueue.push_back(std::move(target));
             } else {
                 for (const auto& item : selection.items) {
                     GalleryTabOpen target;
-                    target.kind = item.project
+                    target.denoiseModel = item.denoiseModel;
+                    target.kind = !item.denoiseModel.empty() ? GalleryTabOpen::Kind::Denoise : item.project
                         ? GalleryTabOpen::Kind::Project
                         : GalleryTabOpen::Kind::Source;
-                    target.openInSidebar = m_NavigationRail.openGalleryInSidebar;
+                    target.openInSidebar = target.kind == GalleryTabOpen::Kind::Denoise || m_NavigationRail.openGalleryInSidebar;
                     target.path = item.path;
+                    if (target.kind == GalleryTabOpen::Kind::Denoise) {
+                        target.processing = holdSources({item.path});
+                        target.processing->denoiseModel = item.denoiseModel;
+                    }
                     target.transitionOrigin=!item.transitionOrigin.subject.empty()?item.transitionOrigin:
                         owner->CaptureGalleryTransitionOrigin(item.path);
                     target.navigationGeneration=(&item==&selection.items.back()) ? intent : 0;
                     target.sourceWorkspaceRoot = item.sourceWorkspaceRoot.empty()
                         ? owner->ResolveRawWorkspaceSourceFolder(item.path)
                         : item.sourceWorkspaceRoot;
-                    if(target.navigationGeneration && target.transitionOrigin.Valid())m_GalleryNavigationMotion->AwaitPreview(target.transitionOrigin);
+                    if(target.kind != GalleryTabOpen::Kind::Denoise && target.navigationGeneration && target.transitionOrigin.Valid())m_GalleryNavigationMotion->AwaitPreview(target.transitionOrigin);
                     m_GalleryTabOpenQueue.push_back(std::move(target));
                 }
-                if (selection.items.size() == 1 && !selection.items.front().project) {
+                if (selection.items.size() == 1 && !selection.items.front().project && selection.items.front().denoiseModel.empty()) {
                     // The pending callback's lifetime distinguishes a yield
                     // from a dismissed prompt without polling the coordinator.
                     const auto action = std::make_shared<int>(0);
@@ -281,7 +308,6 @@ bool AppShell::ActivateProjectWorkspace(std::uint64_t id, bool preserveNavigatio
     if (m_ActiveProjectWorkspace != m_GalleryWorkspaceId)
         m_NavigationRail.lastEditingWorkspace = m_ActiveProjectWorkspace;
     if (m_ToolSwitcher.Open() || m_ToolSwitcher.cursorCaptured) CancelToolSwitcher();
-    CancelProjectPillPreview();
     for (auto& workspace : m_ProjectWorkspaces) {
         if (workspace->id == m_ActiveProjectWorkspace) {
             // App destinations must not become a project's editing return point.
@@ -343,6 +369,7 @@ bool AppShell::ActivateProjectWorkspace(std::uint64_t id, bool preserveNavigatio
 void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) {
     m_GalleryNavigationMotion->Tick(ImGui::GetTime(),ImGui::GetFrameCount(),Stack::Notifications::SystemReducedMotion());
     SynchronizeRawWorkspaceFolder();
+    if (auto* gallery = FindProjectWorkspace(m_GalleryWorkspaceId)) gallery->editor->RefreshGalleryProcessingVisibility();
     const auto openPendingGalleryTab = [this]() {
         if (!m_PendingGalleryTabOpen) return;
         auto* workspace = FindProjectWorkspace(m_PendingGalleryTabOpen->workspaceId);
@@ -352,9 +379,64 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
             return;
         }
         auto* editor = workspace->editor.get();
-        const GalleryTabOpen& target = *m_PendingGalleryTabOpen;
+        GalleryTabOpen& target = *m_PendingGalleryTabOpen;
+        if (target.processing) {
+            auto* gallery = FindProjectWorkspace(m_GalleryWorkspaceId);
+            if (!gallery) { m_PendingGalleryTabOpen.reset(); return; }
+            std::string error;
+            using Admission = Stack::App::GalleryJobAdmission;
+            using Review = Stack::App::GalleryWork::Review;
+            auto& job = *target.processing;
+            if (job.review == Review::Remove) {
+                std::vector<bool> flagged(job.captureCount);
+                for (const auto& issue : job.dimensions->issues) flagged[issue.index] = true;
+                std::vector<std::filesystem::path> kept;
+                for (std::size_t i=0; i<flagged.size(); ++i)
+                    if (!flagged[i]) kept.push_back(job.captures[i]);
+                job.captures = kept;
+                job.captureCount = kept.size();
+                job.sources = gallery->editor->HoldGallerySources(kept);
+                job.dimensions.reset();
+                job.review = Review::Unchecked;
+                target.sourceWorkspaceRoot = gallery->editor->ResolveRawWorkspaceSourceFolder(kept.front());
+                workspace->sourceWorkspaceRoot = target.sourceWorkspaceRoot;
+                target.bracketSources = std::move(kept);
+            }
+            const bool projectChanged = editor->IsDirty() || editor->IsRawWorkspaceProjectActive() ||
+                !editor->GetCurrentProjectFileName().empty() || editor->IsDeferredLoadedProjectApplyActive();
+            if (projectChanged) error = "The waiting project was edited. Queue these originals again from Gallery.";
+            auto decision = job.review == Review::Cancel || projectChanged ? Admission::Result::Failed :
+                m_GalleryJobAdmission.Try(target.processing, gallery->editor->ProjectTasks(), error);
+            if (decision == Admission::Result::Failed && !projectChanged && m_PendingWorkspaceRetirement &&
+                    m_PendingWorkspaceRetirement != workspace->id) decision = Admission::Result::Waiting;
+            if (decision == Admission::Result::Review) {
+                if (job.review == Review::Unchecked) Admission::RequestReview(target.processing,editor->GetNotifier());
+                decision = Admission::Result::Waiting;
+            }
+            if (decision == Admission::Result::Waiting) {
+                // Park this open so browsing and subsequent drops remain responsive.
+                m_BackgroundGalleryTabOpens.push_back(std::move(*m_PendingGalleryTabOpen));
+                m_PendingGalleryTabOpen.reset();
+                return;
+            }
+            workspace->galleryWaitingForAdmission = false;
+            if (decision == Stack::App::GalleryJobAdmission::Result::Failed) {
+                if (!error.empty()) PostUiNotification(gallery->editor->GetNotifier(),
+                    UiNotificationSeverity::Error, error, "gallery-processing-capacity");
+                workspace->galleryOpening = false;
+                m_GalleryNavigationMotion->FinishWaiting(target.navigationGeneration);
+                m_PendingGalleryTabOpen.reset();
+                if (!projectChanged) m_PendingWorkspaceRetirement = workspace->id;
+                return;
+            }
+            workspace->galleryWork = target.processing;
+        }
         if (target.kind == GalleryTabOpen::Kind::Bracket) {
-            editor->CreateBracketingCaptureSet(target.bracketSources, true);
+            editor->CreateBracketingCaptureSet(target.bracketSources, true,
+                target.processing->hostBytes, target.processing->workers, target.sourceWorkspaceRoot,
+                target.processing->dimensions->orientationOverrides);
+        } else if (target.kind == GalleryTabOpen::Kind::Denoise) {
+            editor->StartGalleryDenoise(target.sourceWorkspaceRoot, target.path, target.denoiseModel);
         } else if (target.kind == GalleryTabOpen::Kind::Project) {
             // The queue releases this file before its editor reads a snapshot.
             // Other bracket jobs and tabs continue while this one cancels.
@@ -379,7 +461,9 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
         m_PendingGalleryTabOpen.reset();
     };
     openPendingGalleryTab();
-    if(!m_PendingGalleryTabOpen && !m_BackgroundGalleryTabOpens.empty()) {
+    if(!m_PendingGalleryTabOpen && !m_BackgroundGalleryTabOpens.empty() &&
+        (!m_BackgroundGalleryTabOpens.front().processing ||
+         m_BackgroundGalleryTabOpens.front().processing->retryAt <= std::chrono::steady_clock::now())) {
         m_PendingGalleryTabOpen=std::move(m_BackgroundGalleryTabOpens.front());
         m_BackgroundGalleryTabOpens.pop_front();
         openPendingGalleryTab();
@@ -430,7 +514,8 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
             !m_GalleryTabOpenQueue.front().bracketYield) {
             if (m_Editor->FinishWorkspaceInteraction()) {
                 const auto& target = m_GalleryTabOpenQueue.front();
-                const auto createdId = CreateProjectWorkspace(target.sourceWorkspaceRoot, target.kind != GalleryTabOpen::Kind::Source);
+                const auto createdId = CreateProjectWorkspace(target.sourceWorkspaceRoot,
+                    target.kind == GalleryTabOpen::Kind::Project);
                 const bool foreground=!target.openInSidebar && target.kind != GalleryTabOpen::Kind::Bracket &&
                     target.navigationGeneration==m_GalleryNavigationMotion->Intent();
                 const bool staged=target.kind!=GalleryTabOpen::Kind::Bracket && target.navigationGeneration && target.transitionOrigin.Valid();
@@ -440,6 +525,7 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
                     m_GalleryTabOpenQueue.pop_front();
                     m_PendingGalleryTabOpen->workspaceId = createdId;
                     if(auto* created=FindProjectWorkspace(createdId)) {
+                        created->galleryWaitingForAdmission = bool(m_PendingGalleryTabOpen->processing);
                         created->galleryOrigin=m_PendingGalleryTabOpen->transitionOrigin;
                         created->galleryOpening=staged || m_PendingGalleryTabOpen->openInSidebar;
                         created->galleryOpenIntent=m_PendingGalleryTabOpen->openInSidebar ? 0 : m_PendingGalleryTabOpen->navigationGeneration;
@@ -503,6 +589,8 @@ void AppShell::TickProjectWorkspaces(Stack::App::UiFrameWorkBudget& workBudget) 
             workspace.editor->TickBracketing(false);
             workspace.editor->UpdateBracketingPresentation(false);
         }
+        if (workspace.galleryWork && !workspace.editor->IsGalleryBracketProcessing() &&
+                !workspace.editor->IsGalleryDenoiseProcessing()) workspace.galleryWork.reset();
         workBudget.Charge(std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - started).count());
     };
@@ -574,7 +662,6 @@ void AppShell::FinishProjectWorkspaceRetirement() {
     m_GalleryNavigationMotion->Retire(retiringId);
     m_GalleryNavigationMotion->FinishWaiting((*current)->galleryTileLoaderIntent);
     m_WorkspaceCompositor.ForgetProjectPreview(retiringId);
-    if (m_NavigationRail.previewProject == retiringId) CancelProjectPillPreview();
     auto retiring = std::move(*current);
     m_NotificationStore->InvalidateOwner(retiring->id);
     auto* retiringEditor = retiring->editor.get();

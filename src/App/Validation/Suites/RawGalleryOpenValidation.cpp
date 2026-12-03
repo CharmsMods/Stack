@@ -1,7 +1,10 @@
 #include "Raw/Bracketing/SourceSetIdentity.h"
 #include "App/Validation/ValidationSuites.h"
+#include "App/GalleryJobAdmission.h"
+#include "Persistence/BracketingResultStore.h"
 #include "Async/TaskSystem.h"
 #include "Editor/EditorModule.h"
+#include "Editor/Internal/RawLab/OnlineDenoisePicker.h"
 #include "Editor/UI/EditorViewport.h"
 #include "Editor/UI/ViewComparisonLayout.h"
 #include "Editor/NodeGraph/EditorCompoundDefinitions.h"
@@ -10,6 +13,8 @@
 #include "Renderer/WorkspaceCompositor.h"
 #include "Notifications/NotificationStore.h"
 #include "Raw/RawGalleryInputPolicy.h"
+#include "Project/RawProjectGraph.h"
+#include "OnlineDenoise/OnlineDenoiseModels.h"
 #include "App/WorkspaceSwitcher.h"
 #include "ThirdParty/stb_image_write.h"
 #include <backends/imgui_impl_opengl3.h>
@@ -33,7 +38,7 @@ void ValidateRawGraphInsertions(EditorModule& editor);
 static bool ValidateGallery(const std::string& rawPath, const std::string& scratchPath, bool persistenceChecks,
     bool nodeTransitionChecks, bool halationChecks,bool profileOnly,
     const std::string& firstShot = {}, const std::string& secondShot = {}, bool checkAutoIntake = false, bool jumpOnly = false,
-    bool immediateOpen = false, const std::filesystem::path& switchTo = {}, bool grid = false) {
+    bool immediateOpen = false, const std::filesystem::path& switchTo = {}, bool grid = false, bool denoise = false, bool directBurst = false) {
     if (!glfwInit()) return false;
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
@@ -71,29 +76,33 @@ static bool ValidateGallery(const std::string& rawPath, const std::string& scrat
                 if (entry.is_regular_file() && entry.path().extension()==".dng") captures.push_back(entry.path());
             std::sort(captures.begin(),captures.end());
             if (captures.size()<2) throw std::runtime_error("Bracket comparison needs two DNG captures");
-            captures.resize(2);
+            if (directBurst && captures.size()<3) throw std::runtime_error("The direct Gallery merge check needs three DNGs");
+            captures.resize(directBurst ? 3 : 2);
             for (auto& path : captures) {
                 const auto copy=root/path.filename();std::filesystem::copy_file(path,copy);path=copy;
             }
         } else if (!profileOnly && !immediateOpen) std::filesystem::copy_file(input, root / input.filename());
         std::cout << "Diagnostic directory: " << root << '\n' << std::flush;
-        editor->SetDocumentPersistenceEnabled(false);
+        editor->SetDocumentPersistenceEnabled(directBurst);
         editor->SetWorkspaceAppStatePersistenceEnabled(false);
-        editor->Initialize(window, nullptr, false, immediateOpen || savingOriginal);
+        editor->Initialize(window, nullptr, false, immediateOpen || savingOriginal || denoise);
         editor->SetPermanentGalleryWorkspace(profileOnly);
         editor->EnterRawWorkspaceRootTab();
-        if (!immediateOpen && !savingOriginal) editor->SetRawWorkspaceFolder(root);
+        if (!immediateOpen && !savingOriginal && !denoise) editor->SetRawWorkspaceFolder(root);
 
         Stack::Renderer::WorkspaceCompositor compositor;
         Stack::Workspace::Switcher switcher;
         bool measureFrames=false;
         bool autoRequested=false;
+        std::vector<double> burstFrameMs;
         const auto frame = [&](const std::function<void()>& action = {}) {
+            const auto burstStarted = directBurst ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             glfwPollEvents();
             Async::TaskSystem::Get().PumpMainThreadTasks(4);
             if (renderGraphics) ImGui_ImplOpenGL3_NewFrame();
             ImGui::NewFrame();
-            editor->PumpNonRenderingWork(immediateOpen ? .5 : 2.5,!immediateOpen);
+            const bool background = immediateOpen || denoise || directBurst;
+            editor->PumpNonRenderingWork(background ? .5 : 2.5,!background);
             if (checkAutoIntake && !autoRequested) {
                 editor->SetDocumentPersistenceEnabled(true);
                 editor->TickAutoBracketing(false);
@@ -103,7 +112,7 @@ static bool ValidateGallery(const std::string& rawPath, const std::string& scrat
                     throw std::runtime_error("Auto bracketing requested a worker before preparation finished.");
             }
             if (bracketCaptures || bracketProject || (persistenceChecks && editor->IsBracketingActive()))
-                editor->TickBracketing();
+                editor->TickBracketing(!directBurst);
             ImGui::SetNextWindowPos({0, 0});
             ImGui::SetNextWindowSize({1000, 700});
             ImGui::Begin("RAW diagnostic", nullptr,
@@ -115,7 +124,7 @@ static bool ValidateGallery(const std::string& rawPath, const std::string& scrat
                 const auto size = ImGui::GetContentRegionAvail();
                 editor->SetGraphReturnBounds(origin, {origin.x+size.x, origin.y+size.y});
                 editor->RenderUI();
-            } else if (!immediateOpen) editor->RenderRawWorkspaceLabUI();
+            } else if (!immediateOpen && !denoise) editor->RenderRawWorkspaceLabUI();
             ImGui::End();
             if (renderGraphics) {
                 ImGui::Render();
@@ -129,6 +138,8 @@ static bool ValidateGallery(const std::string& rawPath, const std::string& scrat
                 if (!compositor.Render(ImGui::GetDrawData(),switcher,{.04f,.04f,.04f,1},nullptr,-1,1,false,&project))
                     throw std::runtime_error("Node transition compositor failed");
             } else ImGui::EndFrame();
+            if (directBurst) burstFrameMs.push_back(std::chrono::duration<double,std::milli>(
+                std::chrono::steady_clock::now()-burstStarted).count());
             if (!measureFrames) std::this_thread::sleep_for(std::chrono::milliseconds(3));
         };
         const auto report = [&] {
@@ -157,7 +168,151 @@ static bool ValidateGallery(const std::string& rawPath, const std::string& scrat
             report();
             if (!ready()) throw std::runtime_error(failure);
         };
-        if (profileOnly && !firstShot.empty() && secondShot.empty()) {
+        if (directBurst) {
+            const auto notices=std::make_shared<Notifications::NotificationStore>();
+            editor->SetNotificationScope(notices->ForOwner(1,"Gallery merge diagnostic"));
+            wait([&]{return !editor->IsRawWorkspaceScanBusy() && editor->GetRawWorkspaceState().sources.size()==3;},
+                "The Gallery merge fixture did not index all three originals.");
+            const std::vector<std::filesystem::path> selected{captures[2],captures[0]};
+            auto job = std::make_shared<App::GalleryWork>();
+            editor->SetRawGalleryOpenSelectionHandler([&](auto request,bool bracket) {
+                if (!bracket || request.bracketSources!=selected)
+                    throw std::runtime_error("The public Gallery action changed the captured selection.");
+                job->captures=request.bracketSources;
+                job->captureCount=job->captures.size();
+                job->sources=editor->HoldGallerySources(job->captures);
+            });
+            burstFrameMs.clear();
+            frame([&] {
+                if (!editor->QueueGalleryBurst(selected)) throw std::runtime_error("Gallery rejected an explicit merge.");
+            });
+            App::GalleryJobAdmission capacity;
+            auto nextProbe=std::chrono::steady_clock::now();
+            wait([&] {
+                const auto now=std::chrono::steady_clock::now();
+                if (job->workers) return true; // wait() also checks its predicate after waking.
+                if (now<nextProbe) return false;
+                // Slower than the capacity sample's refresh interval, as when minimized.
+                nextProbe=now+std::chrono::milliseconds(650);
+                std::string error;
+                const auto decision=capacity.Try(job,editor->ProjectTasks(),error);
+                if (decision==App::GalleryJobAdmission::Result::Failed || decision==App::GalleryJobAdmission::Result::Review)
+                    throw std::runtime_error("Unexpected admission result: "+error);
+                return decision==App::GalleryJobAdmission::Result::Ready;
+            },"Timed out waiting for Gallery merge admission.");
+            frame([&] {
+                editor->RefreshGalleryProcessingVisibility();
+                editor->CreateBracketingCaptureSet(selected,true,job->hostBytes,job->workers,root);
+                if (!editor->IsGalleryBracketProcessing()) throw std::runtime_error("The project did not own the background merge.");
+            });
+            wait([&]{return !editor->IsGalleryBracketProcessing();},"The background Gallery merge did not finish.");
+            const auto& session=editor->GetProjectSession();
+            if (!session.snapshot || !session.store) throw std::runtime_error("The Gallery merge did not create a project.");
+            const auto persisted=Project::OpenProjectStore(session.store->StoragePath());
+            const auto* set=persisted ? Project::FindSourceSet(persisted.snapshot,persisted.snapshot.activeSourceSetId) : nullptr;
+            if (!set || set->frames.size()!=selected.size() || !Project::HasSavedBracketingResult(persisted.store,persisted.snapshot,*set)) {
+                std::string reason;
+                editor->DidActiveMultiFrameProcessingForQueueFail(&reason);
+                for (const auto& notice : notices->Snapshot())
+                    std::cerr << "Merge event: " << notice.content.title << " | " << notice.content.message << " | "
+                        << notice.content.details << '\n';
+                throw std::runtime_error("The submitted originals did not produce a complete stored bracket. " + reason);
+            }
+            std::vector<std::filesystem::path> files;
+            for (const auto& source : set->frames) {
+                const auto* asset=Project::FindEmbeddedAsset(persisted.snapshot,source.assetId);
+                if (asset) files.push_back(std::filesystem::u8path(asset->originalSourcePath).filename());
+            }
+            if (files.size()!=selected.size() || std::any_of(selected.begin(),selected.end(),[&](const auto& source){
+                return std::find(files.begin(),files.end(),source.filename())==files.end();
+            })) throw std::runtime_error("A source outside the chosen set entered the result.");
+            job.reset();
+            editor->RefreshGalleryProcessingVisibility();
+            editor->SetRawGalleryOpenSelectionHandler({});
+            std::sort(burstFrameMs.begin(),burstFrameMs.end());
+            if (!burstFrameMs.empty()) std::cout << "Background merge UI pump (" << burstFrameMs.size()
+                << " frames, excluding sleep): median " << burstFrameMs[burstFrameMs.size()/2]
+                << " ms, p95 " << burstFrameMs[(burstFrameMs.size()-1)*95/100]
+                << " ms, max " << burstFrameMs.back() << " ms.\n";
+            std::cout << "PASS public Gallery merge, resource admission, background import and worker result with precisely the two dropped originals.\n";
+        } else if (denoise) {
+            auto notices = std::make_shared<Notifications::NotificationStore>();
+            editor->SetNotificationScope(notices->ForOwner(1,"Denoise"));
+            const auto& model = *OnlineDenoise::FindOnlineModel(Editor::RawLabInternal::LastGalleryDenoiseModel());
+            editor->SetRawWorkspaceFolder(root);
+            wait([&] {
+                return !editor->IsRawWorkspaceScanBusy() && editor->GetRawWorkspaceState().sources.size() == 1;
+            },"The Gallery folder was not ready.");
+            const auto photo = root / input.filename();
+            bool dispatched = false;
+            editor->SetRawGalleryOpenSelectionHandler([&](auto request, bool bracket) {
+                if (dispatched || bracket || request.items.size()!=1 || request.items.front().path!=photo ||
+                    request.items.front().sourceWorkspaceRoot!=root || request.items.front().denoiseModel!=model.sha256)
+                    throw std::runtime_error("Gallery did not submit the source with its last-used model.");
+                dispatched = true;
+                const auto& item = request.items.front();
+                editor->StartGalleryDenoise(item.sourceWorkspaceRoot,item.path,item.denoiseModel);
+            });
+            frame([&] {
+                if (!editor->QueueGalleryDenoise(photo)) throw std::runtime_error("Gallery rejected the single-photo job.");
+            });
+            wait([&] {
+                const auto state = OnlineDenoise::GetOnlineModelStatus(model).state;
+                if (state == OnlineDenoise::DownloadState::Missing || state == OnlineDenoise::DownloadState::Failed)
+                    throw std::runtime_error("This check requires the last-used model to be installed.");
+                return dispatched;
+            },"The background Gallery did not dispatch after checking the model.");
+            editor->SetRawGalleryOpenSelectionHandler({});
+            wait([&] { return !editor->IsGalleryDenoiseProcessing(); },"Background denoise did not finish");
+            for (const auto& notice : notices->Snapshot())
+                if (notice.content.severity == Notifications::Severity::Error) throw std::runtime_error(notice.content.message);
+            if (!editor->IsRenderSettledForFullQualityExport())
+                throw std::runtime_error("No settled native denoise result: " + editor->GetFullQualityRenderDiagnostic());
+            const auto projectPath = editor->GetProjectFileCommandContext().projectPath;
+            const auto saved = Project::OpenProjectStore(projectPath);
+            if (!saved || saved.snapshot.embeddedAssets.size()!=1 || !saved.snapshot.embeddedAssets.front().linkedSource)
+                throw std::runtime_error("Missing linked denoise original");
+            Project::RawLayerStackState layers;
+            std::string error;
+            if (!Project::ReadRawLayersFromPipeline(saved.snapshot.pipelineData,layers,error,true)) throw std::runtime_error(error);
+            auto graph = Project::BuildRawProjectGraph(layers);
+            if (layers.denoiseEditor != Project::DenoiseEditor::Compact || graph.graph.GetNodes().size()!=3 ||
+                !graph.graph.HasLink(graph.denoiseInput,"imageOut",graph.preparedSource,"imageIn") ||
+                saved.snapshot.pipelineData.dump().find(model.sha256) == std::string::npos)
+                throw std::runtime_error("The compact project lost its model or image input.");
+            std::vector<double> panelTimes;
+            for (int i=0; i<121; ++i) frame([&] {
+                const auto begin = std::chrono::steady_clock::now();
+                editor->RenderRawWorkspaceSectionPanel({0,0},{340,650},340,{});
+                if (i) panelTimes.push_back(std::chrono::duration<double,std::milli>(
+                    std::chrono::steady_clock::now()-begin).count());
+            });
+            std::sort(panelTimes.begin(),panelTimes.end());
+            std::cout << "Compact controls CPU time, 120 warm frames: median " << panelTimes[60]
+                << " ms, p95 " << panelTimes[113] << " ms.\n";
+            frame([&] { if (!editor->OpenFullDenoiseEditor()) throw std::runtime_error("Cannot enter the full editor"); });
+            const auto expanded = editor->SerializePipeline();
+            if (!Project::ReadRawLayersFromPipeline(expanded,layers,error,true) ||
+                layers.denoiseEditor != Project::DenoiseEditor::Full || layers.background.graph.GetNodes().size()!=7 ||
+                expanded.dump().find(model.sha256) == std::string::npos)
+                throw std::runtime_error("Full editor expansion lost the denoiser or the default edit chain.");
+            graph = Project::BuildRawProjectGraph(layers);
+            EditorNodeGraph::SocketDefinition port;
+            if (!graph.graph.FindSocket(graph.preparedSource,"imageIn",&port) ||
+                port.type != EditorNodeGraph::SocketType::Image || port.logicalType != NodeMath::LogicalValueType::ColorImage ||
+                port.semanticRoleKey != "denoise-rgb") throw std::runtime_error("The denoise input lost its RGB type.");
+            Project::RawLayerStackState checked;
+            auto edited = graph.graph;
+            if (!Project::ApplyRawProjectGraph(layers,graph,edited,nlohmann::json::array(),Project::kRawBackgroundId,checked,error))
+                throw std::runtime_error("Valid RGB graph rejected: "+error);
+            auto& links = edited.EditLinks();
+            links.erase(std::remove_if(links.begin(),links.end(),[&](const auto& link) {
+                return link.toNodeId == graph.preparedSource;
+            }),links.end());
+            if (Project::ApplyRawProjectGraph(layers,graph,edited,nlohmann::json::array(),Project::kRawBackgroundId,checked,error))
+                throw std::runtime_error("Denoising accepted a missing decoded RGB input.");
+            std::cout << "PASS native background denoise, stored source and model, three-node graph, full editor expansion.\n";
+        } else if (profileOnly && !firstShot.empty() && secondShot.empty()) {
             const auto opened = std::chrono::steady_clock::now();
             auto requested = opened;
             bool found = false, indexed = false;
@@ -384,7 +539,7 @@ static bool ValidateGallery(const std::string& rawPath, const std::string& scrat
             });
             std::cout << "PASS immediate Gallery open: original rendered and closed without a project.\n";
             gallery->SetRawGalleryOpenSelectionHandler({});
-        } else if (!profileOnly) {
+        } else if (!profileOnly && !denoise && !directBurst) {
         if (bracketCaptures) {
             wait([&] {return !editor->IsRawWorkspaceScanBusy() && editor->GetRawWorkspaceState().sources.size()>=2;},"Capture scan timed out");
             editor->BeginBracketingDraft(true);
@@ -796,6 +951,12 @@ bool ValidateGalleryDiscoveryLayout(const std::string& first, const std::string&
 }
 bool ValidateImmediateGalleryOpen(const std::string& original, const std::string& root) {
     return ValidateGallery(original,root,false,false,false,false,{},{},false,false,true);
+}
+bool ValidateGalleryBurst(const std::string& fixture, const std::string& scratch) {
+    return ValidateGallery(fixture,scratch,false,false,false,false,{},{},false,false,false,{},false,false,true);
+}
+bool ValidateGalleryDenoise(const std::string& original, const std::string& scratch) {
+    return ValidateGallery(original,scratch,false,false,false,false,{},{},false,false,false,{},false,true);
 }
 
 } // namespace Stack::Validation

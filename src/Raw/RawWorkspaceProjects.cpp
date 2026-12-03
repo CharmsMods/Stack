@@ -564,6 +564,7 @@ bool AssociateWorkspaceSourceSetProjects(
         entry.persistedStorageRevision = indexed.storageRevision;
         entry.errorMessage = indexed.errorMessage;
         entry.multiFrameProject = indexed.multiFrameProject;
+        entry.denoiseProject = indexed.denoiseProject;
         entry.bracketingProject = std::any_of(indexed.sourceSets.begin(),indexed.sourceSets.end(),[](const auto& set){return set.settings.contains("bracketing");});
         entry.hasSavedBracketingResult = indexed.hasSavedBracketingResult;
         entry.untouchedAutomaticBracket = std::any_of(indexed.sourceSets.begin(), indexed.sourceSets.end(),

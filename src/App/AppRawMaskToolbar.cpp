@@ -30,7 +30,6 @@ void AppShell::ToggleWorkspaceSectionPanel() {
         Stack::Animation::FrameTween::ClockSeconds(),ImGui::GetFrameCount(),Stack::Notifications::SystemReducedMotion());
     if (m_CurrentTabId == 1) m_Editor->SetWorkspacePanelOpen(m_NavigationRail.panelOpen);
     else if (m_CurrentTabId==3 || m_CurrentTabId==5) m_Editor->SetViewSectionPanelOpen(m_NavigationRail.panelOpen);
-    CancelProjectPillPreview();
 }
 
 void AppShell::LayoutRawMaskToolbar() {
@@ -72,7 +71,7 @@ void AppShell::RenderRawMaskToolbar() {
     if(ImGui::Begin(ToolbarWindow,nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|
         ImGuiWindowFlags_NoDocking|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::BeginDisabled(ActiveProjectLoadPhase()!=LibraryToEditorProjectLoadPhase::None || m_RootTabBodyFadeActive ||
-            m_Editor->IsNodeOpenTransitionActive() || m_NavigationRail.previewAmount>.001f || Stack::Workspace::IsPreview());
+            m_Editor->IsNodeOpenTransitionActive() || Stack::Workspace::IsPreview());
         m_Editor->RenderMaskToolRail(scale);
         ImGui::EndDisabled();
         t.menuOpen=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId) && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
@@ -110,7 +109,6 @@ void AppShell::RenderSharedPanelToggle() {
         if (m_NavigationRail.pinnedOpen && !m_NavigationRail.panelOpen)
             ToggleWorkspaceSectionPanel();
     }
-    if (ImGui::IsItemHovered()) CancelProjectPillPreview();
     m_WorkspaceCompositor.KeepChrome(ImGui::GetWindowDrawList());
     ImGui::End();
     ImGui::PopStyleVar(2);

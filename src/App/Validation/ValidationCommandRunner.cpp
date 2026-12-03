@@ -137,6 +137,14 @@ bool TryRunValidationCommand(int argc, char** argv, int& exitCode) {
         exitCode = Stack::Validation::ValidateImmediateGalleryOpen(argv[2], argv[3]) ? 0 : 93;
         return true;
     }
+    if (argc == 4 && std::strcmp(argv[1], "--validate-gallery-burst") == 0) {
+        exitCode = Stack::Validation::ValidateGalleryBurst(argv[2], argv[3]) ? 0 : 93;
+        return true;
+    }
+    if (argc == 4 && std::strcmp(argv[1], "--validate-gallery-denoise") == 0) {
+        exitCode = Stack::Validation::ValidateGalleryDenoise(argv[2], argv[3]) ? 0 : 93;
+        return true;
+    }
     if (argc == 4 && std::strcmp(argv[1], "--validate-raw-gallery-open") == 0) {
         exitCode = Stack::Validation::ValidateRawGalleryOpen(argv[2], argv[3]) ? 0 : 93;
         return true;

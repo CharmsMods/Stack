@@ -2,6 +2,7 @@
 #include "UiPerformanceTrace.h"
 #include "UiPerformanceProbe.h"
 #include "AppHeaderStyle.h"
+#include "Editor/Internal/RawLab/RawLabFilmstripPayload.h"
 #include "EdgeChrome.h"
 #include "WorkspaceInputScope.h"
 #include "WorkspacePresentation.h"
@@ -43,7 +44,6 @@ void AppShell::ApplyRailNavigation() {
         (owner->loadTransition.phase != ProjectLoadPhase::None &&
          !(rail.requestedDestination==Library && m_GalleryNavigationMotion->Owns(owner->id)))) return;
     const int destination = std::exchange(rail.requestedDestination, -1);
-    CancelProjectPillPreview();
     if (destination == Library && rail.galleryView) {
         ActivateProjectWorkspace(m_GalleryWorkspaceId);
         return;
@@ -112,13 +112,19 @@ void AppShell::LayoutNavigationRail() {
         io.MousePos.x > viewport->Pos.x + 8.f * rail.scale &&
         io.MousePos.x < viewport->Pos.x + viewport->Size.x)
         rail.suppressEdgeRevealUntilLeave = false;
+    // A Gallery photo drag has a destination in the rail, even if auto-hide
+    // had moved it off screen. Other drags retain their edge suppression.
+    const auto* payload = ImGui::GetDragDropPayload();
+    const bool photoTransfer = payload && m_ActiveProjectWorkspace == m_GalleryWorkspaceId &&
+        (payload->IsDataType(Stack::Editor::RawLabInternal::kRawGalleryGridMembersPayload) ||
+         payload->IsDataType(Stack::Editor::RawLabInternal::kRawLabFilmstripSourcePayload));
     const bool otherControlActive = !railActive && (context->ActiveId || ImGui::IsAnyMouseDown());
-    if (otherControlActive && atEdge) rail.suppressEdgeRevealUntilLeave = true;
+    if (otherControlActive && atEdge && !photoTransfer) rail.suppressEdgeRevealUntilLeave = true;
     const bool allowPointerReveal = !rail.suppressEdgeRevealUntilLeave && !otherControlActive;
     if(allowPointerReveal || !focused) Stack::UiPerformance::Probe::Accepted(Stack::UiPerformance::Probe::Visual::Rail);
     Stack::Navigation::UpdateEdgeReveal(rail.revealAmount, rail.revealMotion, rail.visibleUntil, focused || rail.pinnedOpen,
         atEdge && allowPointerReveal, overRail && allowPointerReveal,
-        railActive || rail.pinnedOpen, railPopup, Stack::Notifications::SystemReducedMotion());
+        railActive || rail.pinnedOpen || photoTransfer, railPopup, Stack::Notifications::SystemReducedMotion());
     rail.visibleWidth = width * rail.revealAmount;
     rail.position = ImVec2(viewport->Pos.x - width + rail.visibleWidth,
         viewport->Pos.y);
@@ -130,20 +136,23 @@ void AppShell::LayoutNavigationRail() {
         : rail.visibleWidth;
     const float available = std::max(0.f, viewport->Size.x - reservedRailWidth);
     const bool queue = m_CurrentTabId == Queue;
+    const bool fixedProcessingPanel = !gallery && !queue && m_Editor->IsGalleryDenoiseProcessing();
     if (rail.galleryResizeActive && ((rail.editorResize ? (queue || gallery) : rail.galleryResizeForQueue ? !queue : !gallery) ||
-            !rail.panelOpen || !io.MouseDown[0] || Stack::Workspace::IsPreview()))
+            fixedProcessingPanel || !rail.panelOpen || !io.MouseDown[0] || Stack::Workspace::IsPreview()))
         Stack::Navigation::FinishGalleryNavigatorResize(rail);
     auto& preferredPanelWidth = gallery ? rail.galleryPanelWidth : queue ? rail.queuePanelWidth : rail.editorPanelWidth;
     // If the minimum panel width forces its right edge outward, retain that
     // extent. Rail retreat then reveals space on the left instead of undoing
     // the expansion. Explicit resizing can still choose a smaller extent.
     if (rail.panelOpen && rail.panelAmount == 1.f && !rail.galleryResizeActive &&
-        !processing && !Stack::Workspace::IsPreview())
+        !processing && !fixedProcessingPanel && !Stack::Workspace::IsPreview())
         preferredPanelWidth = std::max(preferredPanelWidth,
             std::min(640.f, 240.f + rail.visibleWidth / rail.scale));
     const float preferredRight = std::min(preferredPanelWidth * rail.scale,
         viewport->Size.x * .6f);
-    const float panelWidth = std::min(std::max(240.f * rail.scale, preferredRight - rail.visibleWidth), available * .6f);
+    const float desiredWidth = fixedProcessingPanel ? 300.f * rail.scale :
+        std::max(240.f * rail.scale, preferredRight - rail.visibleWidth);
+    const float panelWidth = std::min(desiredWidth, available * .6f);
     const float target = !processing && (rail.panelOpen || m_Editor->PickingMaskDestination()) ? 1.f : 0.f;
     if (rail.galleryResizeActive) rail.panelMotion.Reset(rail.panelAmount);
     else if (rail.panelAmount!=target || rail.panelMotion.Active())
@@ -210,15 +219,15 @@ void AppShell::RenderNavigationRail(bool openFileMenu, bool openSettings, bool o
     draw->AddRectFilled(ImVec2(rail.position.x,viewport->Pos.y),
         ImVec2(rail.position.x+drawnWidth,viewport->Pos.y+viewport->Size.y),ImGui::GetColorU32(railTint));
     const auto button = [&](const char* label, Stack::Navigation::Glyph glyph, bool selected, Stack::Animation::ControlMotion& motion, bool enabled = true) {
-        const bool clicked = Stack::Navigation::IconButton(label, glyph, selected, enabled, s, palette, motion);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) CancelProjectPillPreview();
-        return clicked;
+        return Stack::Navigation::IconButton(label, glyph, selected, enabled, s, palette, motion);
     };
     using Stack::Navigation::Glyph;
     // Both bars reserve this slot; the shared sibling owns the only hit target.
     ImGui::Dummy(ImVec2(targetSize, targetSize));
-    if (button("Stack menu", Glyph::Stack, false, rail.stackMenuMotion) || openFileMenu) {
-        CancelProjectPillPreview();
+    auto logoPalette = palette;
+    logoPalette.mutedText = ErrorLogoInk(palette.mutedText);
+    const bool logoClicked = Stack::Navigation::IconButton("Stack menu", Glyph::Stack, false, true, s, logoPalette, rail.stackMenuMotion);
+    if (logoClicked || openFileMenu) {
         ImGui::OpenPopup("GlobalFileMenu");
     }
     rail.menuOpen = ImGui::IsPopupOpen("GlobalFileMenu");
@@ -242,7 +251,6 @@ void AppShell::RenderNavigationRail(bool openFileMenu, bool openSettings, bool o
             : item.first == RawTab ? IsRaw(m_CurrentTabId) && !gallery : m_CurrentTabId == item.first;
         if (button(name, item.second, selected, item.first == Library ? rail.libraryMotion : rail.queueMotion, available)) {
             QueueRailNavigation(item.first);
-            CancelProjectPillPreview();
         }
     }
     ImGui::Dummy(ImVec2(0, 10.f * s));
@@ -253,7 +261,6 @@ void AppShell::RenderNavigationRail(bool openFileMenu, bool openSettings, bool o
     ImGui::SetCursorScreenPos(ImVec2(rail.position.x + 7.f * s,
         viewport->Pos.y + viewport->Size.y - 41.f * s));
     RenderActivityIndicator(targetSize, 32.f * s, openActivity);
-    if (ImGui::IsItemHovered()) CancelProjectPillPreview();
     m_WorkspaceCompositor.KeepChrome(draw);
     ImGui::End();
     ImGui::PopStyleVar(5);
@@ -262,17 +269,14 @@ void AppShell::RenderNavigationRail(bool openFileMenu, bool openSettings, bool o
 
 void AppShell::RenderLibraryViewSwitch() {
     auto& rail = m_NavigationRail;
-    if (m_CurrentTabId != Library && !(m_ActiveProjectWorkspace == m_GalleryWorkspaceId && IsRaw(m_CurrentTabId))) return;
-    const bool gallery = m_CurrentTabId != Library;
-    if (gallery) ImGui::PushFont(nullptr, 14.f * rail.scale);
-    const int view = Stack::LibraryUi::ViewSwitch(gallery, rail.libraryViewMotion,
-        CanSwitchProjectWorkspace(), gallery ? rail.scale : 0.f);
-    if (gallery) ImGui::PopFont();
-    if (view >= 0 && (view != 0) != gallery) {
-        rail.galleryView = view != 0;
+    if (m_CurrentTabId != Library) return;
+    const int view = Stack::LibraryUi::ViewSwitch(false, rail.libraryViewMotion,
+        CanSwitchProjectWorkspace(), 0.f);
+    if (view == 1) {
+        rail.galleryView = true;
         QueueRailNavigation(Library);
     }
-    ImGui::Dummy(ImVec2(0, (gallery ? 16.f : 10.f) * rail.scale));
+    ImGui::Dummy(ImVec2(0, 10.f * rail.scale));
 }
 
 void AppShell::RenderWorkspaceSectionPanel(int renderTab) {
@@ -287,8 +291,9 @@ void AppShell::RenderWorkspaceSectionPanel(int renderTab) {
     const bool graphMode = renderTab == Graph && !m_Editor->IsViewMode();
     m_Editor->SetGraphCatalogHost(graphMode ? rail.panelPosition : ImVec2(),
         graphMode ? rail.panelSize : ImVec2(), rail.panelOpen, rail.visiblePanelWidth);
+    const bool fixedProcessingPanel = renderTab != Queue && m_Editor->IsGalleryDenoiseProcessing();
     if ((rail.panelAmount == 1.f || rail.galleryResizeActive) &&
-        !Stack::Workspace::IsPreview()) {
+        !fixedProcessingPanel && !Stack::Workspace::IsPreview()) {
         const auto observeResize=[] { Stack::UiPerformance::Probe::Item(Stack::UiPerformance::Probe::Visual::PanelResize); };
         if (m_ActiveProjectWorkspace == m_GalleryWorkspaceId)
             Stack::Navigation::RenderGalleryNavigatorResize(m_NavigationRail,observeResize);
@@ -297,8 +302,7 @@ void AppShell::RenderWorkspaceSectionPanel(int renderTab) {
         if(rail.galleryResizeActive)Stack::UiPerformance::Probe::Accepted(Stack::UiPerformance::Probe::Visual::Panel);
     }
     if (IsRaw(renderTab) || (renderTab == Graph && m_Editor->IsViewMode())) {
-        m_Editor->RenderRawWorkspaceSectionPanel(rail.panelPosition, rail.panelSize, rail.visiblePanelWidth,
-            [this] { RenderLibraryViewSwitch(); });
+        m_Editor->RenderRawWorkspaceSectionPanel(rail.panelPosition, rail.panelSize, rail.visiblePanelWidth);
         return;
     }
     if (renderTab == Graph || (rail.visiblePanelWidth < 1.f && !rail.galleryResizeActive)) return;

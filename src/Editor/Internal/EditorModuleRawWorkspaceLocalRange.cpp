@@ -68,9 +68,10 @@ void RenderLocalRangeTargetSwatch(
         ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop | ImGuiColorEditFlags_NoAlpha,
         ImVec2(22.0f, 16.0f));
     if (ImGui::IsItemHovered()) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted(sourceLabel != nullptr ? sourceLabel : "Display-mapped color target");
-        ImGui::EndTooltip();
+        if (ImGui::BeginTooltip()) {
+            ImGui::TextUnformatted(sourceLabel != nullptr ? sourceLabel : "Display-mapped color target");
+            ImGui::EndTooltip();
+        }
     }
 }
 

@@ -264,7 +264,7 @@ bool StageFrames(
     bool requireExistingFamily,
     std::string& error,
     const std::function<bool()>& shouldCancel = {},
-    Stack::Project::ProjectCreationFailure* failure = nullptr) {
+    Stack::Project::ProjectCreationFailure* failure = nullptr, bool requireAllInputs = false) {
     if (!store || !transaction) {
         error = "The project store transaction is unavailable.";
         return false;
@@ -320,7 +320,7 @@ bool StageFrames(
             return false;
         }
         if (!setAssetIds.insert(asset.assetId).second) {
-            if (excludeIdenticalCopies) {
+            if (excludeIdenticalCopies && !requireAllInputs) {
                 nlohmann::json& exclusions =
                     sourceSet.settings["identicalCaptureExclusions"];
                 if (!exclusions.is_array()) exclusions = nlohmann::json::array();
@@ -959,7 +959,7 @@ Stack::Project::ProjectStoreOpenResult Stack::Project::CreateMultiFrameProject(
             sourceSet,
             sourcePaths,
             false,
-            error, request.shouldCancel, failure)) {
+            error, request.shouldCancel, failure, request.requireAllInputs)) {
         created.store->Abort(transaction);
         cleanupCreatedStore();
         return fail(error);
@@ -1045,6 +1045,29 @@ Stack::Project::ProjectStoreOpenResult Stack::Project::CreateMultiFrameProject(
     return created;
 }
 
+namespace {
+std::shared_ptr<EditorLoadedProjectData> MakeCreatedProjectLoad(
+    Stack::Project::ProjectStoreOpenResult created,const std::string& projectName) {
+    const auto path=created.store->StoragePath();
+    auto snapshot=std::move(created.snapshot);
+    auto loaded = std::make_shared<EditorLoadedProjectData>();
+    loaded->sourceState = ProjectSourceState::LazyAsset;
+    loaded->sourcePixels.clear();
+    loaded->width = 0;
+    loaded->height = 0;
+    loaded->channels = 4;
+    loaded->pipelineData = snapshot.pipelineData;
+    loaded->rawWorkspaceData = snapshot.rawWorkspaceData;
+    loaded->projectKind = StackBinaryFormat::kRawProjectKind;
+    loaded->projectName = projectName;
+    loaded->projectFileName = path.lexically_normal().string();
+    loaded->projectStore = created.store;
+    loaded->rawProjectSnapshot =
+        std::make_shared<RawProjectSnapshot>(std::move(snapshot));
+    return loaded;
+}
+}
+
 bool EditorModule::CreateMultiFrameRawProject(
     const std::filesystem::path& requestedPath,
     Stack::Project::ProjectStorageKind storageKind,
@@ -1064,24 +1087,45 @@ bool EditorModule::CreateMultiFrameRawProject(
     request.operationIntent=operationIntent; request.sources=sourcePaths;
     request.referenceFrameIndex=referenceFrameIndex;
     request.orientationOverrides=orientationOverrides;
+    if (m_Bracketing && m_Bracketing->galleryBackground && !m_Bracketing->awaitingProject.empty()) {
+        auto cancel = std::make_shared<std::atomic_bool>(false);
+        m_Bracketing->galleryImportCancel = cancel;
+        const std::weak_ptr<Stack::Editor::BracketingSession> owner = m_Bracketing;
+        request.requireAllInputs = true;
+        request.shouldCancel = [cancel]{ return cancel->load(); };
+        const auto root = m_Bracketing->gallerySourceRoot.empty()
+            ? sourcePaths.front().parent_path() : m_Bracketing->gallerySourceRoot;
+        // Linking originals still verifies each file and writes the project.
+        // Stage on this tab's task group and adopt the committed result on the UI thread.
+        const bool submitted = ProjectTasks().Submit("Preparing selected bracket project",
+            [this, owner, cancel, root, request=std::move(request)] {
+                std::string error;
+                std::shared_ptr<LoadedProjectData> loaded;
+                try {
+                    if (!*cancel && (Stack::RawWorkspace::IsMarkedCloset(root / "Closet") ||
+                            Stack::RawWorkspace::EnsureManagedFolders(root,&error))) {
+                        auto created=Stack::Project::CreateMultiFrameProject(request);
+                        if (created) loaded=MakeCreatedProjectLoad(std::move(created),request.projectName);
+                        else error=created.message;
+                    }
+                } catch (const std::exception& e) { error=e.what(); }
+                catch (...) { error="Could not prepare the selected bracket project."; }
+                if (*cancel) return;
+                ProjectTasks().PostToMain([this,owner,cancel,loaded=std::move(loaded),error=std::move(error)] {
+                    auto state=owner.lock();
+                    if (*cancel || !state || state!=m_Bracketing || state->boundDocument!=GetProjectDocumentId()) return;
+                    if (loaded && BeginDeferredLoadedProjectApply(loaded)) return;
+                    state->awaitingProject.clear();
+                    state->failed=true;
+                    state->status=error.empty()?"Could not open the prepared bracket project.":error;
+                    PostNotification(UiNotificationSeverity::Error,state->status,"gallery-bracket-prepare");
+                });
+            });
+        return Finish(errorMessage,submitted?std::string{}:"Could not schedule the selected bracket project.",submitted);
+    }
     auto created=Stack::Project::CreateMultiFrameProject(request);
     if(!created) return Finish(errorMessage,created.message,false);
-    const auto path=created.store->StoragePath();
-    auto snapshot=std::move(created.snapshot);
-    auto loaded = std::make_shared<LoadedProjectData>();
-    loaded->sourceState = ProjectSourceState::LazyAsset;
-    loaded->sourcePixels.clear();
-    loaded->width = 0;
-    loaded->height = 0;
-    loaded->channels = 4;
-    loaded->pipelineData = snapshot.pipelineData;
-    loaded->rawWorkspaceData = snapshot.rawWorkspaceData;
-    loaded->projectKind = StackBinaryFormat::kRawProjectKind;
-    loaded->projectName = projectName;
-    loaded->projectFileName = path.lexically_normal().string();
-    loaded->projectStore = created.store;
-    loaded->rawProjectSnapshot =
-        std::make_shared<RawProjectSnapshot>(snapshot);
+    auto loaded = MakeCreatedProjectLoad(std::move(created),projectName);
     if (!BeginDeferredLoadedProjectApply(std::move(loaded))) {
         return Finish(
             errorMessage,

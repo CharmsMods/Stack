@@ -729,25 +729,26 @@ void EditorModule::RenderRawEditAttributePasteDialog() {
             ImGui::GetWindowContentRegionMax().x - targetSummaryWidth));
     if (!m_GalleryCopyEditSelection) ImGui::TextDisabled("%s", targetSummary.c_str());
     if (ImGui::IsItemHovered() && targetCount > 0u) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Target Destinations:");
-        constexpr std::size_t kMaxTooltipTargets = 16u;
-        const std::size_t showCount = std::min(targetCount, kMaxTooltipTargets);
-        for (std::size_t i = 0; i < showCount; ++i) {
-            const auto& target = m_RawEditAttributePasteTargets[i];
-            ImGui::BulletText(
-                "%s  (%s)",
-                target.displayName.c_str(),
-                target.createProject
-                    ? "new project"
-                    : "independent copy");
+        if (ImGui::BeginTooltip()) {
+            ImGui::TextUnformatted("Target Destinations:");
+            constexpr std::size_t kMaxTooltipTargets = 16u;
+            const std::size_t showCount = std::min(targetCount, kMaxTooltipTargets);
+            for (std::size_t i = 0; i < showCount; ++i) {
+                const auto& target = m_RawEditAttributePasteTargets[i];
+                ImGui::BulletText(
+                    "%s  (%s)",
+                    target.displayName.c_str(),
+                    target.createProject
+                        ? "new project"
+                        : "independent copy");
+            }
+            if (targetCount > showCount) {
+                ImGui::TextDisabled(
+                    "+%llu more targets...",
+                    static_cast<unsigned long long>(targetCount - showCount));
+            }
+            ImGui::EndTooltip();
         }
-        if (targetCount > showCount) {
-            ImGui::TextDisabled(
-                "+%llu more targets...",
-                static_cast<unsigned long long>(targetCount - showCount));
-        }
-        ImGui::EndTooltip();
     }
 
     ImGui::Separator();

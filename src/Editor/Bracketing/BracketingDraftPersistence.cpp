@@ -125,12 +125,14 @@ bool EditorModule::CommitBracketingDraft(bool process,std::string* error) {
         SaveRawWorkspaceAppState();
     }
     if(ui.newProject) {
-        const auto root=m_RawWorkspace.workspaceRoot.empty()?ui.sources.front().path.parent_path():m_RawWorkspace.workspaceRoot;
+        const auto root=!ui.gallerySourceRoot.empty() ? ui.gallerySourceRoot :
+            m_RawWorkspace.workspaceRoot.empty()?ui.sources.front().path.parent_path():m_RawWorkspace.workspaceRoot;
         auto directory=Stack::RawWorkspace::BuildManagedLayout(root).projectsDirectory;
         std::string name=ui.projectName.empty()?"Bracket":std::filesystem::path(ui.projectName).filename().string();
         // Concurrent imports need independent paths before either writes its bundle.
-        const auto path=Stack::Project::ProjectIndex::BuildUniqueProjectPath(
-            directory,name,Stack::Project::GenerateStableUuid());
+        const auto projectId = Stack::Project::GenerateStableUuid();
+        const auto path=Stack::Project::ProjectIndex::BuildUniqueProjectPath(directory,
+            ui.galleryBackground ? name + "-" + projectId : name, projectId);
         std::vector<std::filesystem::path> paths;for(const auto& source:ui.sources)paths.push_back(source.path);
         // Use the normal project-replacement guard; never silently discard RAW edits.
         if(IsDirty()&&!m_RawWorkspaceReplacementAuthorized) {
@@ -140,7 +142,7 @@ bool EditorModule::CommitBracketingDraft(bool process,std::string* error) {
             return false;
         }
         std::string storageError;
-        if (!Stack::RawWorkspace::IsMarkedCloset(root / "Closet") &&
+        if (!ui.galleryBackground && !Stack::RawWorkspace::IsMarkedCloset(root / "Closet") &&
             !Stack::RawWorkspace::EnsureManagedFolders(root, &storageError)) return fail(storageError);
         ui.awaitingProject=path;
         if(!CreateMultiFrameRawProject(path,Stack::Project::ProjectStorageKind::WorkingFile,

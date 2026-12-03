@@ -1,3 +1,4 @@
+#include "Utils/HoverHints.h"
 #include "Startup/StartupUiTransition.h"
 #include "BurstEngine/ScratchDirectory.h"
 #include "Raw/GalleryTileCache.h"
@@ -1315,6 +1316,7 @@ AppShell::~AppShell() {
 }
 
 bool AppShell::Initialize(const std::string& title, int width, int height) {
+    InitializeErrorCenter();
     glfwSetErrorCallback(glfw_error_callback);
     
     if (!glfwInit())
@@ -1378,7 +1380,7 @@ bool AppShell::Initialize(const std::string& title, int width, int height) {
     static const std::string imguiIniPath = AppPaths::GetImGuiIniPath().u8string();
     io.IniFilename = imguiIniPath.c_str();
     Stack::Navigation::RegisterGalleryNavigatorSettings(m_NavigationRail);
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | Stack::Ui::NoHoverHints;
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;     
     io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;   
     if (m_UiPerformanceCapture) {
@@ -2028,26 +2030,31 @@ void AppShell::Run() {
         const unsigned hdrTarget = Stack::Hdr::BeginWindow(m_Window,display_w,display_h,true,
             !m_StartupRevealVisual.HasTransparentBackdrop());
         const ImVec4 clearColor = m_Appearance ? m_Appearance->GetClearColor() : ImVec4(0.1f, 0.1f, 0.1f, 1.0f);
-        {
+        auto* drawData = ImGui::GetDrawData();
+        const bool transparent = m_StartupRevealVisual.HasTransparentBackdrop();
+        // Every successful compositor path covers its draw-data extent. Keep a
+        // cleared border if the native surface grew after ImGui's frame began.
+        const bool clearBeforeCompose = transparent || !drawData ||
+            int(drawData->DisplaySize.x * drawData->FramebufferScale.x) != display_w ||
+            int(drawData->DisplaySize.y * drawData->FramebufferScale.y) != display_h;
+        const auto prepareDirectTarget = [&](bool clear) {
             Stack::UiPerformance::Span targetTiming(Stack::UiPerformance::Stage::FrameTarget);
-            // The shell owns the main-window presentation boundary. Subpasses
-            // receive their destination explicitly and need not query old state.
             glBindFramebuffer(GL_FRAMEBUFFER, hdrTarget);
+            glDrawBuffer(hdrTarget ? GL_COLOR_ATTACHMENT0 : GL_BACK);
             glUseProgram(0);
             glDisable(GL_SCISSOR_TEST);
             glViewport(0, 0, display_w, display_h);
-
-            if (m_StartupRevealVisual.HasTransparentBackdrop()) {
-                // GLFW's Windows transparent framebuffer is composited as premultiplied
-                // alpha. Transparent pixels therefore need zero RGB as well as zero
-                // alpha, otherwise the theme color leaks through as a full-window tint.
+            if (!clear) return;
+            if (transparent) {
+                // Windows' transparent framebuffer is composited as premultiplied alpha.
                 glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
             } else {
                 const auto targetColor=Stack::Hdr::Ui::TargetColor(clearColor,hdrTarget!=0);
                 glClearColor(targetColor.x,targetColor.y,targetColor.z,targetColor.w);
             }
             glClear(GL_COLOR_BUFFER_BIT);
-        }
+        };
+        if (clearBeforeCompose) prepareDirectTarget(true);
 
         // Rendering and main-thread completions can both replace a document.
         // Invalidate before the old retained frame can be cached under its new identity.
@@ -2058,7 +2065,6 @@ void AppShell::Run() {
             m_WorkspaceCompositor.ForgetProjectPreview(workspace->id);
             workspace->previewDocumentId = document;
             workspace->previewLoadGeneration = generation;
-            if (m_NavigationRail.previewProject == workspace->id) CancelProjectPillPreview();
         }
         }
         Stack::Renderer::WorkspaceCompositor::ProjectFrame projectFrame;
@@ -2081,7 +2087,6 @@ void AppShell::Run() {
             ActiveProjectLoadPhase() == LibraryToEditorProjectLoadPhase::None &&
             !m_Editor->IsWorkspaceTransitionPending() && !m_Editor->IsBracketingPresentationActive() &&
             !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
-            m_NavigationRail.previewAmount <= .001f &&
             (m_NavigationRail.panelAmount == 0.f || m_NavigationRail.panelAmount == 1.f) &&
             (m_NavigationRail.revealAmount == 0.f || m_NavigationRail.revealAmount == 1.f) &&
             (m_RawMaskToolbar.revealAmount == 0.f || m_RawMaskToolbar.revealAmount == 1.f);
@@ -2097,16 +2102,15 @@ void AppShell::Run() {
                 projectFrame.captureAllowed = false;
             }
         }
-        projectFrame.previewWorkspace = m_NavigationRail.previewProject;
-        projectFrame.previewRootView = m_NavigationRail.previewRootView;
-        projectFrame.previewAmount = m_NavigationRail.previewAmount;
         {
             Stack::Hdr::Ui::TargetScope drawTarget(hdrTarget!=0);
-            if (!m_WorkspaceCompositor.Render(ImGui::GetDrawData(), m_WorkspaceSwitcher, clearColor,
+            if (!m_WorkspaceCompositor.Render(drawData, m_WorkspaceSwitcher, clearColor,
                     &m_ToolSwitcher, m_Editor->GetRawLayerToolIndex(),
                     m_StartupRevealVisual.AllowsInput() && !m_CloseRequested ? m_ActiveProjectWorkspace : 0,
-                    m_PendingWorkspaceRetirement == m_ActiveProjectWorkspace, &projectFrame,hdrTarget,hdrTarget!=0))
-                ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+                    m_PendingWorkspaceRetirement == m_ActiveProjectWorkspace, &projectFrame,hdrTarget,hdrTarget!=0)) {
+                prepareDirectTarget(!clearBeforeCompose);
+                if (drawData) ImGui_ImplOpenGL3_RenderDrawData(drawData);
+            }
         }
 
         Stack::UiDiagnostics::CaptureNodeOpenIfDue(*m_Editor, *ImGui::GetDrawData());
@@ -2195,7 +2199,7 @@ void AppShell::Run() {
         uiTraceContext.panelOpen = m_NavigationRail.panelOpen;
         const auto animating = [](float amount) { return amount > 0.f && amount < 1.f; };
         uiTraceContext.transitioning = m_RootTabBodyFadeActive || m_WorkspaceSwitcher.Visible() ||
-            m_ToolSwitcher.Visible() || m_NavigationRail.previewAmount > .001f ||
+            m_ToolSwitcher.Visible() ||
             animating(m_NavigationRail.panelAmount) || animating(m_NavigationRail.revealAmount) ||
             animating(m_RawMaskToolbar.revealAmount);
         uiTraceContext.projects = m_ProjectWorkspaces.size();
@@ -2896,7 +2900,7 @@ void AppShell::RenderUI() {
     }
 
     const bool globalShortcutAllowed = m_StartupRevealVisual.AllowsInput() &&
-        !m_ToolSwitcher.Visible() && m_NavigationRail.previewAmount <= .001f &&
+        !m_ToolSwitcher.Visible() &&
         !io.WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     if (globalShortcutAllowed && io.KeyCtrl) {
         if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_S, false)) RequestFileMenuSaveAs();
@@ -2917,9 +2921,6 @@ void AppShell::RenderUI() {
         {viewport->Pos.x+viewport->Size.x,viewport->Pos.y+viewport->Size.y});
     const ImVec2 projectBodyPosition = m_NavigationRail.bodyPosition;
     const ImVec2 projectBodySize = m_NavigationRail.bodySize;
-    const bool pillPreview = m_NavigationRail.previewAmount > .001f;
-    Stack::Workspace::InputScope previewInput(pillPreview, false);
-    if (pillPreview) { ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha, 1.f); ImGui::BeginDisabled(); }
     const bool documentInputBlocked = bracketPresentation || m_Editor->IsWorkspaceTransitionPending() ||
         loadTransitionActive || m_RootTabBodyFadeActive;
     std::unique_ptr<Stack::Workspace::InputScope> documentInput;
@@ -3059,8 +3060,6 @@ void AppShell::RenderUI() {
     // after StackWorkingArea has restored its own ImGui stack snapshot.
     if (documentInputBlocked) ImGui::EndDisabled();
     documentInput.reset();
-    if (pillPreview) { ImGui::EndDisabled(); ImGui::PopStyleVar(); }
-    RenderProjectPreviewFallback();
     ImVec2 toolMin, toolMax;
     if (m_Editor->GetRawActiveControlBounds(toolMin, toolMax))
         m_WorkspaceCompositor.SetToolBlurBounds(toolMin, toolMax);

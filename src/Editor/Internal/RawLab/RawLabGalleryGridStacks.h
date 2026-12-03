@@ -4,6 +4,8 @@
 #include "RawLabGalleryScroll.h"
 #include "RawLabFilmstripSlots.h"
 
+#include "GalleryThrow.h"
+#include "GalleryGridMarquee.h"
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -20,6 +22,8 @@ public:
     // the existing workspace grouping model.
     std::array<std::vector<std::string>, 2> groups;
     std::vector<std::string> dragged;
+    GalleryThrow transfer;
+    GalleryGridMarquee marquee;
     std::string scope;
     // The same expansion interaction is used for originals and saved versions.
     // Project cover identities are not members of the original-image catalog.

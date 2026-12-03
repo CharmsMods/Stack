@@ -38,7 +38,29 @@ const Stack::RawWorkspace::SourceRecord* FindGallerySource(
 }
 }
 
-Stack::RawGalleryActions::Context EditorModule::CaptureRawGalleryActionContext(bool editControlsOnly) {
+bool EditorModule::QueueGalleryBurst(const std::vector<std::filesystem::path>& captures) {
+    if (!m_RawGalleryOpenSelectionHandler || captures.size() < 2 || Stack::Workspace::IsPreview()) return false;
+    if (GalleryFileOperationBusy()) {
+        PostNotification(UiNotificationSeverity::Error,
+            "A Gallery file operation is still running. Retry this selection after it finishes.", "gallery-processing-file-operation");
+        return false;
+    }
+    std::unordered_set<std::wstring> unique;
+    for (const auto& path : captures) {
+        auto key = Stack::RawWorkspace::GalleryProcessingSources::Key(path);
+        if (!path.is_absolute() || !Raw::RawLoader::IsRawPath(path.u8string()) || !unique.insert(std::move(key)).second) {
+            PostNotification(UiNotificationSeverity::Error,
+                "This merge needs distinct camera RAW originals. Review the selected files.", "gallery-bracket-inputs");
+            return false;
+        }
+    }
+    RawGalleryOpenSelection selection;
+    selection.bracketSources = captures;
+    m_RawGalleryOpenSelectionHandler(std::move(selection), true);
+    return true;
+}
+
+Stack::RawGalleryActions::Context EditorModule::CaptureRawGalleryActionContext(bool editControlsOnly, const std::vector<std::string>* explicitSources) {
     Stack::RawGalleryActions::Context context;
     context.workspaceRoot = m_RawWorkspace.workspaceRoot;
     context.catalogGeneration = m_RawWorkspaceScanGeneration;
@@ -50,15 +72,17 @@ Stack::RawGalleryActions::Context EditorModule::CaptureRawGalleryActionContext(b
         (GetProjectFileCommandContext().busy || IsBracketingPresentationActive());
     context.previewOnly = Stack::Workspace::IsPreview();
     context.aggregateView = m_RawWorkspace.allSourceFolders;
+    const auto& selectedSources = explicitSources ? *explicitSources : m_RawWorkspace.selectedSourceKeys;
+    const bool includeProjects = !explicitSources && !m_RawWorkspaceLabSelectedProjectPaths.empty();
     std::unordered_map<std::string, const Stack::RawWorkspace::SourceRecord*> sourcesByKey;
     std::unordered_map<std::string, const Stack::RawWorkspace::SourceRecord*> sourcesByFingerprint;
-    if (!editControlsOnly && (m_RawWorkspace.selectedSourceKeys.size() > 1u || !m_RawWorkspaceLabSelectedProjectPaths.empty())) {
+    if (!editControlsOnly && (selectedSources.size() > 1u || includeProjects)) {
         sourcesByKey.reserve(m_RawWorkspace.sources.size());
-        if (!m_RawWorkspaceLabSelectedProjectPaths.empty())
+        if (includeProjects)
             sourcesByFingerprint.reserve(m_RawWorkspace.sources.size());
         for (const auto& source : m_RawWorkspace.sources) {
             sourcesByKey.emplace(source.relativePathKey, &source);
-            if (!m_RawWorkspaceLabSelectedProjectPaths.empty() && !source.fingerprint.empty())
+            if (includeProjects && !source.fingerprint.empty())
                 sourcesByFingerprint.emplace(source.fingerprint, &source);
         }
     }
@@ -73,10 +97,10 @@ Stack::RawGalleryActions::Context EditorModule::CaptureRawGalleryActionContext(b
 #endif
         if (captureKeys.insert(std::move(key)).second) context.bracketSources.push_back(path);
     };
-    auto sourceBegin = m_RawWorkspace.selectedSourceKeys.begin();
-    auto sourceEnd = m_RawWorkspace.selectedSourceKeys.end();
+    auto sourceBegin = selectedSources.cbegin();
+    auto sourceEnd = selectedSources.cend();
     auto projectBegin = m_RawWorkspaceLabSelectedProjectPaths.begin();
-    auto projectEnd = m_RawWorkspaceLabSelectedProjectPaths.end();
+    auto projectEnd = explicitSources ? projectBegin : m_RawWorkspaceLabSelectedProjectPaths.end();
     if (editControlsOnly) {
         // These identities come from the same catalog as the selection. Avoid
         // filesystem canonicalization and full selection materialization while
@@ -285,9 +309,13 @@ bool EditorModule::ExecuteRawGalleryAction(Action action,
         RenderRawWorkspaceGalleryRevertPopup();
         return true;
     case Action::MoveToTrash: {
-        if (m_RawGalleryDeletionPending) return false;
+        if (GalleryFileOperationBusy()) return false;
         const auto document = GetProjectDocumentId();
         auto remove = [this, context, document] {
+            if (GalleryFileOperationBusy()) {
+                GetNotifier().Error("Finish the current file operation before moving photos to Trash.");
+                return;
+            }
             if (GetProjectDocumentId() != document || context.aggregateView != m_RawWorkspace.allSourceFolders ||
                 context.catalogGeneration != m_RawWorkspaceScanGeneration ||
                 !SameRoot(context.workspaceRoot, m_RawWorkspace.workspaceRoot)) {
@@ -314,11 +342,26 @@ bool EditorModule::ExecuteRawGalleryAction(Action action,
                 }
                 jobs.push_back({item.kind,{owner,item.path}});
             }
+            auto protectedPaths = m_RawGalleryNavigator.SnapshotProtectedPaths();
             m_RawGalleryDeletionPending = true;
             const auto activity = GetNotifier().BeginActivity("Moving " + std::to_string(jobs.size()) + " items to Closet Trash");
-            if (!ProjectTasks().Submit("Moving Gallery items to Trash",[this,context,document,activity,jobs=std::move(jobs),result=std::move(result),protectedProject]() mutable {
+            if (!ProjectTasks().Submit("Moving Gallery items to Trash",[this,context,document,activity,jobs=std::move(jobs),result=std::move(result),protectedProject,protectedPaths=std::move(protectedPaths)]() mutable {
                 std::map<std::pair<std::filesystem::path,Kind>,std::vector<std::filesystem::path>> batches;
-                for(const auto& job:jobs)batches[{job.second.first,job.first}].push_back(job.second.second);
+                try {
+                    auto guard = Stack::Editor::RawLabInternal::GalleryFilesystemBrowser::BuildProtectionGuard(std::move(protectedPaths));
+                    for (const auto& job : jobs) {
+                        const auto& path = job.second.second;
+                        if (job.first == Kind::Source && guard(path, false)) {
+                            result.errors.push_back("A project or active job uses " + path.filename().u8string() + ". The selected files were kept.");
+                            batches.clear();
+                            break;
+                        }
+                        batches[{job.second.first,job.first}].push_back(path);
+                    }
+                } catch (const std::exception& error) {
+                    batches.clear();
+                    result.errors.push_back(error.what());
+                }
                 for(const auto& [batch,paths]:batches) {
                     try {
                         auto moved=batch.second==Kind::Source ?

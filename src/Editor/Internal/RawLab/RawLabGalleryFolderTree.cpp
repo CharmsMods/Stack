@@ -94,9 +94,11 @@ void GalleryFolderTree::Prepare(const std::filesystem::path& workspace,
         const auto source = sourceFolders.find(project.referenceSourceKey);
         return source == sourceFolders.end() ? &root : source->second;
     };
-    for (const auto& project : all.projects)
+    for (const auto& project : all.projects) {
         if (RawWorkspace::GalleryProjectMatchesContentMode(project, RawWorkspace::GalleryContentMode::Projects))
             add(projectFolder(project), 1, 1);
+        if (project.denoiseProject) add(projectFolder(project), 3, 1);
+    }
     for (const auto& project : brackets) add(projectFolder(project), 2, 1);
     const auto format = [&](const auto& self, Folder& folder) -> void {
         for (std::size_t index = 0; index < folder.counts.size(); ++index)

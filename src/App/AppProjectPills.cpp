@@ -9,58 +9,6 @@
 #include <cmath>
 #include <string>
 
-void AppShell::CancelProjectPillPreview() {
-    auto& rail = m_NavigationRail;
-    rail.suppressedPreview = rail.hoveredProject;
-    rail.hoveredProject = rail.previewProject = 0;
-    rail.previewRootView = -1;
-    rail.previewAmount = 0.f;
-    rail.hoverStarted = 0;
-}
-
-void AppShell::UpdateProjectPillPreview(std::uint64_t hovered) {
-    auto& rail = m_NavigationRail;
-    // A pill activates on release, on the next shell tick. Keep its preview
-    // throughout the press so that activation can crossfade from what was seen.
-    if (hovered && hovered == rail.previewProject && CanSwitchProjectWorkspace() &&
-        ImGui::IsMouseDown(ImGuiMouseButton_Left) && !m_SettingsPopupOpen && !rail.menuOpen &&
-        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) return;
-    const bool blocked = !CanSwitchProjectWorkspace() || m_SettingsPopupOpen || rail.menuOpen ||
-        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) ||
-        ImGui::IsAnyMouseDown() || ImGui::IsAnyItemActive() ||
-        glfwGetWindowAttrib(m_Window, GLFW_FOCUSED) != GLFW_TRUE;
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-        rail.suppressedPreview = hovered;
-        hovered = 0;
-    }
-    if (hovered != rail.suppressedPreview && hovered != 0) rail.suppressedPreview = 0;
-    if (hovered == 0 && !ImGui::IsKeyPressed(ImGuiKey_Escape, false)) rail.suppressedPreview = 0;
-    if (blocked || hovered == rail.suppressedPreview || hovered == m_ActiveProjectWorkspace) hovered = 0;
-    if (rail.hoveredProject != hovered) {
-        rail.hoveredProject = hovered;
-        rail.hoverStarted = ImGui::GetTime();
-    }
-    const auto* workspace = hovered ? FindProjectWorkspace(hovered) : nullptr;
-    const bool ready = workspace && ImGui::GetTime() - rail.hoverStarted >= .065;
-    if (ready && rail.previewProject != hovered) {
-        rail.previewProject = hovered;
-        rail.previewRootView = workspace->rootTab;
-        if (!workspace->editor->IsAutoBracketWorkspace() &&
-            (rail.previewRootView == static_cast<int>(Stack::Workspace::Id::Queue) ||
-             rail.previewRootView == static_cast<int>(Stack::Workspace::Id::Library)))
-            rail.previewRootView = static_cast<int>(Stack::Workspace::Id::Graph);
-    }
-    const bool showing = ready && rail.previewProject == hovered;
-    const float target = showing ? 1.f : 0.f;
-    if (Stack::Notifications::SystemReducedMotion()) rail.previewAmount = target;
-    else Stack::Header::Approach(rail.previewAmount, target, 42.f);
-    if (blocked) rail.previewAmount = 0.f;
-    if (rail.previewAmount <= .001f && !showing) {
-        rail.previewProject = 0;
-        rail.previewRootView = -1;
-    }
-}
-
 void AppShell::RenderProjectPills(const ImVec2& position, const ImVec2& size) {
     auto& rail = m_NavigationRail;
     rail.projectMenuOpen = false;
@@ -73,12 +21,9 @@ void AppShell::RenderProjectPills(const ImVec2& position, const ImVec2& size) {
     if (!visible) {
         ImGui::EndChild();
         ImGui::PopStyleVar(3);
-        UpdateProjectPillPreview(0);
         return;
     }
     const bool enabled = CanSwitchProjectWorkspace();
-    std::uint64_t hovered = 0;
-    bool activationQueued = false;
     ImGui::BeginDisabled(!enabled);
     for (const auto& workspace : m_ProjectWorkspaces) {
         if (workspace->id == m_GalleryWorkspaceId ||
@@ -123,19 +68,15 @@ void AppShell::RenderProjectPills(const ImVec2& position, const ImVec2& size) {
         const bool clicked = ImGui::InvisibleButton("##ProjectPill",
             ImVec2(size.x - 4.f * rail.scale, rowHeight), ImGuiButtonFlags_EnableNav);
         const bool over = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
-        // Preview follows pointer hover only. Navigation focus can persist
-        // after opening a document, which would otherwise keep its input blocked.
-        if (over) hovered = id;
         if (clicked) {
             QueueWorkspaceTabAction(WorkspaceTabAction::Select, id);
-            activationQueued = true;
         }
         const bool middleClose = enabled && ImGui::IsMouseClicked(ImGuiMouseButton_Middle) &&
             ImGui::GetTopMostPopupModal() == nullptr &&
             ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup | ImGuiHoveredFlags_NoNavOverride);
         if (middleClose) {
             ImGui::ClosePopupsOverWindow(ImGui::GetCurrentWindow(), false);
-            CancelProjectPillPreview(); QueueWorkspaceTabAction(WorkspaceTabAction::Close, id); hovered = 0;
+            QueueWorkspaceTabAction(WorkspaceTabAction::Close, id);
         }
         const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
         auto* draw = ImGui::GetWindowDrawList();
@@ -158,21 +99,32 @@ void AppShell::RenderProjectPills(const ImVec2& position, const ImVec2& size) {
                 const ImVec2 extent(sourceWidth*fit,sourceHeight*fit);
                 const ImVec2 destination((min.x+max.x-extent.x)*.5f,(min.y+max.y-extent.y)*.5f);
                 const ImRect flying(mix(origin.minimum,destination),mix(origin.maximum,{destination.x+extent.x,destination.y+extent.y}));
+                for(int i=int(origin.trailing.size());i-->0;) {
+                    if(const auto& layer=origin.trailing[i]) {
+                        const float offset=(i+1)*4.f*rail.scale*(1.f-ease);
+                        auto* foreground=ImGui::GetForegroundDrawList();
+                        foreground->AddImageRounded((ImTextureID)(intptr_t)layer->texture,
+                            {flying.Min.x+offset,flying.Min.y-offset},{flying.Max.x+offset,flying.Max.y-offset},
+                            origin.uvMinimum,origin.uvMaximum,ImGui::GetColorU32(ImVec4(1,1,1,1.f-ease)),3.f*rail.scale);
+                    }
+                }
                 if (origin.thumbnail)
                     ImGui::GetForegroundDrawList()->AddImageRounded((ImTextureID)(intptr_t)origin.thumbnail->texture,
                         flying.Min,flying.Max,origin.uvMinimum,origin.uvMaximum,IM_COL32_WHITE,3.f*rail.scale);
-                if(workspace->galleryOpening || editor.IsGalleryBracketProcessing())
+                if(workspace->galleryOpening || workspace->galleryWaitingForAdmission || workspace->galleryWork)
                     Stack::Navigation::GalleryNavigationTransition::DrawLoader(*ImGui::GetForegroundDrawList(),flying,1.f,reduced);
             }
-            if(t>=1.f) workspace->galleryArrivalPending=false;
+            if (t >= 1.f) {
+                workspace->galleryArrivalPending = false;
+                workspace->galleryOrigin.trailing = {};
+            }
         }
         if (ImGui::IsItemVisible() && !workspace->galleryArrivalPending && !ImGui::IsItemClicked(ImGuiMouseButton_Middle))
             Stack::Navigation::DrawProjectEntry(draw,min,max,rail.scale,texture,width,height,
                 automatic ? "Auto" : name,selected,dirty);
-        if (ImGui::IsItemVisible() && !workspace->galleryArrivalPending && (workspace->galleryOpening || editor.IsGalleryBracketProcessing())) {
+        if (ImGui::IsItemVisible() && !workspace->galleryArrivalPending && (workspace->galleryOpening || workspace->galleryWaitingForAdmission || workspace->galleryWork)) {
             Stack::Navigation::GalleryNavigationTransition::DrawLoader(*draw,{min,max},1.f,Stack::Notifications::SystemReducedMotion());
         }
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s",name);
         // Resolve command status only while this particular menu is open.
         const bool menuOpen=ImGui::IsPopupOpen("ProjectActions");
         const auto fileContext=menuOpen?editor.GetProjectFileCommandContext():EditorModule::ProjectFileCommandContext{};
@@ -194,25 +146,4 @@ void AppShell::RenderProjectPills(const ImVec2& position, const ImVec2& size) {
     m_WorkspaceCompositor.KeepChrome(ImGui::GetWindowDrawList());
     ImGui::EndChild();
     ImGui::PopStyleVar(3);
-    if (!activationQueued) UpdateProjectPillPreview(hovered);
-}
-
-void AppShell::RenderProjectPreviewFallback() {
-    const auto& rail = m_NavigationRail;
-    if (!rail.previewProject || rail.previewAmount <= .001f ||
-        m_WorkspaceCompositor.HasProjectPreview(rail.previewProject, rail.previewRootView)) return;
-    const auto* workspace = FindProjectWorkspace(rail.previewProject);
-    if (!workspace) return;
-    auto* viewport = ImGui::GetMainViewport();
-    auto* draw = ImGui::GetForegroundDrawList(viewport);
-    ImVec4 fill = m_Editor ? m_Editor->GetWorkspaceBaseColor() : ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
-    fill.w = rail.previewAmount;
-    draw->AddRectFilled(rail.panelPosition,
-        ImVec2(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y), ImGui::GetColorU32(fill));
-    ImVec4 ink = ImGui::GetStyleColorVec4(ImGuiCol_Text); ink.w *= rail.previewAmount;
-    const std::string name = workspace->editor->GetCurrentProjectName();
-    draw->AddText(ImVec2(rail.bodyPosition.x + 28.f, rail.bodyPosition.y + 28.f),
-        ImGui::GetColorU32(ink), name.empty() ? "Untitled project" : name.c_str());
-    draw->AddText(ImVec2(rail.bodyPosition.x + 28.f, rail.bodyPosition.y + 58.f),
-        ImGui::GetColorU32(ink), "No recent view available. Click the pill to open this workspace.");
 }

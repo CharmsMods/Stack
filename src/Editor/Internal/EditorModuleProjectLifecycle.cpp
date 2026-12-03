@@ -313,6 +313,9 @@ bool EditorModule::CloseActiveRawWorkspaceProject(bool discardUnsavedChanges) {
 
 void EditorModule::SetNotificationScope(Stack::Notifications::Notifier notifier) {
     m_Notifier = std::move(notifier);
+    m_RawGalleryNavigator.SetFileErrorReporter([scope = m_Notifier](const std::string& message) {
+        scope.Error(message, "Explorer");
+    });
     ProjectTasks().SetActivityOwner(m_Notifier.GetOwner().id, m_Notifier.GetOwner().generation);
 }
 
@@ -1700,13 +1703,15 @@ bool EditorModule::EnsureRawWorkspaceProjectForSelectedRecipeEdit(
     m_Project->rawSourceKey = selectedSource->relativePathKey;
     m_Project->rawPipelineActive = true;
     m_RawWorkspaceStaleRenderStatusText.clear();
-    m_Project->storePath = targetProjectPath;
+    const bool denoiseProject = IsUnifiedProjectStoreActive() &&
+        m_Project->rawLayers.State().denoiseEditor != Stack::Project::DenoiseEditor::None;
+    if (!denoiseProject) m_Project->storePath = targetProjectPath;
     m_Project->rawRecipe = Stack::RawRecipe::BuildWorkspaceSourceRecipe(resolvedRecipe);
     m_Project->rawMode = targetMode;
     if (m_Project->rawMode == Stack::RawWorkspace::RawProjectMode::UnifiedLayers) {
         m_Project->managedRaw = {};
     }
-    SetCurrentProjectName(selectedSource->stem.empty() ? selectedSource->fileName : selectedSource->stem);
+    if (!denoiseProject) SetCurrentProjectName(selectedSource->stem.empty() ? selectedSource->fileName : selectedSource->stem);
     SetCurrentProjectFileName(m_Project->storePath.string());
     if (Stack::RawWorkspace::SourceRecord* mutableSource =
             FindRawWorkspaceSourceByKey(selectedSource->relativePathKey)) {

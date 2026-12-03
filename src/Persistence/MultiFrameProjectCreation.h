@@ -18,6 +18,7 @@ struct MultiFrameProjectCreation {
     std::map<int, int> orientationOverrides;
     std::function<bool()> shouldCancel;
     bool resumeEmptyProject = false;
+    bool requireAllInputs = false;
 };
 
 enum class ProjectCreationFailure { Input, Storage };

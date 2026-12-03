@@ -19,8 +19,8 @@ struct GalleryFolderTree {
         std::map<std::string, Folder> children;
         std::string key, label, fullPath;
         Folder* parent = nullptr;
-        std::array<std::size_t, 3> counts{};
-        std::array<std::string, 3> countLabels;
+        std::array<std::size_t, 4> counts{};
+        std::array<std::string, 4> countLabels;
         bool expanded = true;
     };
     Folder root;

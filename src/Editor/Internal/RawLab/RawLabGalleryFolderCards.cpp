@@ -393,7 +393,6 @@ GalleryFolderCards::Action GalleryFolderCards::Render(
                 action.folderBounds={origin,{origin.x+width,origin.y+168*unit}};
             }
             const bool openHovered = ImGui::IsItemHovered();
-            if (openHovered && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Open all images in %s", folder.root.u8string().c_str());
             const auto mouse = ImGui::GetMousePos();
             const bool aroundFolder = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImRect(ImVec2(origin.x - 20 * unit, rowY), ImVec2(origin.x + width + 25 * unit, origin.y + 176 * unit)).Contains(mouse);
             const float target = motion.expanded ? 1.f : bodyHovered || bodyFocused ? .30f : .16f;

@@ -20,6 +20,7 @@ bool HardAlignmentRejection(std::uint16_t bits) {
 }
 
 BracketingSession::~BracketingSession() {
+    if (galleryImportCancel) *galleryImportCancel = true;
     if(reviewJob)reviewJob->canceled=true;
     if(reviewTexture)glDeleteTextures(1,&reviewTexture);
     activityNotifier.CancelActivity(activity, "The bracket session closed before result delivery.");

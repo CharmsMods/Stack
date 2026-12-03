@@ -26,6 +26,7 @@
 #include "Async/UiInteraction.h"
 #include "UiFrameBudget.h"
 #include "ProjectWorkspace.h"
+#include "GalleryJobAdmission.h"
 #include "Renderer/WorkspaceCompositor.h"
 #include <chrono>
 #include <cstdint>
@@ -38,6 +39,8 @@
 
 struct GLFWwindow;
 struct UiPerformanceCapture;
+
+namespace Stack::Notifications { class ErrorCenter; }
 
 class AppShell {
 public:
@@ -94,9 +97,6 @@ private:
     void RenderLibraryViewSwitch();
     void RenderWorkspaceSectionPanel(int renderTab);
     void RenderProjectPills(const ImVec2& position, const ImVec2& size);
-    void UpdateProjectPillPreview(std::uint64_t hovered);
-    void RenderProjectPreviewFallback();
-    void CancelProjectPillPreview();
     Stack::Navigation::RailState m_NavigationRail;
     Async::UiInteraction::Lease m_UiInteraction;
     Stack::App::UiFrameBudget m_UiFrameBudget;
@@ -146,7 +146,8 @@ private:
     std::shared_ptr<Stack::Navigation::GalleryNavigationTransition> m_GalleryNavigationMotion =
         std::make_shared<Stack::Navigation::GalleryNavigationTransition>();
     struct GalleryTabOpen {
-        enum class Kind { Source, Project, Bracket } kind = Kind::Source;
+        enum class Kind { Source, Project, Bracket, Denoise } kind = Kind::Source;
+        std::string denoiseModel;
         std::filesystem::path path;
         std::filesystem::path sourceWorkspaceRoot;
         std::vector<std::filesystem::path> bracketSources;
@@ -155,7 +156,9 @@ private:
         std::uint64_t navigationGeneration=0;
         Stack::Renderer::GalleryTransitionOrigin transitionOrigin;
         std::optional<std::weak_ptr<int>> bracketYield;
+        std::shared_ptr<Stack::App::GalleryWork> processing;
     };
+    Stack::App::GalleryJobAdmission m_GalleryJobAdmission;
     std::deque<GalleryTabOpen> m_GalleryTabOpenQueue;
     std::optional<GalleryTabOpen> m_PendingGalleryTabOpen;
     std::deque<GalleryTabOpen> m_BackgroundGalleryTabOpens;
@@ -215,6 +218,9 @@ private:
     void OnFramePresented();
     void RenderLibraryLoadTransitionDiagnostics();
     void TraceLibraryLoadTransition(ProjectWorkspace& workspace, const std::string& event);
+    void InitializeErrorCenter();
+    void OpenErrorCenter();
+    ImVec4 ErrorLogoInk(ImVec4 normal);
     void UpdateNotifications();
     void BindWorkspaceNotifications(ProjectWorkspace& workspace);
     Stack::Notifications::PresentationContext NotificationContext();
@@ -375,6 +381,7 @@ private:
     char m_SaveNameBuffer[256] = {};
     std::shared_ptr<Stack::Notifications::NotificationStore> m_NotificationStore =
         std::make_shared<Stack::Notifications::NotificationStore>();
+    std::shared_ptr<Stack::Notifications::ErrorCenter> m_ErrorCenter;
     Stack::Notifications::Notifier m_AppNotifier;
     Stack::Notifications::Presenter m_NotificationPresenter;
     struct LiveActivity {

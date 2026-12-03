@@ -14,7 +14,6 @@
 namespace {
 using Action = Stack::RawGalleryActions::Action;
 using SortMode = Stack::RawWorkspace::RawGalleryFilmstripSortMode;
-using Stack::Editor::RawLabInternal::LabTooltip;
 namespace Ui = Stack::LibraryUi;
 }
 
@@ -42,9 +41,12 @@ void EditorModule::SetRawGalleryGridView(bool grid) {
     }
     m_RawWorkspaceLabUi.galleryWorkspaceGrid = grid;
     if (grid) m_RawWorkspaceGalleryDisplayMode = Stack::RawWorkspace::GalleryDisplayMode::Grid;
+    if (m_PermanentGalleryWorkspace) QueueRawWorkspaceAppStateSave();
 }
 
 bool EditorModule::RenderRawWorkspaceGalleryActionBar(bool nativeWindow) {
+    // The permanent Gallery exposes actions only while a source selection is dragged.
+    if(m_PermanentGalleryWorkspace)return false;
     const auto count = m_RawWorkspace.selectedSourceKeys.size() + m_RawWorkspaceLabSelectedProjectPaths.size();
     // Queue eligibility needs only selection and the connected service. Resolve
     // full action targets only on a click; do not rebuild indexes on every draw.
@@ -64,21 +66,13 @@ bool EditorModule::RenderRawWorkspaceGalleryActionBar(bool nativeWindow) {
     ImGui::BeginChild("SelectionActions", ImVec2(0, (ImGui::GetFrameHeight() + 12.f * unit) * amount),
         ImGuiChildFlags_AlwaysUseWindowPadding,
         ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    if (canQueue || canCreate) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%zu selected", count);
-        if (canCreate) {
-            ImGui::SameLine();
-            if (Ui::TextButton("Bracket"))
-                ExecuteRawGalleryAction(Action::CreateCaptureSet, CaptureRawGalleryActionContext());
-        }
-    }
+    if (canCreate && Ui::TextButton("Bracket"))
+        ExecuteRawGalleryAction(Action::CreateCaptureSet, CaptureRawGalleryActionContext());
     if (canQueue) {
         const float queueWidth = ImGui::CalcTextSize("Queue").x + ImGui::GetStyle().FramePadding.x * 2.f;
-        ImGui::SameLine();
+        if (canCreate) ImGui::SameLine();
         ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - queueWidth));
         if (Ui::TextButton("Queue")) ExecuteRawGalleryAction(Action::AddToQueue, CaptureRawGalleryActionContext());
-        LabTooltip("Add the selected images and projects to Queue");
     }
     ImGui::EndChild();
     ImGui::PopStyleVar(3);
@@ -120,8 +114,6 @@ void EditorModule::RenderRawGallerySidebarControls(bool nativeWindow) {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * scale, 12 * scale));
     }
     if (requested == FooterAction::Sort || (!navigator && Ui::IconButton("Sort", Ui::Icon::Sort, false, canSort || canChooseScope))) ImGui::OpenPopup("Sort");
-    if (!navigator && !canSort) LabTooltip("Open a folder and switch to original images to sort them.",
-        ImGuiHoveredFlags_AllowWhenDisabled);
     const auto workSize = ImGui::GetWindowViewport()->WorkSize;
     const float optionsWidth = std::max(1.f, std::min(290.f * unit, workSize.x - 24.f * unit));
     ImGui::SetNextWindowSizeConstraints(ImVec2(optionsWidth, 0),
@@ -199,7 +191,6 @@ void EditorModule::RenderRawGallerySidebarControls(bool nativeWindow) {
                     m_RawWorkspaceLabCollapsedGalleryGroups.erase("date:"+section.dateKey);
                     ImGui::CloseCurrentPopup();
                 }
-                if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",section.dateDetail.c_str());
                 ImGui::PopID();
             }
             ImGui::EndMenu();
@@ -254,6 +245,14 @@ void EditorModule::RenderRawGallerySidebarControls(bool nativeWindow) {
     }
     if (requested == FooterAction::More || (!navigator && Ui::IconButton("More", Ui::Icon::More))) ImGui::OpenPopup("More");
     if (ImGui::BeginPopup("More")) {
+        if (navigator && ImGui::MenuItem("Saved projects", nullptr,
+                m_RawWorkspaceGalleryContentMode == Stack::RawWorkspace::GalleryContentMode::Projects)) {
+            m_RawWorkspace.selectedSourceKeys.clear();
+            m_RawWorkspaceLabSelectedProjectPaths.clear();
+            m_RawWorkspaceGalleryContentMode = Stack::RawWorkspace::GalleryContentMode::Projects;
+            InvalidateRawWorkspaceGalleryPresentation(false);
+            SaveRawWorkspaceAppState();
+        }
         RenderAutoBracketControls(true);
         ImGui::Separator();
         RenderRawWorkspaceGalleryFileMenu(false);
@@ -310,7 +309,6 @@ void EditorModule::RenderRawGalleryPropertyActions(const Stack::RawWorkspace::So
         const auto availability = Stack::RawGalleryActions::GetAvailability(context, action);
         if (Ui::TextButton(label, availability.enabled, fullWidth ? ImVec2(-1, 0) : ImVec2()))
             ExecuteRawGalleryAction(action, context);
-        if (!availability.enabled) LabTooltip(availability.reason.c_str(), ImGuiHoveredFlags_AllowWhenDisabled);
     };
     if (selected) {
         const bool showCopy = m_RawWorkspaceGalleryContentMode != Stack::RawWorkspace::GalleryContentMode::Gallery &&

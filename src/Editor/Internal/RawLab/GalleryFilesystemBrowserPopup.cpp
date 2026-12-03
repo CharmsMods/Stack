@@ -39,6 +39,8 @@ void GalleryFilesystemView::OpenView(const std::filesystem::path& current, const
     state_->searchIndex=std::move(index);
     if(searchWake_)state_->searchIndex->SetWake(searchWake_);
     state_->Navigate(current);
+    popupAmount_=0.f;
+    popupMotion_.Reset(0.f);
     openRequested_=true;
 }
 
@@ -81,11 +83,15 @@ GalleryFilesystemView::Action GalleryFilesystemView::RenderPopup(ImVec2 monitorW
         if (!state_->previewNodes.empty()) state_->ReleasePreviews();
         return changed;
     }
-    const auto* viewport=ImGui::GetMainViewport();
+    auto* viewport=ImGui::GetMainViewport();
+    // Both clients can use their actual Browse icon. Other pickers retain their existing presentation.
+    const bool animateFromBrowse=state_->foldersOnly || browseAnchor.x!=0.f || browseAnchor.y!=0.f;
     const float unit=ImGui::GetFontSize()/14.f;
     ImVec2 available=viewport->WorkSize, center=viewport->GetWorkCenter();
     float share=.75f;
-    if(state_->foldersOnly) {
+    if(animateFromBrowse) {
+        if (monitorWorkSize.x<=0.f || monitorWorkSize.y<=0.f)
+            monitorWorkSize=ImGui::GetViewportPlatformMonitor(viewport)->WorkSize;
         // Leave the host's native caption available at every size.
         const float top=std::clamp(ImGui::GetWindowPos().y-viewport->WorkPos.y,0.f,available.y);
         available.y-=top;
@@ -104,13 +110,13 @@ GalleryFilesystemView::Action GalleryFilesystemView::RenderPopup(ImVec2 monitorW
     if(ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar |
             ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar)) {
         auto& s=*state_;
-        if(s.foldersOnly) {
+        if(animateFromBrowse) {
             const float target=s.closeRequested ? 0.f : 1.f;
             if(popupAmount_!=target || popupMotion_.Active())
                 popupMotion_.Update(popupAmount_,target,s.closeRequested ? .18f : .24f,
                     ImGui::GetTime(),ImGui::GetFrameCount(),LibraryUi::ReducedMotion());
         }
-        const bool transitioning=s.foldersOnly && (popupAmount_<1.f || s.closeRequested);
+        const bool transitioning=animateFromBrowse && (popupAmount_<1.f || s.closeRequested);
         ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha,1.f);
         ImGui::BeginDisabled(transitioning);
         s.escapeConsumed = false;
@@ -144,7 +150,7 @@ GalleryFilesystemView::Action GalleryFilesystemView::RenderPopup(ImVec2 monitorW
         if(focusAfterOpen)s.focusSearch=false;
         const auto navigate=Render(s.current);
         if(focusAfterOpen)s.focusSearch=true;
-        RenderFileDialogs();
+        if (!transitioning) RenderFileDialogs();
         if(navigate && State::Key(*navigate)!=s.currentKey) {
             const bool outward=!s.current.empty() && *navigate==s.current.parent_path();
             s.returnFolder=outward?s.currentKey:std::wstring{};s.locateReturn=outward;
@@ -185,7 +191,7 @@ GalleryFilesystemView::Action GalleryFilesystemView::RenderPopup(ImVec2 monitorW
             if(browseAnchor.x==0.f && browseAnchor.y==0.f) browseAnchor=viewport->WorkPos;
             TransformPicker(ImGui::GetCurrentWindow(),browseAnchor,popupAmount_);
         }
-        if(s.closeRequested && !FileOperationBusy() && (!s.foldersOnly || popupAmount_==0.f)) {
+        if(s.closeRequested && !FileOperationBusy() && (!animateFromBrowse || popupAmount_==0.f)) {
             ImGui::CloseCurrentPopup();
             if(s.foldersOnly)HideNavigator();
             else {

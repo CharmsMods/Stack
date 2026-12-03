@@ -124,13 +124,14 @@ endif()
 FetchContent_GetProperties(imgui)
 include(cmake/StackGlfwMonitorCache.cmake)
 include(cmake/StackImGuiWindowColor.cmake)
+include(cmake/StackImGuiHoverHints.cmake)
 add_library(imgui_base STATIC
-    ${imgui_SOURCE_DIR}/imgui.cpp
+    "${STACK_IMGUI_SOURCE}"
     ${imgui_SOURCE_DIR}/imgui_draw.cpp
     ${imgui_SOURCE_DIR}/imgui_tables.cpp
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
 )
-target_include_directories(imgui_base PUBLIC "${imgui_SOURCE_DIR}")
+target_include_directories(imgui_base PUBLIC "${imgui_SOURCE_DIR}" PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 add_library(imgui_core STATIC
     ${STACK_GLFW_BACKEND_SOURCE}
     ${STACK_OPENGL_BACKEND_SOURCE}

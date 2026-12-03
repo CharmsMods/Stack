@@ -128,7 +128,6 @@ void AppShell::TickToolSwitcher() {
         if (m_Editor->FinishWorkspaceInteraction()) {
             Stack::Workspace::CloseOrdinaryPopups();
             ImGui::ClearActiveID();
-            CancelProjectPillPreview();
             m_SettingsPopupOpen = false;
             m_SettingsPopupOpenedAt = 0;
             ReleaseLockedScrubCursor(false);

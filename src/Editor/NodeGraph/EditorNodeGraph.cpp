@@ -5,6 +5,7 @@
 #include "Editor/NodeGraph/Model/EditorNodeGraphLookupCache.h"
 #include "Editor/NodeGraph/SocketPresentation.h"
 #include "UnifiedNodeDefinitionRegistry.h"
+#include "Project/RawLayerStack.h"
 
 #include <algorithm>
 #include <cmath>
@@ -832,6 +833,11 @@ std::vector<SocketDefinition> Graph::GetSockets(const Node& node, bool visibleOn
         for (const auto& output : node.channelOutputs) sockets.push_back(ChannelOutputSocket(node.id,output));
         for (SocketDefinition& socket : sockets) {
             SocketPresentation::NormalizeSocketDefinition(node.kind, socket);
+            if (node.rawLayerOwnerId == Stack::Project::kRawPreparedSourceGraph && socket.type == SocketType::Image) {
+                socket.label = "RGB";
+                socket.logicalType = Stack::NodeMath::LogicalValueType::ColorImage;
+                socket.semanticRoleKey = "denoise-rgb";
+            }
         }
         if (visibleOnly) sockets.erase(std::remove_if(sockets.begin(),sockets.end(),[&](const auto& socket) {
             if (node.kind == NodeKind::MaskGenerator && node.rawCoverage.value("canvas",std::string{}) == "project")

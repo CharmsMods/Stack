@@ -1,5 +1,6 @@
 #include "App/UiPerformanceProbe.h"
 #include "RawLabGalleryNavigator.h"
+#include <algorithm>
 namespace Stack::Editor::RawLabInternal {
 namespace {
 void Observe(GalleryPanelControl control) {
@@ -16,18 +17,25 @@ GalleryNavigatorAction GalleryNavigator::Render(GalleryFolderTree& tree, RawWork
     const std::optional<std::string>& filter, ImVec4 surface, const std::function<void()>& footer,
     std::uint64_t fileTypes) {
     const auto* folder = filter ? tree.Find(*filter) : &tree.root;
+    using Mode = RawWorkspace::GalleryContentMode;
+    constexpr std::array modes{Mode::Gallery, Mode::Bracket, Mode::Denoise, Mode::BracketsAndDenoise};
+    constexpr std::array<unsigned,3> counters{0,2,3};
     std::array<const char*,3> counts{};
     if (!tree.workspaceRoot.empty())
-        for (unsigned i=0;i<counts.size();++i) counts[i]=folder ? folder->countLabels[i].c_str() : "0";
-    const auto panel=RenderPanel(static_cast<int>(category),7,counts,surface,fileTypes,footer,Observe);
+        for (unsigned i=0;i<counts.size();++i) counts[i]=folder ? folder->countLabels[counters[i]].c_str() : "0";
+    const auto current = std::find(modes.begin(), modes.end(), category);
+    const auto panel=RenderPanel(current==modes.end() ? -1 : static_cast<int>(current-modes.begin()),
+        7,counts,surface,fileTypes,footer,Observe,true);
     GalleryNavigatorAction result;
-    if (panel.category>=0) result.category=static_cast<RawWorkspace::GalleryContentMode>(panel.category);
+    if (panel.category>=0) result.category=modes[panel.category];
     result.fileTypes=panel.fileTypes;
     result.browseMinimum=panel.browseMinimum;
     result.browseMaximum=panel.browseMaximum;
     if(panel.browse) m_Filesystem.Open(filter && !tree.allSourceFolders ?
         tree.workspaceRoot/std::filesystem::u8path(*filter) : tree.workspaceRoot);
-    auto browser=m_Filesystem.RenderPopup();
+    const ImVec2 anchor{(panel.browseMinimum.x+panel.browseMaximum.x)*.5f,
+        (panel.browseMinimum.y+panel.browseMaximum.y)*.5f};
+    auto browser=m_Filesystem.RenderPopup({},anchor);
     result.fileChanges=std::move(browser.changes);
     result.openPath=browser.folder;result.openImage=browser.image;
     return result;

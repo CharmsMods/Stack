@@ -90,7 +90,8 @@ Raw::Bracketing::BracketingResult RunBracketingJob(const BracketingJobRequest& j
         const auto budget=Raw::Mfd::ResolveMfdProcessingMemoryBudget(0,Raw::Mfd::QueryPhysicalMemorySnapshot());
         if(!budget.valid)throw std::runtime_error(budget.message);
         // Background work limits concurrency, never the alignment quality plan.
-        request.memoryBudgetBytes=budget.budgetBytes;
+        request.memoryBudgetBytes=job.memoryBudgetBytes
+            ? std::min(job.memoryBudgetBytes,budget.budgetBytes) : budget.budgetBytes;
         request.automaticMemoryBudget=true;
         request.terminateOnCancel=job.backgroundProcessing;
         request.workerCount=ResolveBracketingWorkerCount(request.memoryBudgetBytes,job.workerLimit);

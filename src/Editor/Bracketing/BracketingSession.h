@@ -43,6 +43,11 @@ struct BracketingSession : Project::BracketingState {
     bool selectionRestored = false, synchronizing = false;
     bool gradedResult = true;
     bool galleryBackground = false;
+    unsigned galleryResultSaves = 0;
+    std::uint64_t galleryHostBytes = 0;
+    unsigned galleryWorkerLimit = 0;
+    std::filesystem::path gallerySourceRoot;
+    std::shared_ptr<std::atomic_bool> galleryImportCancel;
     bool orientationReviewRequested = false;
     bool processAfterOrientationReview = true;
     std::map<int, int> orientationChoices;

@@ -57,6 +57,8 @@ struct GalleryFilesystemView::State {
     double searchAt=0;
     std::unordered_map<std::wstring, std::shared_ptr<Node>> listings;
     std::shared_ptr<Node> directory, selection;
+    std::function<void(const std::string&)> directoryErrorReporter;
+    void ReportDirectoryError(const std::shared_ptr<Node>& node) const;
     struct GridHit {
         std::shared_ptr<Node> node;
         ImRect bounds{};

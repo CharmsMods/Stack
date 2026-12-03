@@ -10,6 +10,7 @@
 #include <string>
 
 class EditorModule;
+namespace Stack::App { struct GalleryWork; }
 namespace Stack::Project { class ProjectSession; }
 
 // A workspace owns its editor for its entire lifetime. The permanent Gallery
@@ -35,6 +36,8 @@ struct ProjectWorkspace {
     std::uint64_t galleryTileLoaderIntent = 0;
     bool galleryOpening = false;
     bool galleryBracket = false;
+    bool galleryWaitingForAdmission = false;
+    std::shared_ptr<Stack::App::GalleryWork> galleryWork;
     bool galleryArrivalPending = false;
     double galleryArrivalStarted = -1;
     bool rawCatalogRefreshPending = false;

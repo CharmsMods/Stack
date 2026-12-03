@@ -263,13 +263,14 @@ void EditorModule::RenderRawWorkspaceLabFilmstripTimeline(
             label.opacity = std::clamp(label.opacity + (current ? labelStep : -labelStep), 0.0f, 1.0f);
         }
         if (hoveredPoint) {
-            ImGui::BeginTooltip();
-            ImGui::TextUnformatted(entry.label.c_str());
-            const std::string fullLabel = EntryDateTimeLabel(
-                entry.firstTimestamp, entry.lastTimestamp,
-                entry.imageCount);
-            ImGui::TextUnformatted(fullLabel.c_str());
-            ImGui::EndTooltip();
+            if (ImGui::BeginTooltip()) {
+                ImGui::TextUnformatted(entry.label.c_str());
+                const std::string fullLabel = EntryDateTimeLabel(
+                    entry.firstTimestamp, entry.lastTimestamp,
+                    entry.imageCount);
+                ImGui::TextUnformatted(fullLabel.c_str());
+                ImGui::EndTooltip();
+            }
         }
     } else {
         for (auto& label : m_FilmstripDateLabels) label.opacity = std::max(0.0f, label.opacity - labelStep);

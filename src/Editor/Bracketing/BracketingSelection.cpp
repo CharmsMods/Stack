@@ -37,7 +37,7 @@ void EditorModule::OpenBracketingTool() {
     SetViewSectionPanelOpen(true);
     RequestRawSettingsPanel();
 }
-void EditorModule::BeginBracketingDraft(bool fresh) {
+void EditorModule::BeginBracketingDraft(bool fresh, bool useGallerySelection) {
     if(Stack::Workspace::IsPreview())return;
     if(!fresh&&IsBracketingActive()) {
         TickBracketing(); RestoreBracketingSelection();
@@ -53,13 +53,19 @@ void EditorModule::BeginBracketingDraft(bool fresh) {
     m_Bracketing->boundDocument=EnsureProjectDocumentId();
     m_Bracketing->processRequired=true;
     m_Bracketing->status="Select captures in the filmstrip or Gallery, then press Process.";
-    SyncBracketingSelection();
+    if (useGallerySelection) SyncBracketingSelection();
 }
-void EditorModule::CreateBracketingCaptureSet(const std::vector<std::filesystem::path>& paths, bool background) {
-    BeginBracketingDraft(true);
+void EditorModule::CreateBracketingCaptureSet(const std::vector<std::filesystem::path>& paths, bool background,
+    std::uint64_t hostBytes, unsigned workerLimit, const std::filesystem::path& sourceRoot,
+    const std::map<int,int>& orientationOverrides) {
+    BeginBracketingDraft(true, false);
     AddBracketingDraftFiles(paths);
     if(!m_Bracketing)return;
     m_Bracketing->galleryBackground=background;
+    m_Bracketing->gallerySourceRoot=sourceRoot;
+    m_Bracketing->recipe.orientationOverrides=orientationOverrides;
+    m_Bracketing->galleryHostBytes=hostBytes;
+    m_Bracketing->galleryWorkerLimit=workerLimit;
     m_Bracketing->processWhenMetadataReady=true;
     m_Bracketing->status="Reading captures before processing...";
     if (!background) OpenBracketingTool();
@@ -75,6 +81,7 @@ void EditorModule::CreateBracketingCaptureSet(const std::vector<std::filesystem:
 bool EditorModule::IsGalleryBracketProcessing() const {
     if (!m_Bracketing || !m_Bracketing->galleryBackground) return false;
     const auto& ui=*m_Bracketing;
+    if (ui.galleryResultSaves) return true;
     return !ui.failed && !ui.orientationReviewRequested &&
         (ui.processWhenMetadataReady || ui.metadataJob || !ui.awaitingProject.empty() ||
          ui.pending || ui.job || ui.waitingForMemory || ui.publishRequested);

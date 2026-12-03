@@ -171,6 +171,7 @@ bool MergeRawGalleryManualStack(
     const std::string& sourceKey,
     const std::vector<std::string>& targetStackSourceKeys);
 
+bool UngroupRawGalleryStack(RawGalleryManualGrouping& grouping, const std::vector<std::string>& members);
 bool DetachRawGalleryManualStackMember(
     RawGalleryManualGrouping& grouping,
     const std::string& sourceKey);

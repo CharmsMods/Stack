@@ -43,12 +43,6 @@ struct RailState {
     std::uint64_t requestedWorkspace = 0;
     std::uint64_t requestedLoadGeneration = 0;
     std::uint64_t lastEditingWorkspace = 0;
-    std::uint64_t hoveredProject = 0;
-    std::uint64_t previewProject = 0;
-    std::uint64_t suppressedPreview = 0;
-    int previewRootView = -1;
-    double hoverStarted = 0.0;
-    float previewAmount = 0.0f;
     bool menuOpen = false;
     bool projectMenuOpen = false;
 };

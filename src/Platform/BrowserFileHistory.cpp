@@ -370,6 +370,7 @@ struct History::State {
         try {
             for (; applied < steps.size(); ++applied) ApplyStep(steps[applied]);
         } catch (const std::exception& error) {
+            result.failed = true;
             result.message = error.what();
             while (applied) {
                 try { ApplyStep(Invert(steps[applied - 1])); }
@@ -486,7 +487,10 @@ History::~History() = default;
 Result History::Run(const Request& request, const Guard& guard) {
     Result result;
     try { state_->Run(request, guard, result); }
-    catch (const std::exception& error) { result.message = error.what(); }
+    catch (const std::exception& error) {
+        result.failed = true;
+        result.message = error.what();
+    }
     if (!state_->undo.empty()) result.undo = "Undo " + state_->undo.back().label;
     if (!state_->redo.empty()) result.redo = "Redo " + state_->redo.back().label;
     result.recovery = !state_->recovery.empty();

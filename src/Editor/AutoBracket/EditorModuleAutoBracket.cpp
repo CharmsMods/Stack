@@ -356,7 +356,8 @@ const Stack::RawWorkspace::GalleryPresentation& EditorModule::GetRawWorkspaceCat
         const bool bracket=m_RawWorkspaceGalleryContentMode==Stack::RawWorkspace::GalleryContentMode::Bracket;
         Stack::RawWorkspace::FilterGalleryProjectCards(m_RawWorkspaceCategoryPresentation,
             m_RawWorkspaceGalleryContentMode);
-        if(bracket) AppendRawWorkspaceQueuedBrackets(projects);
+        if(bracket || m_RawWorkspaceGalleryContentMode==Stack::RawWorkspace::GalleryContentMode::BracketsAndDenoise)
+            AppendRawWorkspaceQueuedBrackets(projects);
         m_RawWorkspaceCategoryRevision=m_RawWorkspaceGalleryRevision;m_RawWorkspaceCategoryMode=m_RawWorkspaceGalleryContentMode;
         m_RawWorkspaceCategoryQueueRevision=queueRevision;
     }

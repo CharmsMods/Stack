@@ -498,9 +498,10 @@ void EditorModule::RenderFloatingToolbar() {
         }
 
         if (hovered) {
-            ImGui::BeginTooltip();
-            ImGui::TextUnformatted(btn.label.c_str());
-            ImGui::EndTooltip();
+            if (ImGui::BeginTooltip()) {
+                ImGui::TextUnformatted(btn.label.c_str());
+                ImGui::EndTooltip();
+            }
         }
     }
 

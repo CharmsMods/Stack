@@ -98,7 +98,7 @@ Stack::Editor::GraphEditorContext EditorModule::GetRawProjectGraphEditorContext(
         if (!m_Project->rawLayers.Commit(std::move(*prepared),error,true,false,m_Project->editRevision,&m_Project->graph)) return false;
         auto& workspace = *m_RawLayerMaskWorkspace;
         workspace.projectCanvas->groupOwners=std::move(groupOwners);
-        for (auto& node : graph.GetNodes()) if (node.id != workspace.projectCanvas->preparedSource &&
+        for (auto& node : graph.GetNodes()) if (node.id != workspace.projectCanvas->preparedSource && node.id != workspace.projectCanvas->denoiseInput &&
             node.id != workspace.projectCanvas->output) {
             if (node.rawLayerOwnerId.empty()) node.rawLayerOwnerId = workspace.layerId;
             const auto* layer = FindRawAdjustmentLayer(m_Project->rawLayers.State(),node.rawLayerOwnerId);
@@ -198,6 +198,9 @@ bool EditorModule::OpenRawProjectNodeEditor(int nodeId) {
     const auto role = node->role;
     const auto owner = node->rawLayerOwnerId;
     const auto uuid = node->instanceUuid;
+    if (nodeId == m_RawLayerMaskWorkspace->projectCanvas->denoiseInput) return true;
+    m_GalleryDenoiseControlsOpen = m_RawLayerMaskWorkspace->projectCanvas->denoiseInput &&
+        nodeId == m_RawLayerMaskWorkspace->projectCanvas->preparedSource;
     if (!CommitRawLayerMaskGraph()) return true;
     if(const auto* l=FindRawAdjustmentLayer(m_Project->rawLayers.State(),owner))
         for(const auto& n:l->graph.GetNodes())if(n.instanceUuid==uuid && ReopenAuthoredMask(n,owner))return true;

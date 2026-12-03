@@ -70,12 +70,13 @@ void RenderViewportQualityControls(EditorModule& editor, float width) {
         const int index = std::clamp(int((mouse.x-left)/(right-left)*forecast.samples.size()),0,
             int(forecast.samples.size())-1);
         const auto& sample = forecast.samples[index];
-        ImGui::BeginTooltip();
-        if (sample.requestedFps > 0) ImGui::Text("Around %d target FPS",sample.requestedFps);
-        if (sample.requestedFps > sample.effectiveFps && sample.effectiveFps > 0)
-            ImGui::Text("Display limit uses %d FPS",sample.effectiveFps);
-        DescribeQuality(sample);
-        ImGui::EndTooltip();
+        if (ImGui::BeginTooltip()) {
+            if (sample.requestedFps > 0) ImGui::Text("Around %d target FPS",sample.requestedFps);
+            if (sample.requestedFps > sample.effectiveFps && sample.effectiveFps > 0)
+                ImGui::Text("Display limit uses %d FPS",sample.effectiveFps);
+            DescribeQuality(sample);
+            ImGui::EndTooltip();
+        }
     }
     if (!fullDetail)
         ImGui::TextWrapped("Green: full display detail. Amber: reduced detail. Orange: large reduction or target too fast. Gray: unknown.");

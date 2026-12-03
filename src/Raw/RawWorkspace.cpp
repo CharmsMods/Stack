@@ -1204,7 +1204,10 @@ bool RemoveTransientThumbnailCache(
 
 bool GalleryProjectMatchesContentMode(const GalleryProjectView& project, GalleryContentMode mode) {
     if (mode == GalleryContentMode::Gallery) return true;
-    if (mode == GalleryContentMode::Bracket) return project.bracketingProject && !project.standaloneMaster;
+    const bool bracket = project.bracketingProject && !project.standaloneMaster;
+    if (mode == GalleryContentMode::Bracket) return bracket;
+    if (mode == GalleryContentMode::Denoise) return project.denoiseProject;
+    if (mode == GalleryContentMode::BracketsAndDenoise) return bracket || project.denoiseProject;
     if (project.untouchedAutomaticBracket) return false;
     if (mode == GalleryContentMode::Unlinked) return project.unlinked;
     return true;
@@ -1309,7 +1312,7 @@ std::vector<GalleryCompletedBurstSourceSet> BuildGalleryCompletedBurstSourceSets
     return completed;
 }
 
-GalleryPresentation BuildGalleryPresentation(const WorkspaceState& state) {
+GalleryPresentation BuildGalleryPresentation(const WorkspaceState& state, const std::unordered_set<std::string>* hiddenSources) {
     GalleryPresentation presentation;
     presentation.totalSources = static_cast<int>(state.sources.size());
     presentation.selectedSourceKey = state.selectedSourceKey;
@@ -1343,6 +1346,7 @@ GalleryPresentation BuildGalleryPresentation(const WorkspaceState& state) {
         view.standaloneMaster = project.standaloneMaster;
         view.unlinked = project.unlinked;
         view.bracketingProject = project.bracketingProject;
+        view.denoiseProject = project.denoiseProject;
         view.untouchedAutomaticBracket = project.untouchedAutomaticBracket;
         view.hasSavedBracketingResult = project.hasSavedBracketingResult;
         view.sourceKeys = project.sourceKeys;
@@ -1373,6 +1377,10 @@ GalleryPresentation BuildGalleryPresentation(const WorkspaceState& state) {
     std::unordered_map<std::string, std::size_t> groupIndexes;
     for (std::size_t index = 0; index < state.sources.size(); ++index) {
         const SourceRecord& source = state.sources[index];
+        if (hiddenSources && hiddenSources->count(source.relativePathKey)) {
+            --presentation.totalSources;
+            continue;
+        }
         const std::string folderKey = source.parentFolderKey;
         auto groupIt = groupIndexes.find(folderKey);
         if (groupIt == groupIndexes.end()) {
@@ -2260,6 +2268,7 @@ bool SaveAppStateIfCurrent(
         root["rawLabFilmstripHeight"] = state.rawLabFilmstripHeight;
     }
     root["galleryIncludeSubfolders"]=state.galleryIncludeSubfolders;
+    root["galleryWorkspaceGrid"]=state.galleryWorkspaceGrid;
     if (state.rawLabGalleryThumbnailScale > 0.0f &&
         std::isfinite(state.rawLabGalleryThumbnailScale)) {
         root["rawLabGalleryThumbnailScale"] = std::clamp(
@@ -2277,7 +2286,7 @@ bool SaveAppStateIfCurrent(
     root["rawLabColorWarpLiveCloud"] = state.rawLabColorWarpLiveCloud;
     root["rawLabLastGalleryHost"] = state.rawLabLastGalleryHost == 3 ? 3 : 1;
     root["rawLabGalleryDisplayMode"] = std::clamp(state.rawLabGalleryDisplayMode, 0, 1);
-    root["rawLabGalleryContentMode"] = std::clamp(state.rawLabGalleryContentMode, 0, 4);
+    root["rawLabGalleryContentMode"] = std::clamp(state.rawLabGalleryContentMode, 0, static_cast<int>(GalleryContentMode::BracketsAndDenoise));
     return WriteJsonFile(path, root, shouldCommit, outError);
 }
 
@@ -2383,6 +2392,8 @@ bool LoadAppState(const std::filesystem::path& path, AppState& outState, std::st
                 outState.rawLabFilmstripHeight = height;
             }
         }
+        if (const auto grid = root.find("galleryWorkspaceGrid"); grid != root.end() && grid->is_boolean())
+            outState.galleryWorkspaceGrid = grid->get<bool>();
         if(root.contains("galleryIncludeSubfolders") && root["galleryIncludeSubfolders"].is_boolean())
             outState.galleryIncludeSubfolders=root["galleryIncludeSubfolders"].get<bool>();
         const nlohmann::json* rawLabGalleryThumbnailScale =
@@ -2445,7 +2456,7 @@ bool LoadAppState(const std::filesystem::path& path, AppState& outState, std::st
         if (rawLabGalleryContentMode != nullptr &&
             rawLabGalleryContentMode->is_number_integer()) {
             outState.rawLabGalleryContentMode = std::clamp(
-                rawLabGalleryContentMode->get<int>(), 0, 4);
+                rawLabGalleryContentMode->get<int>(), 0, static_cast<int>(GalleryContentMode::BracketsAndDenoise));
         }
 
         const nlohmann::json* recent = FindJsonMember(root, "recentWorkspaces");

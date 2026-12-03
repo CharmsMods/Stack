@@ -246,6 +246,7 @@ void EditorModule::OpenRawWorkspaceGalleryStackInFilmstrip(const std::string& so
     // rendered image for the layout animation to use as an anchor.
     m_RawLabGalleryScrollToSourceKey = sourceKey;
     m_RawWorkspaceLabUi.galleryWorkspaceGrid = false;
+    if (m_PermanentGalleryWorkspace) QueueRawWorkspaceAppStateSave();
     m_RawWorkspaceLabFilmstripDrawerState = {};
     m_RawWorkspaceLabFilmstripDrawerKeyboardToggleRequested = true;
     m_RawWorkspaceLabFilmstripDrawerSessionOrders.clear();

@@ -166,6 +166,12 @@ ProjectRecord RecordFromStore(
             ? "The previous valid project generation was recovered read-only."
             : opened.message)
         : std::string();
+    // Quick denoise and its full editor retain the same project origin.
+    const auto& pipeline = opened.snapshot.pipelineData;
+    if (const auto layers = pipeline.find("rawLayerStack"); layers != pipeline.end() && layers->is_object()) {
+        const auto mode = layers->find("denoiseEditor");
+        record.denoiseProject = mode != layers->end() && (*mode == "compact" || *mode == "full");
+    }
     record.sourceSets = opened.snapshot.sourceSets;
     record.multiFrameProject = IsMultiFrameProjectDocument(opened.snapshot);
     for (const auto& set : opened.snapshot.sourceSets)

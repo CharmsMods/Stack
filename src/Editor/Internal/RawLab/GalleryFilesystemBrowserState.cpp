@@ -76,6 +76,10 @@ void GalleryFilesystemView::State::Publish(Result result) {
     }
     if (wake) wake();
 }
+void GalleryFilesystemView::State::ReportDirectoryError(const std::shared_ptr<Node>& node) const {
+    if (node == directory && directoryErrorReporter && !node->error.empty())
+        directoryErrorReporter(node->pathLabel + "\n" + node->error);
+}
 void GalleryFilesystemView::State::Request(const std::shared_ptr<State>& self,const std::shared_ptr<Node>& node) {
     if(closed.load() || node->pending)return;
     node->pending=true;node->error.clear();dirty=true;
@@ -119,7 +123,11 @@ void GalleryFilesystemView::State::Request(const std::shared_ptr<State>& self,co
         } catch(const std::exception&) {result.error="Could not read this folder. Right-click to retry.";}
         if(self->closed.load())return;
         self->Publish(std::move(result));
-    })) {node->pending=false;node->error="Could not list folders. Right-click to retry.";}
+    })) {
+        node->pending=false;
+        node->error="Could not list folders. Right-click to retry.";
+        ReportDirectoryError(node);
+    }
     else ++pendingListings;
 }
 void GalleryFilesystemView::State::Start(const std::shared_ptr<State>& self) {
@@ -225,6 +233,7 @@ void GalleryFilesystemView::State::Pump(const std::shared_ptr<State>& self,bool 
                     n.folderChildren=std::count_if(n.children.begin(),n.children.end(),[](const auto& child){return child->kind!=Kind::Image;});
                 }
                 n.error=std::move(result.error);n.loaded=true;n.pending=false;
+                if (!n.error.empty()) ReportDirectoryError(result.node);
                 if(n.refreshAfterListing || (result.node==directory && n.error.empty() &&
                     (n.childSort!=sort || n.childDescending!=descending))) {
                     n.refreshAfterListing=false;Request(self,result.node);
@@ -292,6 +301,11 @@ void GalleryFilesystemView::State::Navigate(const std::filesystem::path& path) {
             entry->label = path.filename().u8string();
         }
         directory=entry;
+        // A fresh navigation to a previously inaccessible folder gets one fresh listing.
+        if (directoryErrorReporter && !directory->error.empty()) {
+            directory->error.clear();
+            directory->loaded=false;
+        }
         if(foldersOnly)directory->expanded=true;
     }
     // Clicking a visible row must keep it under the pointer, not align it to

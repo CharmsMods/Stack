@@ -17,6 +17,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <unordered_set>
 
 namespace Stack::Project { struct ProjectRecord; }
 
@@ -52,7 +53,9 @@ enum class GalleryContentMode {
     Projects,
     Bracket,
     Unlinked,
-    AllProjects
+    AllProjects,
+    Denoise,
+    BracketsAndDenoise
 };
 
 enum class GalleryPlacementMode {
@@ -179,6 +182,7 @@ struct SourceSetProjectCatalogEntry {
     bool conflict = false;
     bool multiFrameProject = false;
     bool bracketingProject = false;
+    bool denoiseProject = false;
     bool untouchedAutomaticBracket = false;
     bool unlinked = false;
     bool standaloneMaster = false;
@@ -390,6 +394,7 @@ struct GalleryProjectView {
     ProjectStatus status = ProjectStatus::Unknown;
     bool multiFrameProject = false;
     bool bracketingProject = false;
+    bool denoiseProject = false;
     bool untouchedAutomaticBracket = false;
     bool unlinked = false;
     bool standaloneMaster = false;
@@ -447,6 +452,7 @@ struct AppState {
     float rawLabFilmstripHeight = 0.0f;
     float rawLabGalleryThumbnailScale = 1.0f;
     bool galleryIncludeSubfolders = true;
+    bool galleryWorkspaceGrid = false;
     bool rawLabLowerShelfOpen = false;
     bool rawLabToolRailOnRight = false;
     int rawViewportTargetFps = 30;
@@ -535,7 +541,8 @@ ThumbnailGenerationResult GenerateFastNeutralThumbnail(
 bool RemoveTransientThumbnailCache(
     const ManagedLayout& layout,
     std::string* outError = nullptr);
-GalleryPresentation BuildGalleryPresentation(const WorkspaceState& state);
+GalleryPresentation BuildGalleryPresentation(const WorkspaceState& state,
+    const std::unordered_set<std::string>* hiddenSources = nullptr);
 std::string BuildGallerySourceIdentityKey(std::vector<std::string> identities);
 std::vector<GalleryCompletedBurstSourceSet> BuildGalleryCompletedBurstSourceSets(
     const WorkspaceState& state);

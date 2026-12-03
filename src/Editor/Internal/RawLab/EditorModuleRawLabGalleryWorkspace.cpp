@@ -1,6 +1,7 @@
 #include "App/UiPerformanceProbe.h"
 #include "Editor/EditorModule.h"
 #include "RawLabGalleryDetails.h"
+#include "RawLabFilmstripPayload.h"
 #include "RawLabUiSupport.h"
 #include "App/AppHeaderStyle.h"
 #include "App/WorkspaceInputScope.h"
@@ -19,6 +20,7 @@
 
 void EditorModule::RenderRawWorkspaceLabGalleryWorkspace(const ImVec2& size) {
     ImGuiExtras::HoverTextScope noHoverText;
+    if (!m_GalleryDenoiseAwaitingModel.empty()) RenderPendingGalleryDenoise();
     const bool transitioning=m_PermanentGalleryWorkspace && m_GalleryNavigationMotion &&
         m_GalleryNavigationMotion->FoldersMoving();
     const bool folders=m_PermanentGalleryWorkspace && IsRawWorkspaceFolderBrowserOpen();
@@ -340,6 +342,45 @@ void EditorModule::RenderRawWorkspaceGalleryContentSurface(const ImVec2& size) {
         }
         ImGui::InvisibleButton("PreviewBrowse", available);
         const bool hovered = ImGui::IsItemHovered();
+        if (m_PermanentGalleryWorkspace) {
+            auto& drag = m_RawWorkspaceLabFilmstripDragState;
+            auto& transfer = m_RawWorkspaceGalleryGridStacks.transfer;
+            if (ImGui::IsItemClicked()) {
+                drag = {};
+                if (full.ready() && preview.projectPath.empty() && !preview.sourceKey.empty()) {
+                    const auto [minimum, maximum] = imageBounds(full);
+                    const ImRect photo(minimum, maximum);
+                    if (photo.Contains(ImGui::GetIO().MousePos)) {
+                        // A waiting thumbnail can finish between mouse-down and the drag threshold.
+                        drag.sourceKey = preview.sourceKey;
+                        drag.originMinimum = minimum;
+                        drag.tileSize = photo.GetSize();
+                    }
+                }
+            }
+            if (!drag.sourceKey.empty() && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+                if (!transfer.active) {
+                    const ImRect photo(drag.originMinimum, {drag.originMinimum.x + drag.tileSize.x, drag.originMinimum.y + drag.tileSize.y});
+                    BeginGalleryThrow(drag.sourceKey, nullptr, false, photo);
+                    if (transfer.active) {
+                        drag.sourceStackMembers = transfer.keys;
+                        drag.collapsedStackSource = transfer.keys.size() > 1;
+                        drag.phase = RawGalleryFilmstripDragPhase::Dragging;
+                        drag.phaseStartedAt = ImGui::GetTime();
+                        const float width = 90.f * unit;
+                        drag.imageHeight = width * photo.GetHeight() / std::max(1.f, photo.GetWidth());
+                        drag.tileSize = {width, drag.imageHeight};
+                        drag.originMinimum = {photo.GetCenter().x - width * .5f, photo.GetCenter().y - drag.imageHeight * .5f};
+                    }
+                }
+                if (transfer.active) {
+                    drag.proxyMinimum = ImGui::GetIO().MousePos;
+                    ImGui::SetDragDropPayload(Stack::Editor::RawLabInternal::kRawLabFilmstripSourcePayload,
+                        drag.sourceKey.c_str(), drag.sourceKey.size() + 1, ImGuiCond_Once);
+                }
+                ImGui::EndDragDropSource();
+            }
+        }
         auto* storage = ImGui::GetStateStorage();
         const ImGuiID wheelKey = ImGui::GetID("PreviewBrowseWheel");
         if (!hovered) storage->SetFloat(wheelKey, 0.f);
@@ -504,7 +545,7 @@ void EditorModule::RenderRawWorkspaceGalleryContentSurface(const ImVec2& size) {
 }
 
 bool EditorModule::HasUiPresentationMotion(int frame) const {
-    return m_RawGalleryFolderCards.Active(frame) || (m_RawGalleryPresentationFrame==frame &&
+    return (m_RawWorkspaceGalleryGridStacks.transfer.Animating() && m_RawWorkspaceGalleryGridStacks.transfer.lastFrame==frame) || m_RawGalleryFolderCards.Active(frame) || (m_RawGalleryPresentationFrame==frame &&
         (m_RawGalleryPropertiesMotion.Active() || m_RawWorkspaceGalleryLayoutAnimation.Active() ||
          m_RawGallerySelectionMotion[0].Active() || m_RawGalleryGroupsMoving ||
          std::abs(m_RawWorkspaceLabGalleryScrollTargetY-m_RawWorkspaceLabGalleryScrollCurrentY)>.05f)) ||

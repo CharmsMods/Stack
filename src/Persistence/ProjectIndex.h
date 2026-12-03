@@ -57,6 +57,7 @@ struct ProjectRecord {
     bool rawSourceLinked = true;
     bool rawSourceEmbedded = false;
     bool multiFrameProject = false;
+    bool denoiseProject = false;
     bool hasSavedBracketingResult = false;
     std::vector<std::string> savedBracketingSourceSetIds;
     std::uint64_t indexSignatureSize = 0;

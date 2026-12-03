@@ -7,6 +7,8 @@
 namespace Stack::Validation {
 bool ValidateRawGalleryOpen(const std::string& rawPath, const std::string& scratchPath, bool persistenceChecks = false,
     bool nodeTransitionChecks = false, bool halationChecks = false);
+bool ValidateGalleryBurst(const std::string& fixture, const std::string& scratchPath);
+bool ValidateGalleryDenoise(const std::string& rawPath, const std::string& scratchPath);
 bool ValidateBracketingDepth(int argc,char** argv);
 bool ValidateBracketingNodeSurface(int argc, char** argv);
 bool ValidateBracketingContributionUi(const std::filesystem::path& savedProjectJson,

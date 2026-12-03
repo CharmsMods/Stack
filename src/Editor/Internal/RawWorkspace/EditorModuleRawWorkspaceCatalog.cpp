@@ -215,6 +215,7 @@ EditorModule::BuildRawWorkspaceAppStateSnapshot() const {
     appState.rawLabToolRailOnRight = m_RawWorkspaceLabUi.toolRailOnRight;
     appState.rawLabFilmstripHeight = m_RawWorkspaceLabUi.filmstripHeight;
     appState.galleryIncludeSubfolders=m_RawGalleryIncludeSubfolders;
+    appState.galleryWorkspaceGrid=m_RawWorkspaceLabUi.galleryWorkspaceGrid;
     appState.rawLabGalleryThumbnailScale =
         m_RawWorkspaceLabUi.galleryThumbnailScale;
     appState.rawLabActiveTool =
@@ -463,6 +464,37 @@ void EditorModule::InvalidateRawWorkspaceGalleryPresentation(bool navigatorConte
     if (navigatorContentsChanged) ++m_RawWorkspaceNavigatorRevision;
 }
 
+std::shared_ptr<Stack::RawWorkspace::GallerySourceClaim> EditorModule::HoldGallerySources(
+    const std::vector<std::filesystem::path>& sources) {
+    if (!m_GalleryProcessingSources)
+        m_GalleryProcessingSources = std::make_shared<Stack::RawWorkspace::GalleryProcessingSources>();
+    return std::make_shared<Stack::RawWorkspace::GallerySourceClaim>(m_GalleryProcessingSources, sources);
+}
+
+void EditorModule::RefreshGalleryProcessingVisibility() {
+    if (!m_GalleryProcessingSources || m_GalleryProcessingSourceRevision == m_GalleryProcessingSources->revision) return;
+    m_GalleryProcessingSourceRevision = m_GalleryProcessingSources->revision;
+    InvalidateRawWorkspaceGalleryPresentation();
+    RefreshGalleryHiddenSourceKeys();
+}
+
+void EditorModule::RefreshGalleryHiddenSourceKeys() {
+    if (!m_GalleryProcessingSources || m_GalleryHiddenKeysNavigatorRevision == m_RawWorkspaceNavigatorRevision) return;
+    m_GalleryHiddenKeysNavigatorRevision = m_RawWorkspaceNavigatorRevision;
+    m_GalleryHiddenSourceKeys.clear();
+    if (m_GalleryProcessingSources->counts.empty()) return;
+    for (const auto& source : m_RawWorkspace.sources) {
+        if (m_GalleryProcessingSources->Contains(source.absolutePath))
+            m_GalleryHiddenSourceKeys.insert(source.relativePathKey);
+    }
+    const auto hidden = [&](const auto& key) { return m_GalleryHiddenSourceKeys.count(key) != 0; };
+    auto& selected = m_RawWorkspace.selectedSourceKeys;
+    selected.erase(std::remove_if(selected.begin(), selected.end(), hidden), selected.end());
+    if (hidden(m_RawWorkspace.selectedSourceKey)) {
+        m_RawWorkspace.selectedSourceKey = selected.empty() ? std::string{} : selected.front();
+    }
+}
+
 bool EditorModule::ConsumeRawWorkspaceCatalogChanged() {
     const bool changed = m_RawWorkspaceCatalogChanged;
     m_RawWorkspaceCatalogChanged = false;
@@ -471,8 +503,10 @@ bool EditorModule::ConsumeRawWorkspaceCatalogChanged() {
 
 const Stack::RawWorkspace::GalleryPresentation& EditorModule::GetRawWorkspaceGalleryPresentation() {
     if (m_RawWorkspaceGalleryPresentationRevision != m_RawWorkspaceGalleryRevision) {
+        RefreshGalleryHiddenSourceKeys();
         m_RawWorkspaceGalleryPresentationCache =
-            Stack::RawWorkspace::BuildGalleryPresentation(m_RawWorkspace);
+            Stack::RawWorkspace::BuildGalleryPresentation(m_RawWorkspace,
+                m_GalleryHiddenSourceKeys.empty() ? nullptr : &m_GalleryHiddenSourceKeys);
         m_GalleryPresetProjects.clear();
         for (const auto& card : m_RawWorkspaceGalleryPresentationCache.projects)
             m_GalleryPresetProjects.emplace(card.projectCoverKey,card.projectIndex);
@@ -606,6 +640,7 @@ void EditorModule::LoadRawWorkspaceAppState() {
         96.0f,
         280.0f);
     m_RawGalleryIncludeSubfolders=appState.galleryIncludeSubfolders;
+    if (m_PermanentGalleryWorkspace) m_RawWorkspaceLabUi.galleryWorkspaceGrid=appState.galleryWorkspaceGrid;
     m_RawWorkspaceLabUi.galleryThumbnailScale = std::clamp(
         appState.rawLabGalleryThumbnailScale > 0.0f
             ? appState.rawLabGalleryThumbnailScale
@@ -647,7 +682,7 @@ void EditorModule::LoadRawWorkspaceAppState() {
             ? Stack::RawWorkspace::GalleryDisplayMode::List
             : Stack::RawWorkspace::GalleryDisplayMode::Grid;
     m_RawWorkspaceGalleryContentMode = static_cast<Stack::RawWorkspace::GalleryContentMode>(
-        std::clamp(appState.rawLabGalleryContentMode,0,4));
+        std::clamp(appState.rawLabGalleryContentMode,0,static_cast<int>(Stack::RawWorkspace::GalleryContentMode::BracketsAndDenoise)));
 
     if (appState.allSourceFolders && m_PermanentGalleryWorkspace &&
         !m_RawWorkspace.registeredSourceFolders.empty()) {

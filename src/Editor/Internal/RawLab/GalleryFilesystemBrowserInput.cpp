@@ -1,3 +1,4 @@
+#include "Utils/HoverHints.h"
 #include "GalleryFilesystemBrowserState.h"
 
 #include <algorithm>
@@ -118,9 +119,10 @@ void GalleryFilesystemView::FinishGridInput() {
         s.movingImages = true;
     }
     if (s.movingImages && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        ImGui::BeginTooltip();
-        ImGui::Text("%zu %s", s.draggedImages.size(), s.draggedImages.size() == 1 ? "image" : "images");
-        ImGui::EndTooltip();
+        if (Stack::Ui::BeginPointerDragLabel()) {
+            ImGui::Text("%zu %s", s.draggedImages.size(), s.draggedImages.size() == 1 ? "image" : "images");
+            ImGui::EndTooltip();
+        }
     }
     if (s.leftOrigin && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
         if (s.movingImages && !s.dropFolder.empty()) {

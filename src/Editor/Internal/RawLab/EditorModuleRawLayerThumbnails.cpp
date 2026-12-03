@@ -129,17 +129,18 @@ bool EditorModule::RenderRawLayerThumbnail(const std::string& layerId, const std
     draw->AddRect(minimum, maximum, ImGui::GetColorU32(selected ? ImGuiCol_SliderGrabActive : ImGuiCol_Border),
         3.0f, 0, selected ? 2.0f : 1.0f);
     if (ImGui::IsItemHovered()) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted(maskId.empty() ? "Photo after this layer. Click to edit its RAW controls." :
-            "Mask coverage. Click to open Graph and edit its texture or shape.");
-        if (!thumbnail.error.empty()) ImGui::TextUnformatted(thumbnail.error.c_str());
-        else if (!current) ImGui::TextDisabled("Updating thumbnail...");
-        if (thumbnail.texture) {
-            const float scale = 144.0f / std::max(thumbnail.width, thumbnail.height);
-            ImGui::Image((ImTextureID)(intptr_t)thumbnail.texture,
-                ImVec2(thumbnail.width*scale, thumbnail.height*scale), ImVec2(0,1), ImVec2(1,0));
+        if (ImGui::BeginTooltip()) {
+            ImGui::TextUnformatted(maskId.empty() ? "Photo after this layer. Click to edit its RAW controls." :
+                "Mask coverage. Click to open Graph and edit its texture or shape.");
+            if (!thumbnail.error.empty()) ImGui::TextUnformatted(thumbnail.error.c_str());
+            else if (!current) ImGui::TextDisabled("Updating thumbnail...");
+            if (thumbnail.texture) {
+                const float scale = 144.0f / std::max(thumbnail.width, thumbnail.height);
+                ImGui::Image((ImTextureID)(intptr_t)thumbnail.texture,
+                    ImVec2(thumbnail.width*scale, thumbnail.height*scale), ImVec2(0,1), ImVec2(1,0));
+            }
+            ImGui::EndTooltip();
         }
-        ImGui::EndTooltip();
     }
     return clicked;
 }

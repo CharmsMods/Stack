@@ -5,7 +5,7 @@
 namespace Stack::LibraryUi {
 
 enum class Icon { Gallery, Projects, Bracket, Sort, View, More, Details,
-    Folder, OpenFolder, Filmstrip, SavedEdits, AllFolders, MoreHorizontal, ChevronDown, Denoise, Chain };
+    Folder, OpenFolder, Filmstrip, SavedEdits, AllFolders, MoreHorizontal, ChevronDown, Denoise, Chain, Export, Trash };
 
 struct ViewSwitchMotion {
     float leading = -1.0f;
@@ -25,7 +25,7 @@ GalleryLayoutAction GalleryLayoutSwitch(bool grid, float width, float unit,
 
 // Presentation only: callers own navigation, action eligibility and execution.
 bool ReducedMotion();
-void DrawIcon(Icon icon, ImVec2 origin, float size, ImU32 color);
+void DrawIcon(Icon icon, ImVec2 origin, float size, ImU32 color, ImDrawList* draw=nullptr);
 bool IconButton(const char* label, Icon icon, bool selected = false, bool enabled = true);
 bool TextButton(const char* label, bool enabled = true, const ImVec2& size = ImVec2());
 // Returns the requested view, or -1 when neither segment was pressed.

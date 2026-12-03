@@ -37,6 +37,7 @@ struct Result {
     std::size_t confirmationCount = 0;
     unsigned confirmation = 0;
     bool recovery = false;
+    bool failed = false;
 };
 
 // Called only on the serialized mutation worker. The second argument requests

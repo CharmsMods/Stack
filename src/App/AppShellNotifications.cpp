@@ -1,4 +1,6 @@
 #include "AppShell.h"
+#include "AppPaths.h"
+#include "Notifications/ErrorCenter.h"
 #include "AppHeaderStyle.h"
 #include "Library/LibraryManager.h"
 #include "Utils/FileDialogs.h"
@@ -11,6 +13,19 @@ namespace {
 constexpr auto AppOwner = std::numeric_limits<std::uint64_t>::max() - 1;
 constexpr auto LibraryOwner = AppOwner - 1;
 constexpr auto QueueOwner = AppOwner - 2;
+}
+
+void AppShell::InitializeErrorCenter() {
+    m_ErrorCenter=std::make_shared<Stack::Notifications::ErrorCenter>(AppPaths::GetUserDirectory()/L"History"/L"errors.json");
+    m_NotificationStore->SetErrorSink([center=m_ErrorCenter](const auto& owner,const auto& spec,const auto& action) {
+        center->history.Add(owner,spec,action);
+    });
+}
+void AppShell::OpenErrorCenter() {
+    if (m_ErrorCenter) m_ErrorCenter->Open();
+}
+ImVec4 AppShell::ErrorLogoInk(ImVec4 normal) {
+    return m_ErrorCenter ? m_ErrorCenter->LogoInk(normal) : normal;
 }
 
 void AppShell::BindWorkspaceNotifications(ProjectWorkspace& workspace) {
@@ -115,6 +130,7 @@ void AppShell::PostNotification(UiNotificationSeverity severity, const std::stri
 void AppShell::RenderNotifications() {
     const auto context = NotificationContext();
     m_NotificationPresenter.RenderActivity(*m_NotificationStore, context);
+    m_NotificationPresenter.SetErrorCenterOpen(m_ErrorCenter && m_ErrorCenter->Draw(context));
     m_NotificationPresenter.RenderDialog(*m_NotificationStore, context);
 }
 

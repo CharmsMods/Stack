@@ -1,6 +1,7 @@
 #pragma once
 #include <imgui.h>
 #include <memory>
+#include <array>
 #include <string>
 
 namespace Stack::Renderer {
@@ -15,6 +16,7 @@ struct GalleryTransitionOrigin {
     std::string subject,thumbnailKey,sourceIdentity;
     ImVec2 minimum{},maximum{},uvMinimum{0,1},uvMaximum{1,0};
     std::shared_ptr<const GalleryThumbnailLease> thumbnail;
+    std::array<std::shared_ptr<const GalleryThumbnailLease>,2> trailing{};
     bool Valid() const {return maximum.x>minimum.x && maximum.y>minimum.y;}
 };
 }

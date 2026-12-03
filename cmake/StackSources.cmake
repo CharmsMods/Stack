@@ -39,6 +39,7 @@ list(FILTER STACK_APP_SOURCE_FILES EXCLUDE REGEX "/src/GraphRoutingBackend/.*\\.
 list(APPEND STACK_APP_SOURCE_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/OutputDng.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/Client.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/QueueCapacity.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/ReviewPanel.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/ScratchDirectory.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/BurstEngine/Protocol.cpp"

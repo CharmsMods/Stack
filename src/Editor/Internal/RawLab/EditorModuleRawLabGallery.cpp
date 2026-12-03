@@ -4,6 +4,7 @@
 #include "App/AppHeaderStyle.h"
 #include "Editor/EditorModule.h"
 #include "RawLabFilmstripEdgeFade.h"
+#include "RawLabFilmstripPayload.h"
 #include "RawLabGalleryFilmstripStackWindow.h"
 #include "Editor/Bracketing/BracketingGallery.h"
 #include "Editor/Internal/RawLab/RawLabGalleryLayout.h"
@@ -43,13 +44,14 @@
 #include <vector>
 
 using Stack::Editor::RawLabInternal::FitLabImage;
+using Stack::Editor::RawLabInternal::kRawLabFilmstripSourcePayload;
+using Stack::Editor::RawLabInternal::kRawGalleryGridMembersPayload;
 using Stack::Editor::RawLabInternal::ComputeGalleryVisibleRange;
 using Stack::Editor::RawLabInternal::ComputeFilmstripHorizontalLayout;
 using Stack::Editor::RawLabInternal::FramelessTextButton;
 using Stack::Editor::RawLabInternal::kRawLabFilmstripMaximumHeight;
 using Stack::Editor::RawLabInternal::kRawLabFilmstripMinimumHeight;
 using Stack::Editor::RawLabInternal::kRawLabFilmstripTileHeight;
-using Stack::Editor::RawLabInternal::LabTooltip;
 
 namespace {
 
@@ -130,8 +132,6 @@ float RawLabGalleryPrefetchPixels(float visibleSpan) {
         kRawLabGalleryCullPrefetchPixels,
         480.0f);
 }
-constexpr char kRawLabFilmstripSourcePayload[] =
-    "STACK_RAW_FILMSTRIP_SOURCE";
 } // namespace
 
 bool EditorModule::RenderRawWorkspaceLabGalleryHeader(bool nativeWindow, bool sidebar) {
@@ -390,11 +390,6 @@ bool EditorModule::RenderRawWorkspaceLabGalleryHeader(bool nativeWindow, bool si
                     !IsMfdExperimentalProcessingBusy())) {
             m_RequestCreateMultiFrameFromGallerySelection = true;
         }
-        LabTooltip(
-            selectedCount < 1u
-                ? "Select at least one compatible mosaiced RAW capture."
-                : "Create a neutral RAW capture set. Processing nodes are chosen in Bracket.",
-            ImGuiHoveredFlags_AllowWhenDisabled);
     }
     if (selectedCount > 0u &&
         IsMultiFrameRawProjectActive() &&
@@ -432,11 +427,6 @@ bool EditorModule::RenderRawWorkspaceLabGalleryHeader(bool nativeWindow, bool si
                 : error.empty() ? "No selected RAW frames were available."
                                 : error;
         }
-        LabTooltip(
-            canAdd
-                ? "Embed the selected Gallery RAW files into the currently open MFD burst."
-                : "Resolve the project state or finish processing before adding frames.",
-            ImGuiHoveredFlags_AllowWhenDisabled);
     }
     return workspaceChanged;
 }
@@ -550,8 +540,9 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
         std::to_string(static_cast<int>(m_RawWorkspaceGalleryContentMode)) + ":" +
         m_RawGalleryFolderFilter.value_or(std::string{});
     if (gridBrowse.scope != browsingScope) {
-        gridBrowse.Close(); gridBrowse.scope = browsingScope;
+        gridBrowse.Close(); gridBrowse.transfer.Clear(); gridBrowse.marquee.Cancel(); gridBrowse.scope = browsingScope;
     }
+    const bool delivered=m_PermanentGalleryWorkspace && UpdateGalleryThrow();
     if (!compactFilmstrip) {
         auto& scale = m_RawWorkspaceLabUi.galleryThumbnailScale;
         if (gridBrowse.scaleTarget < 0.f) gridBrowse.scaleTarget = scale;
@@ -687,6 +678,12 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
             RawGalleryNavigationMode::ProjectRoot &&
         m_RawWorkspaceGalleryContentMode !=
             Stack::RawWorkspace::GalleryContentMode::Gallery;
+    auto& marquee=gridBrowse.marquee;
+    const bool marqueeGrid=m_PermanentGalleryWorkspace && !compactFilmstrip && !projectsOnly &&
+        m_RawWorkspaceGalleryContentMode==Stack::RawWorkspace::GalleryContentMode::Gallery &&
+        m_RawWorkspaceGalleryDisplayMode!=Stack::RawWorkspace::GalleryDisplayMode::List &&
+        !Stack::Workspace::IsPreview();
+    if (marqueeGrid && marquee.Pressed()) marquee.Update(gridBrowse.navigationRevision,ImGui::GetScrollY());
     const bool canEditOrganization = !projectsOnly && CanEditRawWorkspaceFilmstripOrganization();
     const auto* projectStacks = projectsOnly ? &ResolveRawWorkspaceGalleryProjectStacks() : nullptr;
     if(!compactFilmstrip&&m_RawWorkspaceGalleryContentMode==Stack::RawWorkspace::GalleryContentMode::Bracket)RenderAutoBracketQueueItems();
@@ -977,7 +974,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
         const bool pointerOnVisibleCard = previewHoverEnabled && pointerEnabled &&
             ImGui::GetIO().MousePos.y < tileMotion.Map(ImVec2(tileMinimum.x, previewHoverBottomY)).y;
         const bool queuePlaceholder=projectsOnly&&projectPath.empty();
-        const bool tilePressed = rawTilePressed && pointerOnVisibleCard&&!queuePlaceholder;
+        const bool tilePressed = !delivered && rawTilePressed && pointerOnVisibleCard&&!queuePlaceholder;
         if(Stack::UiPerformance::Probe::Active() && !diagnosticItemRecorded &&
             ImGui::IsItemVisible() && pointerEnabled) {
             namespace P=Stack::UiPerformance::Probe;
@@ -1011,45 +1008,27 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                 filmstripDrawerExpansion > 0.001f;
         }
         gridImageHovered |= tileHovered;
-        const bool gridDraggable = !compactFilmstrip && !projectsOnly && m_PermanentGalleryWorkspace &&
+        const bool gridDraggable = !delivered && !compactFilmstrip && !projectsOnly && m_PermanentGalleryWorkspace &&
             projectPath.empty() && canEditOrganization && !tileMotion.Active();
         if (gridDraggable && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
-            if (gridBrowse.dragged.empty()) {
-                gridBrowse.dragged = gridBrowse.groupCount == 0 && filmstripTargetMembers
-                    ? *filmstripTargetMembers : std::vector<std::string>{source.relativePathKey};
+            ImGui::SetDragDropPayload(kRawGalleryGridMembersPayload, source.relativePathKey.c_str(),
+                source.relativePathKey.size() + 1, ImGuiCond_Once);
+            if (!gridBrowse.transfer.active) {
+                BeginGalleryThrow(source.relativePathKey, filmstripTargetMembers, gridBrowse.groupCount == 0,
+                    {tileMinimum, {tileMinimum.x + tileSize.x, tileMinimum.y + imageHeight}});
+                gridBrowse.dragged = gridBrowse.transfer.keys;
                 gridBrowse.dragGroup = gridGroup;
-                if (gridBrowse.groupCount && gridGroup >= 0 &&
-                    std::find(m_RawWorkspace.selectedSourceKeys.begin(),m_RawWorkspace.selectedSourceKeys.end(),
-                        source.relativePathKey) != m_RawWorkspace.selectedSourceKeys.end()) {
-                    gridBrowse.dragged.clear();
-                    for (const auto& member : gridBrowse.groups[gridGroup])
-                        if (std::find(m_RawWorkspace.selectedSourceKeys.begin(),m_RawWorkspace.selectedSourceKeys.end(),member)
-                            != m_RawWorkspace.selectedSourceKeys.end()) gridBrowse.dragged.push_back(member);
-                }
-            }
-            ImGui::SetDragDropPayload("RawGalleryGridMembers", source.relativePathKey.c_str(), source.relativePathKey.size()+1);
-            int dragWidth=0,dragHeight=0;
-            const auto dragTexture=GetRawWorkspaceThumbnailTexture(source,&dragWidth,&dragHeight,false);
-            if (dragTexture && dragWidth>0 && dragHeight>0) {
-                const float factor=std::min(112.f/dragWidth,84.f/dragHeight);
-                const ImVec2 minimum(pointer.x+14.f,pointer.y+12.f);
-                ImGui::GetForegroundDrawList()->AddImageRounded((ImTextureID)(intptr_t)dragTexture,minimum,
-                    {minimum.x+dragWidth*factor,minimum.y+dragHeight*factor},{0,1},{1,0},IM_COL32(255,255,255,210),4.f);
             }
             ImGui::EndDragDropSource();
         }
         if (gridDraggable && ImGui::BeginDragDropTarget()) {
-            if (const auto* payload = ImGui::AcceptDragDropPayload("RawGalleryGridMembers")) {
+            if (const auto* payload = ImGui::AcceptDragDropPayload(kRawGalleryGridMembersPayload)) {
                 const auto target = gridBrowse.groupCount && gridGroup >= 0 ? gridBrowse.groups[gridGroup] :
                     filmstripTargetMembers ? *filmstripTargetMembers : std::vector<std::string>{source.relativePathKey};
                 if (payload->IsDelivery() && !gridBrowse.dragged.empty() &&
                     std::find(target.begin(),target.end(),gridBrowse.dragged.front()) == target.end()) {
-                    if (!gridBrowse.groupCount && gridBrowse.dragged.size()>1 && target.size()>1) {
-                        gridBrowse.Open(gridBrowse.dragged,target,ImGui::GetFrameCount());
-                    } else {
-                        gridBrowse.pendingMembers = target;
-                        gridBrowse.pendingGroup = gridGroup;
-                    }
+                    gridBrowse.pendingMembers = target;
+                    gridBrowse.pendingGroup = gridGroup;
                 }
             }
             ImGui::EndDragDropTarget();
@@ -1066,7 +1045,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
             ImVec2(
                 tileRect.Max.x,
                 std::min(tileRect.Max.y, tileRect.Min.y + imageHeight)));
-        const bool draggableFilmstripSource = compactFilmstrip && !tileMotion.Active() &&
+        const bool draggableFilmstripSource = !delivered && compactFilmstrip && !tileMotion.Active() &&
             canEditOrganization &&
             projectPath.empty() &&
             !source.relativePathKey.empty() &&
@@ -1141,6 +1120,14 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                 m_RawWorkspace.selectedSourceKeys =
                     filmstripDrag.selectedSourceKeysBeforeDrag;
             }
+            if (m_PermanentGalleryWorkspace && !gridBrowse.transfer.active) {
+                BeginGalleryThrow(source.relativePathKey, filmstripTargetMembers, filmstripDrag.collapsedStackSource,
+                    {tileMinimum, {tileMinimum.x + tileSize.x, tileMinimum.y + imageHeight}});
+                if (!gridBrowse.transfer.keys.empty()) {
+                    filmstripDrag.sourceStackMembers = gridBrowse.transfer.keys;
+                    filmstripDrag.collapsedStackSource = filmstripDrag.sourceStackMembers.size() > 1;
+                }
+            }
             filmstripDrag.proxyMinimum = ImVec2(
                 ImGui::GetIO().MousePos.x - filmstripDrag.grabOffset.x,
                 ImGui::GetIO().MousePos.y - filmstripDrag.grabOffset.y);
@@ -1152,9 +1139,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
             ImGui::EndDragDropSource();
         }
         bool filmstripGroupTargetPreview = false;
-        if (draggableFilmstripSource && pointerOnVisibleCard &&
-            filmstripTargetMembers != nullptr &&
-            ImGui::BeginDragDropTarget()) {
+        if (draggableFilmstripSource && pointerOnVisibleCard && ImGui::BeginDragDropTarget()) {
             if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(
                     kRawLabFilmstripSourcePayload,
                     ImGuiDragDropFlags_AcceptBeforeDelivery |
@@ -1164,21 +1149,19 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                     payload->Data != nullptr
                         ? static_cast<const char*>(payload->Data)
                         : std::string();
-                const bool validTarget = !payloadSource.empty() &&
-                    std::find(
-                        filmstripTargetMembers->begin(),
-                        filmstripTargetMembers->end(),
-                        payloadSource) == filmstripTargetMembers->end();
+                const bool validTarget = !payloadSource.empty() && (filmstripTargetMembers
+                    ? std::find(filmstripTargetMembers->begin(), filmstripTargetMembers->end(), payloadSource) == filmstripTargetMembers->end()
+                    : source.relativePathKey != payloadSource);
                 filmstripDrag.imageTargetPreviewFrame =
                     ImGui::GetFrameCount();
                 if (validTarget) {
                     filmstripGroupTargetPreview = true;
                     filmstripDrag.dropKind =
                         RawGalleryFilmstripDropKind::Group;
-                    filmstripDrag.targetStackMembers =
-                        *filmstripTargetMembers;
                     filmstripDrag.animationEndMinimum = tileMinimum;
                     if (payload->IsDelivery()) {
+                        if (filmstripTargetMembers) filmstripDrag.targetStackMembers = *filmstripTargetMembers;
+                        else filmstripDrag.targetStackMembers.assign(1, source.relativePathKey);
                         filmstripDrag.deliveryHandledThisFrame = true;
                         // Commit after the strip finishes using its borrowed stack order.
                     }
@@ -1383,8 +1366,9 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
             drawList,
             tileRect.Min,
             tileRect.Max,
-            (activeProjectPath.empty() && selected) || selectedProject,
-            (activeProjectPath.empty() && focused) || focusedProject,
+            (activeProjectPath.empty() && (marqueeGrid && marquee.Active()
+                ? marquee.VisualSelection(tileRect,selected) : selected)) || selectedProject,
+            (activeProjectPath.empty() && focused && !(marqueeGrid && marquee.Active())) || focusedProject,
             ImGui::IsItemHovered(),
             selectionOrdinal,
             compactFilmstrip,
@@ -1567,6 +1551,25 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                 ImGui::Separator();
             }
             if (activeProjectPath.empty()) {
+                const auto* group=gridGroup>=0 && gridGroup<gridBrowse.groupCount
+                    ? &gridBrowse.groups[gridGroup] : filmstripTargetMembers;
+                if (m_PermanentGalleryWorkspace && canEditOrganization && group && group->size()>1 &&
+                    ImGui::MenuItem("Ungroup")) {
+                    // Finish this frame with its existing card references. Apply the captured keys
+                    // on the Gallery owner's next tick, following the same persistence path as Group.
+                    const auto revision=m_RawWorkspaceFilmstripOrganizationRevision;
+                    auto ungroup=[this,scope=GetRawWorkspaceGalleryScopeKey(),revision,members=*group] {
+                        if (scope!=GetRawWorkspaceGalleryScopeKey() || revision!=m_RawWorkspaceFilmstripOrganizationRevision ||
+                            !CanEditRawWorkspaceFilmstripOrganization()) return;
+                        if (!Stack::RawWorkspace::UngroupRawGalleryStack(m_RawWorkspaceManualGroupings[scope],members)) return;
+                        m_RawWorkspaceGalleryGridStacks.Close();
+                        m_RawWorkspaceLabFilmstripDrawerSessionOrders.clear();
+                        SaveRawWorkspaceGalleryGroupingState();
+                        SaveRawWorkspaceAppState();
+                    };
+                    if (!ProjectTasks().PostToMain(std::move(ungroup)))
+                        PostNotification(UiNotificationSeverity::Error,"Could not ungroup these images.","gallery-ungroup");
+                }
                 RenderRawGalleryContextActions(source.absolutePath);
             } else {
                 RenderRawGalleryContextActions(activeProjectPath);
@@ -1615,32 +1618,6 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                     ImGui::IsMouseDown(ImGuiMouseButton_Left) ||
                     ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId),
                 ImGui::GetFrameCount(), ImGui::GetTime());
-        }
-        if (!compactFilmstrip && tileHovered && activeProjectPath.empty()) {
-            std::string tooltip = selected
-                ? displayLabel + "\nSelected frame " +
-                    std::to_string(selectionOrdinal) +
-                    "\nCtrl-click toggles; Shift-click selects a range."
-                : displayLabel +
-                    "\nCtrl-click toggles; Shift-click selects a range.";
-            if (gridSourceStack && filmstripTargetMembers->size() > 1u) {
-                tooltip += "\nHold Ctrl to cycle images. Double-click to expand the stack.";
-            }
-            if (completedBurst) tooltip += "\nA finished burst is saved in Brackets. Creating another capture set creates a separate project.";
-            LabTooltip(tooltip.c_str());
-        } else if (!compactFilmstrip && tileHovered) {
-            const std::string tooltip = stackedProjects
-                ? activeProjectName + "\nProject " +
-                    std::to_string(activeProjectIndex + 1u) + " of " +
-                    std::to_string(projectCount) +
-                    "\nDouble-click to view saved versions."
-                : selectedProject
-                ? activeProjectName + "\nSelected project " +
-                    std::to_string(selectionOrdinal) +
-                    "\nCtrl-click toggles; Shift-click selects a range."
-                : activeProjectName +
-                    "\nCtrl-click toggles; Shift-click selects a range.";
-            LabTooltip(tooltip.c_str());
         }
         ImGui::PopID();
         ImGui::PopID();
@@ -1842,24 +1819,6 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                     RenderRawGalleryContextActions(project.projectPath);
                     ImGui::EndPopup();
                 }
-                const auto selectedProject = std::find_if(
-                    m_RawWorkspaceLabSelectedProjectPaths.begin(),
-                    m_RawWorkspaceLabSelectedProjectPaths.end(),
-                    [&](const std::filesystem::path& selectedPath) {
-                        return sameGalleryProjectPath(
-                            selectedPath, project.projectPath);
-                    });
-                const bool selected = selectedProject !=
-                    m_RawWorkspaceLabSelectedProjectPaths.end();
-                const std::string tooltip = selected
-                    ? project.projectName + "\nSelected project " +
-                        std::to_string(static_cast<std::size_t>(std::distance(
-                            m_RawWorkspaceLabSelectedProjectPaths.begin(),
-                            selectedProject)) + 1u) +
-                        "\nCtrl-click toggles; Shift-click selects a range."
-                    : project.projectName +
-                        "\nCtrl-click toggles; Shift-click selects a range.";
-                LabTooltip(tooltip.c_str());
                 ImGui::PopID();
             }
             ImGui::Spacing();
@@ -1905,9 +1864,6 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                         RenderRawGalleryContextActions(source->absolutePath);
                         ImGui::EndPopup();
                     }
-                    const std::string tooltip = source->relativePathKey +
-                        "\nOriginal RAW. Double-click creates a new project.";
-                    LabTooltip(tooltip.c_str());
                     ImGui::PopID();
                 }
             }
@@ -2664,7 +2620,6 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                         gap * 0.5f;
                     drag.dropKind = RawGalleryFilmstripDropKind::Reorder;
                     drag.insertionStackIndex = insertionIndex;
-                    drag.dropVisibleStacks = filmstripStacks;
                     drag.animationEndMinimum = ImVec2(
                         filmstripStart.x +
                             (alignedSlots ? (insertionIndex < slots.count ? slots.Position(insertionIndex) : slots.Position(slots.count-1)+slots.ItemWidth(slots.count-1)+gap) : static_cast<float>(insertionIndex) * slotWidth),
@@ -2673,17 +2628,19 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                         drag.deliveryHandledThisFrame = true;
                         drag.animationStartMinimum = drag.proxyMinimum;
                         drag.phaseStartedAt = ImGui::GetTime();
-                        if (drag.collapsedStackSource) {
+                        drag.dropVisibleStacks = filmstripStacks;
+                        if (drag.collapsedStackSource && !m_PermanentGalleryWorkspace) {
                             drag.phase = RawGalleryFilmstripDragPhase::
                                 AwaitingStackChoice;
                             drag.popupRequested = true;
                         } else {
                             const bool changed =
                                 ReorderRawWorkspaceFilmstripSources(
-                                    { drag.sourceKey },
+                                    m_PermanentGalleryWorkspace ? drag.sourceStackMembers :
+                                        std::vector<std::string>{drag.sourceKey},
                                     drag.dropVisibleStacks,
                                     drag.insertionStackIndex,
-                                    drag.sourceStackMembers.size() > 1u);
+                                    !m_PermanentGalleryWorkspace && drag.sourceStackMembers.size() > 1u);
                             drag.phase = changed
                                 ? RawGalleryFilmstripDragPhase::Settling
                                 : RawGalleryFilmstripDragPhase::Returning;
@@ -2851,7 +2808,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                 drag.phase != RawGalleryFilmstripDragPhase::Idle
                     ? FindRawWorkspaceSourceByKey(drag.sourceKey)
                     : nullptr;
-            if (dragSource != nullptr) {
+            if (dragSource != nullptr && !gridBrowse.transfer.active && !gridBrowse.transfer.returning) {
                 const auto drawProxyImage = [](
                     ImDrawList* drawList,
                     const ImRect& area,
@@ -3071,7 +3028,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
     const auto renderAnimatedGroup = [&](
         const std::string& groupKey,
         const std::string& label,
-        std::size_t itemCount, const auto& itemAt, const std::string& detail = {}) {
+        std::size_t itemCount, const auto& itemAt) {
         if (itemCount == 0) {
             return;
         }
@@ -3097,7 +3054,6 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
             "##GalleryFolderHeader",
             ImVec2(headerWidth, headerHeight));
         const bool headerHovered = ImGui::IsItemHovered();
-        if(headerHovered && !detail.empty())ImGui::SetTooltip("%s",detail.c_str());
         if (ImGui::IsItemClicked() && !gridBrowse.groupCount) {
             if (targetExpanded) {
                 m_RawWorkspaceLabCollapsedGalleryGroups.insert(groupKey);
@@ -3221,7 +3177,6 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                 const bool clicked = ImGui::IsItemClicked();
                 ImGui::PopID();
                 if (hovered) {
-                    ImGui::SetTooltip("%s", item.label.c_str());
                     m_RawWorkspaceLabFilmstripHoverSourceKey = item.source->relativePathKey;
                     m_RawWorkspaceLabFilmstripHoverProjectPath = item.projectPath;
                     m_RawWorkspaceLabFilmstripHoverFrame = ImGui::GetFrameCount();
@@ -3311,6 +3266,21 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                 std::max(0, rowCount - 1) * rowGap;
             const float animatedHeight = fullHeight * easedExpansion;
             const ImVec2 contentStart = ImGui::GetCursorScreenPos();
+            if (marqueeGrid && marquee.Released() && marquee.Active()) {
+                const auto cells=marquee.Intersections(contentStart,{tileWidth,tileHeight},
+                    {tileWidth+gap,tileHeight+rowGap},columns,rowCount,animatedHeight);
+                for(int row=cells.first;row<=cells.last;++row) {
+                    for(int col=cells.left;col<=cells.right;++col) {
+                        const auto index=static_cast<std::size_t>(row)*columns+col;
+                        if (index>=itemCount) break;
+                        const auto item=itemAt(index);
+                        if (!item.source) continue;
+                        if (item.stackMembers) marquee.hits.insert(marquee.hits.end(),
+                            item.stackMembers->begin(),item.stackMembers->end());
+                        else marquee.hits.push_back(item.source->relativePathKey);
+                    }
+                }
+            }
             if (m_PermanentGalleryWorkspace && (layoutMotion.Active() || layoutMotion.AnchorPending())) {
                 for (std::size_t index = 0; index < itemCount; ++index) {
                     const auto& item = itemAt(index);
@@ -3426,7 +3396,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
             const auto end = ImGui::GetCursorScreenPos();
             const ImRect area(start, {start.x+availableWidth,std::max(end.y,start.y+tileHeight+32.f)});
             if (ImGui::BeginDragDropTargetCustom(area,ImGui::GetID(group ? "StackDropB" : "StackDropA"))) {
-                if (const auto* payload = ImGui::AcceptDragDropPayload("RawGalleryGridMembers")) {
+                if (const auto* payload = ImGui::AcceptDragDropPayload(kRawGalleryGridMembersPayload)) {
                     if (payload->IsDelivery() && gridBrowse.dragGroup != group) {
                         gridBrowse.pendingMembers = gridBrowse.groups[group];
                         gridBrowse.pendingGroup = group;
@@ -3443,7 +3413,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
         gridGroup = -1;
         if (gridBrowse.openedFrame != ImGui::GetFrameCount() &&
             ((ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape,false)) ||
-             (!gridImageHovered && ImGui::IsWindowHovered() && ImGui::IsMouseClicked(0) && !ImGui::GetDragDropPayload())))
+             (marquee.Released() && !marquee.Active())))
             gridBrowse.Close();
     } else if (!projectsOnly && m_PermanentGalleryWorkspace) {
         const auto& stacks = ResolveRawWorkspaceVisibleGalleryStacks();
@@ -3458,7 +3428,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                     if(!source || m_RawWorkspaceLabGalleryViewsBySource.find(cover)==m_RawWorkspaceLabGalleryViewsBySource.end())return {};
                     return {source,source->fileName,{},nullptr,"stack:"+stack.sourceKeys.front(),
                         &stack.sourceKeys,stack.hasSavedBracketingResult};
-                },section.dateDetail);
+                });
         }
     } else if (!projectsOnly) {
         for (const auto& group : presentation.groups) {
@@ -3470,6 +3440,29 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
         }
     }
 
+    if (marqueeGrid) {
+        if (!gridImageHovered && !gridBrowse.transfer.active && !layoutMotion.Active() &&
+            !m_RawGalleryGroupsMoving && !marquee.Released())
+            marquee.Start(gridBrowse.navigationRevision,ImGui::GetScrollY(),m_RawWorkspace.selectedSourceKeys);
+        if (marquee.Pressed()) {
+            m_RawWorkspaceLabGalleryScrollTargetY+=marquee.EdgeScroll(tileHeight);
+            marquee.Draw();
+            if (marquee.Released()) {
+                const bool changed=marquee.Commit(m_RawWorkspace.selectedSourceKeys);
+                if (changed || !m_RawWorkspaceLabSelectedProjectPaths.empty()) {
+                    m_RawWorkspaceLabSelectedProjectPaths.clear();
+                    m_RawWorkspaceLabFocusedProjectPath.clear();
+                    m_RawWorkspaceLabFocusedProjectName.clear();
+                    m_RawWorkspaceLabProjectSelectionAnchor.clear();
+                    const auto& keys=m_RawWorkspace.selectedSourceKeys;
+                    m_RawWorkspace.selectedSourceKey=keys.empty()?std::string{}:keys.back();
+                    InvalidateRawWorkspaceGalleryPresentation(false);
+                    PersistRawWorkspaceCatalog();
+                    SaveRawWorkspaceAppState();
+                }
+            }
+        }
+    }
     if (!gridBrowse.pendingMembers.empty() || gridBrowse.pendingGroup >= 0) {
         // Empty destinations use the moving set as their seed, preserving the
         // established grouping save/notification path.
@@ -3896,10 +3889,6 @@ void EditorModule::RenderRawWorkspaceLabGalleryImagePreviewPanel() {
             m_RawGalleryInspectionShowBefore =
                 !m_RawGalleryInspectionShowBefore;
         }
-        LabTooltip(
-            hasSavedProject
-                ? "Click to switch between the original and saved edit."
-                : "Original image preview.");
     } else {
         ImGui::Dummy(imageArea);
     }

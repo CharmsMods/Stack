@@ -99,6 +99,8 @@ bool EditorModule::StartBracketingProcessing(bool publish,std::string* error) {
     job->recipeIdentity=ui.storedRecipe;
     Stack::Project::BracketingJobRequest request;
     request.store=m_Project->store;request.snapshot=snapshot;request.setId=set->sourceSetId;
+    request.memoryBudgetBytes=ui.galleryHostBytes;
+    request.workerLimit=ui.galleryWorkerLimit;
     request.cacheRoot=AppPaths::GetCacheDirectory();
     request.recipe=ui.recipe;
     if(ui.result&&!ui.failed)request.analysis=ui.result->analysis;
@@ -318,9 +320,33 @@ void EditorModule::TickBracketing(bool foreground) {
                     ui.requestDetail=true;
                 }
                 m_MultiFrameGraphProcessingTaskState=Async::TaskState::Ready;
-                ui.activityNotifier.CompleteActivity(ui.activity,
-                    ui.recipe.reconstruction==Raw::Bracketing::ReconstructionMode::Panorama ? "Panorama RAW result ready." : "Bracket RAW result ready.",
-                    ui.activityMeaningful && !job->restoredFromProject);
+                if (ui.galleryBackground && !job->restoredFromProject && m_DocumentPersistenceEnabled) {
+                    ++ui.galleryResultSaves;
+                    ui.activityNotifier.UpdateActivity(ui.activity,"Saving merged project");
+                    const std::weak_ptr<Stack::Editor::BracketingSession> state=m_Bracketing;
+                    // The normal managed save stages the immutable result on a worker
+                    // and merges its result record only into a still-matching revision.
+                    // An interactive edit can continue while that snapshot is written.
+                    EnqueueCurrentProjectSave(Stack::Project::ProjectSaveReason::Autosave,{},[this,state,
+                        revision=ui.completedRevision,recipe=ui.completedRecipe,activity=ui.activity,
+                        notifier=ui.activityNotifier,lease=ui.activityLease](bool saved) {
+                        const auto session=state.lock();
+                        if (session && session->galleryResultSaves) --session->galleryResultSaves;
+                        const bool current=session && session==m_Bracketing && m_Project->snapshot &&
+                            m_Project->snapshot->hdrInputRevision==revision && session->completedRecipe==recipe;
+                        const auto* set=current ? Stack::Project::FindSourceSet(*m_Project->snapshot,session->setId) : nullptr;
+                        if (!saved || (current && (!set || !Stack::Project::HasSavedBracketingResult(*m_Project->snapshot,*set)))) {
+                            const std::string message="The merge finished, but its result could not be saved in the project.";
+                            if (current) session->status=message;
+                            if (activity) notifier.FailActivity(activity,message);
+                            else notifier.Error(message);
+                        } else notifier.CompleteActivity(activity,"Merged project saved.",false);
+                    });
+                } else {
+                    ui.activityNotifier.CompleteActivity(ui.activity,
+                        ui.recipe.reconstruction==Raw::Bracketing::ReconstructionMode::Panorama ? "Panorama RAW result ready." : "Bracket RAW result ready.",
+                        ui.activityMeaningful && !job->restoredFromProject);
+                }
             } else if(job->result.status==Raw::Bracketing::BracketingResult::Status::Failed &&
                 Stack::AutoBracket::IsBurstMemoryFailure(ui.status)) {
                 ui.waitingForMemory=true;ui.failed=false;ui.pending=true;

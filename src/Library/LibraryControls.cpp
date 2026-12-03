@@ -19,14 +19,19 @@ float Motion(const char* name, float target, float initial, float duration) {
     return value;
 }
 
-void DrawIconShape(Icon icon, ImVec2 origin, float size, ImU32 color) {
-    auto* draw = ImGui::GetWindowDrawList();
+void DrawIconShape(Icon icon, ImVec2 origin, float size, ImU32 color, ImDrawList* draw) {
     const float s = size / 24.f;
     const auto p = [&](float x, float y) { return ImVec2(origin.x + x * s, origin.y + y * s); };
     const auto line = [&](float x, float y, float x2, float y2) {
         draw->AddLine(p(x, y), p(x2, y2), color, 1.65f * s);
     };
     switch (icon) {
+    case Icon::Export:
+        line(12,15,12,3);line(7,8,12,3);line(12,3,17,8);
+        line(4,13,4,20);line(4,20,20,20);line(20,20,20,13);break;
+    case Icon::Trash:
+        line(3,6,21,6);line(9,3,15,3);line(6,8,7,21);
+        line(7,21,17,21);line(17,21,18,8);line(10,10,10,18);line(14,10,14,18);break;
     case Icon::Gallery:
         draw->AddRect(p(3, 4), p(21, 20), color, 2.f * s, 0, 1.65f * s);
         draw->AddCircleFilled(p(8, 9), 1.6f * s, color, 12);
@@ -99,8 +104,8 @@ void DrawIconShape(Icon icon, ImVec2 origin, float size, ImU32 color) {
 
 } // namespace
 
-void DrawIcon(Icon icon, ImVec2 origin, float size, ImU32 color) {
-    DrawIconShape(icon, origin, size, color);
+void DrawIcon(Icon icon, ImVec2 origin, float size, ImU32 color, ImDrawList* draw) {
+    DrawIconShape(icon, origin, size, color,draw ? draw : ImGui::GetWindowDrawList());
 }
 
 bool ReducedMotion() {

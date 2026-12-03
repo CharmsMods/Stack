@@ -68,6 +68,12 @@ class GalleryFilesystemBrowser final : public GalleryFilesystemView {
 public:
     GalleryFilesystemBrowser();
     void Open(const std::filesystem::path& current);
+    std::vector<std::filesystem::path> SnapshotProtectedPaths() const;
+    // Construct and query this guard on the file worker.
+    static BrowserFiles::Guard BuildProtectionGuard(std::vector<std::filesystem::path> paths);
+    bool RequestNewFolder(const std::vector<std::filesystem::path>& sources);
+    using ErrorReporter = std::function<void(const std::string&)>;
+    void SetErrorReporter(ErrorReporter reporter);
     using ProtectionProvider = std::function<std::vector<std::filesystem::path>()>;
     void SetProtectionProvider(ProtectionProvider provider) { protectionProvider_ = std::move(provider); }
     bool FileOperationBusy() const override;

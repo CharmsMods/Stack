@@ -683,6 +683,7 @@ bool EditorModule::ClearDirtyIfRevision(std::uint64_t expectedRevision) {
 }
 
 void EditorModule::RequestWorkerShutdownForAppClose() {
+    if (m_Bracketing && m_Bracketing->galleryImportCancel) *m_Bracketing->galleryImportCancel = true;
     m_Viewport.SuspendComparison();
     CancelFullQualityRenderRequest("Full-quality rendering was canceled because the project is closing.");
     m_RenderPresentation = {};

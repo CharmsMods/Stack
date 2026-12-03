@@ -70,6 +70,7 @@ namespace ImGuiExtras { struct GlassControlState; }
 #include "Raw/MultiFrameDenoise/Processor.h"
 #include "Raw/MultiFrameHdr/Processor.h"
 #include "Raw/RawWorkspace.h"
+#include "Raw/GalleryProcessingSources.h"
 #include "Raw/RawWorkspaceManagedGraph.h"
 #include "Raw/RawEditAttributes.h"
 #include "Raw/RawGalleryInspection.h"
@@ -317,8 +318,13 @@ public:
     bool IsBracketingToolActive() const;
     void OpenBracketingTool();
     void BindBracketingSourceNodeEditor();
-    void BeginBracketingDraft(bool newProject = false);
-    void CreateBracketingCaptureSet(const std::vector<std::filesystem::path>& paths, bool background = false);
+    void BeginBracketingDraft(bool newProject = false, bool useGallerySelection = true);
+    std::shared_ptr<Stack::RawWorkspace::GallerySourceClaim> HoldGallerySources(const std::vector<std::filesystem::path>& sources);
+    void RefreshGalleryProcessingVisibility();
+    bool QueueGalleryBurst(const std::vector<std::filesystem::path>& captures);
+    void CreateBracketingCaptureSet(const std::vector<std::filesystem::path>& paths, bool background = false,
+        std::uint64_t hostBytes = 0, unsigned workerLimit = 0,
+        const std::filesystem::path& sourceRoot = {}, const std::map<int,int>& orientationOverrides = {});
     bool IsGalleryBracketProcessing() const;
     void SyncBracketingSelection();
     void SelectBracketingSources(const std::vector<std::string>& keys, bool toggle, bool range);
@@ -1161,6 +1167,11 @@ public:
     const Stack::RawWorkspace::WorkspaceState& GetRawWorkspaceState() const { return m_RawWorkspace; }
     void SetRawWorkspaceFolder(const std::filesystem::path& root);
     void OpenGalleryOriginalInNewTab(const std::filesystem::path& root, const std::filesystem::path& original);
+    bool QueueGalleryDenoise(const std::filesystem::path& capture);
+    void StartGalleryDenoise(const std::filesystem::path& root, const std::filesystem::path& capture,
+        const std::string& modelSha256);
+    bool IsGalleryDenoiseProcessing() const;
+    bool OpenFullDenoiseEditor();
     const std::vector<std::filesystem::path>& GetRawWorkspaceSourceFolders() const { return m_RawWorkspace.registeredSourceFolders; }
     bool IsRawWorkspaceAllFolders() const { return m_RawWorkspace.allSourceFolders; }
     void SetRawWorkspaceAllFolders(bool allFolders);
@@ -1170,7 +1181,7 @@ public:
     void SetGalleryFileProtectionProvider(std::function<std::vector<std::filesystem::path>()> provider) {
         m_RawGalleryNavigator.SetFileProtectionProvider(std::move(provider));
     }
-    bool GalleryFileOperationBusy() const { return m_RawGalleryNavigator.FileOperationBusy(); }
+    bool GalleryFileOperationBusy() const { return m_RawGalleryDeletionPending || m_RawGalleryNavigator.FileOperationBusy(); }
     void AppendGalleryFileDependencies(std::vector<std::filesystem::path>& paths) const;
     bool IsRawWorkspaceFolderBrowserOpen() const { return m_RawGallerySourceFoldersOpen; }
     const std::vector<Stack::RawWorkspace::SourceFolderCard>& GetRawWorkspaceSourceFolderCards() const;
@@ -1327,6 +1338,7 @@ public:
         // Gallery catalog. Empty callers resolve provenance when enqueued.
         std::filesystem::path sourceWorkspaceRoot;
         Stack::Renderer::GalleryTransitionOrigin transitionOrigin;
+        std::string denoiseModel;
     };
     struct RawGalleryOpenSelection {
         std::vector<RawGalleryOpenItem> items;
@@ -2042,6 +2054,13 @@ private:
     RawGalleryQueueRequestHandler m_RawGalleryQueueRequestHandler;
     ProjectQueueRequestHandler m_ProjectQueueRequestHandler;
     RawGalleryOpenSelectionHandler m_RawGalleryOpenSelectionHandler;
+    std::vector<RawGalleryOpenItem> m_GalleryDenoiseAwaitingModel;
+    bool m_GalleryDenoiseInstallPrompt = false;
+    bool m_GalleryDenoiseOpening = false;
+    bool m_GalleryDenoiseRendering = false;
+    bool m_GalleryDenoiseControlsOpen = false;
+    void RenderPendingGalleryDenoise();
+    void RenderGalleryDenoiseControls();
     bool m_PermanentGalleryWorkspace = false;
     std::function<void()> m_GalleryNavigationHandler;
     RawGalleryInspectionRequestHandler m_RawGalleryInspectionRequestHandler;
@@ -2130,6 +2149,11 @@ private:
     mutable int m_GalleryActivityQuickCount = 0, m_GalleryActivityStandardCount = 0;
     bool m_RawWorkspaceCatalogChanged = false;
     std::uint64_t m_RawWorkspaceNavigatorRevision = 1;
+    std::shared_ptr<Stack::RawWorkspace::GalleryProcessingSources> m_GalleryProcessingSources;
+    std::uint64_t m_GalleryProcessingSourceRevision = 0;
+    std::uint64_t m_GalleryHiddenKeysNavigatorRevision = 0;
+    std::unordered_set<std::string> m_GalleryHiddenSourceKeys;
+    void RefreshGalleryHiddenSourceKeys();
     std::uint64_t m_RawWorkspaceGalleryPresentationRevision = 0;
     Stack::RawWorkspace::GalleryPresentation m_RawWorkspaceGalleryPresentationCache;
     std::atomic<std::uint64_t> m_RawWorkspaceSimilarityGeneration { 0 };
@@ -3442,7 +3466,7 @@ private:
     void RenderRawGalleryPropertyActions(const Stack::RawWorkspace::SourceRecord* source = nullptr,
         const std::filesystem::path& projectPath = {});
     // Edit-control availability needs only the focused item, not bracket inputs.
-    Stack::RawGalleryActions::Context CaptureRawGalleryActionContext(bool editControlsOnly = false);
+    Stack::RawGalleryActions::Context CaptureRawGalleryActionContext(bool editControlsOnly = false, const std::vector<std::string>* explicitSources=nullptr);
     void RenderRawGalleryProperties(const Stack::RawWorkspace::SourceRecord* source,
         const std::shared_ptr<const Raw::RawMetadata>& metadata,
         const std::filesystem::path& projectPath,
@@ -3452,6 +3476,9 @@ private:
         const Stack::RawGalleryActions::Context& context);
     void RenderRawGalleryContextActions(const std::filesystem::path& focusedPath);
     void HandleRawGalleryActionShortcuts();
+    void BeginGalleryThrow(const std::string& key,const std::vector<std::string>* group,bool collapsed,
+        const ImRect& bounds);
+    bool UpdateGalleryThrow();
     void RefreshRawGalleryAfterFileMove(const std::filesystem::path& root);
     void RequestPasteRawEditAttributesForGalleryTargets(
         std::vector<Stack::RawWorkspace::SourceRecord> sources,

@@ -66,6 +66,9 @@ void EditorModule::RenderRawWorkspaceSectionPanel(
         if (visible && m_PermanentGalleryWorkspace) {
             if (libraryNavigation) libraryNavigation();
             RenderRawGalleryFolderPanel();
+        } else if (visible && m_Project->rawLayers.State().denoiseEditor != Stack::Project::DenoiseEditor::None &&
+                   (m_Project->rawLayers.State().denoiseEditor == Stack::Project::DenoiseEditor::Compact || m_GalleryDenoiseControlsOpen)) {
+            RenderGalleryDenoiseControls();
         } else if (visible) {
             const bool bracketSource=IsBracketingToolActive();
             const auto tabButton=[&](const char* label,int tab) {

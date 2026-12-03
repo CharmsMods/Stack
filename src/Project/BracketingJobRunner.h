@@ -22,6 +22,7 @@ struct BracketingJobRequest {
     // Zero uses the normal hardware/memory policy. Background maintenance
     // requests at most half the logical CPUs to leave room for user projects.
     std::uint32_t workerLimit = 0;
+    std::uint64_t memoryBudgetBytes = 0;
     std::function<void()> didRestoreResult;
 };
 // Open the committed measurement first. If it has disappeared, recover one

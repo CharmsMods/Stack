@@ -299,14 +299,15 @@ ViewAction QueueView::RenderWorkspace(const std::vector<Item>& items,
                 const bool hovered = ImGui::IsItemHovered();
                 ImGui::PopStyleColor();
                 if (hovered) {
-                    ImGui::BeginTooltip();
-                    ImGui::TextUnformatted(row.name.c_str());
-                    if (!item.status.empty()) {
-                        ImGui::PushTextWrapPos(420 * s);
-                        ImGui::TextUnformatted(item.status.c_str());
-                        ImGui::PopTextWrapPos();
+                    if (ImGui::BeginTooltip()) {
+                        ImGui::TextUnformatted(row.name.c_str());
+                        if (!item.status.empty()) {
+                            ImGui::PushTextWrapPos(420 * s);
+                            ImGui::TextUnformatted(item.status.c_str());
+                            ImGui::PopTextWrapPos();
+                        }
+                        ImGui::EndTooltip();
                     }
-                    ImGui::EndTooltip();
                 }
                 ImGui::SetCursorScreenPos(ImVec2(low.x, low.y + 25 * s));
                 bool included = item.selected;

@@ -133,6 +133,7 @@ struct GalleryFilesystemBrowser::FileSession {
     std::optional<BrowserFiles::Result> ready;
     std::atomic<bool> completed{false};
     std::weak_ptr<State> requestingView;
+    ErrorReporter reportError;
     bool busy = false, recovery = false;
     std::string undo, redo, message;
 };
@@ -140,10 +141,34 @@ struct GalleryFilesystemBrowser::FileSession {
 GalleryFilesystemBrowser::GalleryFilesystemBrowser()
     : files_(std::make_shared<FileSession>()) {}
 
-void GalleryFilesystemBrowser::Open(const fs::path& current) {
-    OpenView(current, AppPaths::GetCacheDirectory() / "FolderSearch");
+void GalleryFilesystemBrowser::SetErrorReporter(ErrorReporter reporter) {
+    files_->reportError = std::move(reporter);
+    state_->directoryErrorReporter = files_->reportError;
 }
 
+void GalleryFilesystemBrowser::Open(const fs::path& current) {
+    OpenView(current, AppPaths::GetCacheDirectory() / "FolderSearch");
+    state_->directoryErrorReporter = files_->reportError;
+}
+
+std::vector<fs::path> GalleryFilesystemBrowser::SnapshotProtectedPaths() const {
+    return protectionProvider_ ? protectionProvider_() : std::vector<fs::path>{};
+}
+
+BrowserFiles::Guard GalleryFilesystemBrowser::BuildProtectionGuard(std::vector<fs::path> paths) {
+    return BuildGuard(std::move(paths));
+}
+
+bool GalleryFilesystemBrowser::RequestNewFolder(const std::vector<fs::path>& sources) {
+    if(sources.empty() || !FileInputAvailable())return false;
+    const auto parent=sources.front().parent_path();
+    if(parent.empty() || !std::all_of(sources.begin(),sources.end(),[&](const auto& path){return path.parent_path()==parent;}))
+        return false;
+    Open(parent);
+    BeginFolderName(FileAction::MoveImagesToNewFolder,parent);
+    state_->renameFile->images=sources;
+    return true;
+}
 bool GalleryFilesystemBrowser::FileOperationBusy() const { return files_->busy; }
 bool GalleryFilesystemBrowser::FileInputAvailable() const {
     return !files_->busy && !files_->recovery;
@@ -152,27 +177,30 @@ bool GalleryFilesystemBrowser::FileInputAvailable() const {
 void GalleryFilesystemBrowser::SubmitFile(BrowserFiles::Request request) {
     auto session = files_;
     if (session->busy) return;
-    auto protectedPaths = protectionProvider_ ? protectionProvider_() : std::vector<fs::path>{};
+    auto protectedPaths = SnapshotProtectedPaths();
     session->busy = true;
     session->requestingView = state_;
     session->message.clear();
     if (!Async::TaskSystem::Get().SubmitHighPriority("Organizing Gallery files",
-        [session, request = std::move(request), paths = std::move(protectedPaths)]() mutable {
+        [session, request = std::move(request), paths = std::move(protectedPaths), reportError = session->reportError]() mutable {
             BrowserFiles::Result result;
             try {
                 auto guard = BuildGuard(std::move(paths));
                 result = session->history.Run(request, guard);
             } catch (const std::exception& e) {
+                result.failed = true;
                 result.message = e.what();
                 result.recovery = session->recovery;
                 result.undo = session->undo;
                 result.redo = session->redo;
             }
+            if (result.failed && reportError) reportError(result.message);
             { std::lock_guard lock(session->mutex); session->ready = std::move(result); }
             session->completed.store(true);
         })) {
         session->busy = false;
         session->message = "Could not schedule the file operation.";
+        if (session->reportError) session->reportError(session->message);
     }
 }
 
@@ -294,6 +322,8 @@ void GalleryFilesystemBrowser::RenderFileDialogs() {
         if (s.nameRequested) ImGui::OpenPopup(title);
         if (ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
             if (s.nameRequested) ImGui::SetKeyboardFocusHere();
+            if(s.renameFile->action==FileAction::MoveImagesToNewFolder)
+                ImGui::Text("Create a folder and move %zu selected photos into it.",s.renameFile->images.size());
             const bool enter = ImGui::InputText("##FolderName", s.fileName, sizeof(s.fileName),
                 ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue);
             s.nameRequested = false;

@@ -13,6 +13,7 @@
 #include "Async/TaskSystem.h"
 #include "Async/UiInteraction.h"
 #include "Library/LibraryManager.h"
+#include "OnlineDenoise/OnlineDenoiseModels.h"
 #include "Editor/Internal/EditorRenderWorkerScheduling.h"
 #include "Editor/NodeGraph/EditorNodeGraphSerializer.h"
 #include "Editor/NodeGraph/Serialization/EditorNodeGraphImageSerialization.h"
@@ -1124,14 +1125,23 @@ void EditorModule::TickDeferredLoadedProjectApply(double projectApplyBudgetMs) {
             m_Project->lastEditTime = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0;
             m_Project->lastAutosaveTime = -1.0;
             m_Project->lastAutosaveAttemptTime = -1.0;
-            if (IsRawWorkspaceProjectActive() &&
+            const bool galleryDenoise = m_GalleryDenoiseOpening &&
+                m_Project->rawLayers.State().denoiseEditor == Stack::Project::DenoiseEditor::Compact;
+            if (!galleryDenoise && IsRawWorkspaceProjectActive() &&
                 !IsMultiFrameRawProjectActive()) {
                 // Project opening is a presentation boundary: publish and
                 // adopt a display-sized frame first, then immediately start
                 // the cancelable native refinement.
                 NoteRawWorkspaceProjectOpenPreview();
             }
-            MarkRenderRefreshDirty();
+            if (galleryDenoise) {
+                // This Gallery drop is already admitted for native inference.
+                // Its first render is the requested job; a fit-sized model pass
+                // would compete with it and cannot satisfy the finished request.
+                std::string reason;
+                m_GalleryDenoiseRendering = RequestFullQualityRender(&reason);
+                if (!m_GalleryDenoiseRendering) { FailDeferredLoadedProjectApply(reason); return; }
+            } else MarkRenderRefreshDirty();
             m_DeferredLoadedProjectApply.targetRenderRevision =
                 m_RenderRevision;
             m_DeferredLoadedProjectApply.acceptedRenderGenerationAtStart =
@@ -1175,6 +1185,10 @@ void EditorModule::TickDeferredLoadedProjectApply(double projectApplyBudgetMs) {
         case DeferredLoadedProjectApplyState::Step::WaitForFirstRender:
             m_DeferredLoadedProjectApply.statusText = "Rendering first frame...";
             {
+            if (m_GalleryDenoiseOpening && m_GalleryDenoiseRendering) {
+                std::string failure;
+                if (DidFullQualityRenderFail(&failure)) { FailDeferredLoadedProjectApply(failure); return; }
+            }
             const bool awaitingRawProject =
                 m_DeferredLoadedProjectApply.project &&
                 (m_DeferredLoadedProjectApply.project->projectKind ==
@@ -1262,6 +1276,16 @@ void EditorModule::PumpNonRenderingWork(double projectApplyBudgetMs, bool foregr
             return;
         }
         m_LastNonRenderingPumpFrame = frame;
+    }
+
+    // First use checks the local model off-thread. A tab switch while it is
+    // checking must still let the original Gallery request reach the queue.
+    if (!foreground && !m_GalleryDenoiseAwaitingModel.empty()) {
+        const auto* model = Stack::OnlineDenoise::FindOnlineModel(m_GalleryDenoiseAwaitingModel.front().denoiseModel);
+        if (model && Stack::OnlineDenoise::GetOnlineModelStatus(*model).state == Stack::OnlineDenoise::DownloadState::Installed) {
+            m_GalleryDenoiseInstallPrompt = false;
+            RenderPendingGalleryDenoise();
+        }
     }
 
     const bool deferGraphPanWork = foreground &&

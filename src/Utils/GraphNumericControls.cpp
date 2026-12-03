@@ -125,9 +125,10 @@ void DrawInvalidFeedback(const ImRect& rect, float scale) {
     ImGui::GetWindowDrawList()->AddLine(
         ImVec2(rect.Min.x, rect.Max.y), rect.Max, color, 1.4f * scale);
     ImGui::SetNextWindowPos(ImVec2(rect.Min.x, rect.Max.y + 4.0f * scale));
-    ImGui::BeginTooltip();
-    ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_Text), "Invalid value. Previous value restored.");
-    ImGui::EndTooltip();
+    if (ImGui::BeginTooltip()) {
+        ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_Text), "Invalid value. Previous value restored.");
+        ImGui::EndTooltip();
+    }
 }
 
 template <typename T>

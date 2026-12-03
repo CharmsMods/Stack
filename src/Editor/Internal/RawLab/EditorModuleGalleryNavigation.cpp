@@ -18,6 +18,13 @@ void EditorModule::PresentGalleryOpeningImage(ImVec2& minimum,ImVec2& maximum,un
 
 Stack::Renderer::GalleryTransitionOrigin EditorModule::CaptureGalleryTransitionOrigin(
     const std::filesystem::path& subject,const std::string& explicitKey,const ImRect& explicitBounds) {
+    auto& transfer=m_RawWorkspaceGalleryGridStacks.transfer;
+    if(transfer.dispatching && explicitKey.empty() && !transfer.paths.empty() && subject==transfer.paths.front()) {
+        auto origin=transfer.photos.front();
+        origin.minimum=transfer.minimum;origin.maximum=transfer.maximum;
+        for(size_t i=0;i<origin.trailing.size();++i)origin.trailing[i]=transfer.photos[i+1].thumbnail;
+        return origin;
+    }
     Stack::Renderer::GalleryTransitionOrigin origin;
     origin.subject=subject.lexically_normal().generic_u8string();
     std::string key=explicitKey;

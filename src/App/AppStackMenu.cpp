@@ -60,6 +60,10 @@ void AppShell::RenderStackMenu() {
         if (m_ActiveProjectWorkspace == m_GalleryWorkspaceId &&
             (m_CurrentTabId == 3 || m_CurrentTabId == 5)) {
             m_Editor->RenderRawWorkspaceGalleryFileMenu();
+            if (fileMenuItem("Project library", nullptr, m_FileOpenProjectTexture, CanSwitchProjectWorkspace())) {
+                m_NavigationRail.galleryView = false;
+                QueueRailNavigation(static_cast<int>(Stack::Workspace::Id::Library));
+            }
             menuSeparator();
         }
         if (fileMenuItem(
@@ -155,6 +159,7 @@ void AppShell::RenderStackMenu() {
             m_SettingsPopupOpen = true;
             m_SettingsPopupOpenedAt = ImGui::GetTime();
         }
+        if (ImGui::MenuItem("Errors")) OpenErrorCenter();
         ImGui::EndPopup();
     }
     ImGui::PopStyleVar(5);

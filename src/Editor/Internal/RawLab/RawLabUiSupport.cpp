@@ -1,3 +1,4 @@
+#include "Utils/HoverHints.h"
 #include "App/WorkspacePanelTab.h"
 #include "Utils/GlassControls.h"
 #include "Editor/Internal/RawLab/RawLabUiSupport.h"
@@ -45,7 +46,7 @@ float AnimateRawLabDrawerHeight(
 }
 
 void LabTooltip(const char* text, ImGuiHoveredFlags flags) {
-    if (text != nullptr && text[0] != '\0' && ImGui::IsItemHovered(flags)) {
+    if (Stack::Ui::HoverHintsEnabled() && text != nullptr && text[0] != '\0' && ImGui::IsItemHovered(flags)) {
         ImGui::SetTooltip("%s", text);
     }
 }

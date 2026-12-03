@@ -1,4 +1,5 @@
 #include "Selection.h"
+#include "Raw/Bracketing/CaptureWarnings.h"
 #include "Raw/Bracketing/GroupSuggestion.h"
 #include "Raw/Bracketing/SourceSetIdentity.h"
 #include "Raw/RawCaptureCompatibility.h"
@@ -76,37 +77,15 @@ SelectedBurst MakeBurst(const std::vector<const Capture*>& members) {
     return burst;
 }
 
-// A day-separated outlier from a tight majority, or a day gap corroborated
-// by a large focal-length change. Missing tags and exposure are never votes.
 void FindCaptureWarnings(const std::vector<const Capture*>& members, SelectionResult& result) {
-    std::vector<const Capture*> timed;
+    std::vector<Raw::Bracketing::CaptureTimeAndLens> metadata;
+    metadata.reserve(members.size());
     for (const auto* member : members)
-        if (member->metadata.captureTimestamp > 0) timed.push_back(member);
-    if (timed.size() < 2) return;
-    std::stable_sort(timed.begin(), timed.end(), [](const auto* a, const auto* b) {
-        return a->metadata.captureTimestamp < b->metadata.captureTimestamp;
+        metadata.push_back({member->metadata.captureTimestamp, member->metadata.focalLengthMm});
+    Raw::Bracketing::FindCaptureWarnings(metadata, [&](auto index, auto reference, const char* message) {
+        result.warnings.push_back({members[index]->source.path, SelectionIssue::CaptureMismatch,
+            message, members[reference]->source.path});
     });
-    std::size_t start = 0, bestStart = 0, bestCount = 0;
-    for (std::size_t end = 0; end < timed.size(); ++end) {
-        while (timed[end]->metadata.captureTimestamp - timed[start]->metadata.captureTimestamp > 120) ++start;
-        if (end + 1 - start > bestCount) {
-            bestStart = start;
-            bestCount = end + 1 - start;
-        }
-    }
-    const auto& anchor = *timed[bestStart + bestCount / 2];
-    const bool tightMajority = bestCount >= 2 && bestCount > members.size() / 2;
-    for (const auto* member : timed) {
-        if (std::abs(member->metadata.captureTimestamp - anchor.metadata.captureTimestamp) < 24 * 60 * 60) continue;
-        const auto shortLens = std::min(member->metadata.focalLengthMm, anchor.metadata.focalLengthMm);
-        const auto longLens = std::max(member->metadata.focalLengthMm, anchor.metadata.focalLengthMm);
-        const bool changedLens = shortLens > 0 && longLens >= 2 * shortLens;
-        if (tightMajority || changedLens)
-            result.warnings.push_back({member->source.path, SelectionIssue::CaptureMismatch, tightMajority
-                ? "Recorded at least a day from a majority of frames captured within two minutes."
-                : "The recorded times differ by at least a day and the focal lengths by at least twofold.",
-                anchor.source.path});
-    }
 }
 
 void PrepareExplicitBurst(const std::vector<Capture>& captures, SelectionResult& result) {

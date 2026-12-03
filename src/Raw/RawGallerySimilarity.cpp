@@ -531,6 +531,18 @@ bool MergeRawGalleryManualStack(
     return true;
 }
 
+bool UngroupRawGalleryStack(RawGalleryManualGrouping& grouping,const std::vector<std::string>& members) {
+    std::unordered_set<std::string> unique(members.begin(),members.end());
+    unique.erase(std::string{});
+    if (unique.size()<2) return false;
+    RemoveManualMembers(grouping,unique);
+    // Explicit detaches prevent automatic similarity grouping from recreating the stack.
+    for (const auto& key:members)
+        if (unique.erase(key)) grouping.detachedSourceKeys.push_back(key);
+    grouping.version=kRawGalleryManualGroupingVersion;
+    return true;
+}
+
 bool DetachRawGalleryManualStackMember(
     RawGalleryManualGrouping& grouping,
     const std::string& sourceKey) {
