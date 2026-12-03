@@ -20,6 +20,7 @@ target_include_directories(StackGpuDenoiseHost PRIVATE "${CMAKE_CURRENT_SOURCE_D
     "${_dml_ort_dir}/build/native/include" "${_directml_dir}/include")
 target_link_libraries(StackGpuDenoiseHost PRIVATE "${_dml_ort_dir}/${_ort_bin}/onnxruntime.lib" dxgi d3d12)
 add_dependencies(StackBurst StackGpuDenoiseHost)
+add_dependencies(${PROJECT_NAME} StackGpuDenoiseHost)
 set(_gpu_notices "$<TARGET_FILE_DIR:StackGpuDenoiseHost>/Notices")
 add_custom_command(TARGET StackGpuDenoiseHost POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dml_ort_dir}/${_ort_bin}/onnxruntime.dll"

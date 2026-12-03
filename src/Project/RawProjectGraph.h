@@ -24,6 +24,7 @@ struct RawProjectGraph {
     };
     std::vector<HiddenStart> hiddenStarts;
     int preparedSource = 0;
+    int denoiseInput = 0; // Displayed decoded RGB input to the source-owned denoiser.
     int output = 0;
 };
 

@@ -84,6 +84,8 @@ nlohmann::json SerializeLayerStack(const RawLayerStackState& state, bool include
     if(state.sourceCanvasPosition)result["sourceCanvasPosition"]={state.sourceCanvasPosition->x,state.sourceCanvasPosition->y};
     if(state.outputCanvasPosition)result["outputCanvasPosition"]={state.outputCanvasPosition->x,state.outputCanvasPosition->y};
     if(!state.offeredDepthMasks.empty())result["offeredDepthMasks"]=state.offeredDepthMasks;
+    if (state.denoiseEditor != DenoiseEditor::None)
+        result["denoiseEditor"] = state.denoiseEditor == DenoiseEditor::Compact ? "compact" : "full";
     result["sourceCanvasNotes"]=state.sourceCanvasNotes;
     result["sourceChannelOutputs"]=EditorNodeGraph::SerializeChannelOutputs(state.sourceChannelOutputs);
     result["outputCanvasNotes"]=state.outputCanvasNotes;
@@ -184,6 +186,9 @@ bool DeserializeRawLayerStack(const nlohmann::json& value, RawLayerStackState& r
             return layer;
         };
         RawLayerStackState candidate;
+        const auto denoiseMode = value.value("denoiseEditor", std::string{});
+        if (denoiseMode == "compact") candidate.denoiseEditor = DenoiseEditor::Compact;
+        else if (denoiseMode == "full") candidate.denoiseEditor = DenoiseEditor::Full;
         const auto readPosition=[&](const char* key)->std::optional<EditorNodeGraph::Vec2> {
             if(!value.contains(key))return std::nullopt;
             const auto& position=value.at(key);

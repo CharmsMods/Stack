@@ -50,7 +50,10 @@ struct RawAdjustmentLayer {
     std::optional<GraphModel::Endpoint> imageInput;
 };
 
-RawAdjustmentLayer MakeRawLayer(std::string id, std::string name);
+RawAdjustmentLayer MakeRawLayer(std::string id, std::string name, bool defaultAdjustments = true);
+bool InsertDefaultRawAdjustments(RawAdjustmentLayer& layer, std::string& error);
+
+enum class DenoiseEditor { None, Compact, Full };
 
 struct RawLayerStackState {
     RawAdjustmentLayer background = MakeRawLayer(kRawBackgroundId, "Background");
@@ -68,6 +71,7 @@ struct RawLayerStackState {
     std::optional<EditorNodeGraph::Vec2> sourceCanvasPosition, outputCanvasPosition;
     std::string sourceCanvasNotes, outputCanvasNotes;
     std::vector<EditorNodeGraph::ChannelOutput> sourceChannelOutputs;
+    DenoiseEditor denoiseEditor = DenoiseEditor::None;
 };
 
 inline constexpr const char* kRawPreparedSourceGraph = "$raw-source";

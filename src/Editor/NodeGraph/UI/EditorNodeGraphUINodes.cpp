@@ -1,3 +1,4 @@
+#include "Utils/HoverHints.h"
 #include "Editor/NodeGraph/ChannelConnectionEdit.h"
 #include "Editor/Internal/GraphConnectionContext.h"
 #include "Editor/NodeEditors/FramingControls.h"
@@ -139,7 +140,7 @@ void EditorNodeGraphUI::DrawSocketDetailCard(
     const ImVec2& anchor) {
     using namespace EditorNodeGraph::SocketPresentation;
     PrepareAnchoredDetailCard(anchor);
-    ImGui::BeginTooltip();
+    if (!ImGui::BeginTooltip()) return;
     ImGui::Text("%s — %s",
         socket.label.c_str(),
         socket.direction == EditorNodeGraph::SocketDirection::Input ? "Input" : "Output");
@@ -626,7 +627,7 @@ void EditorNodeGraphUI::RenderNode(EditorModule* editor, EditorNodeGraph::Node& 
                         ColorWithAlpha(graphStyle.canvas, 0.92f),
                         uiScale));
             }
-            if (hoveredSocket && DetailCardDelayElapsed(
+            if (hoveredSocket && Stack::Ui::HoverHintsEnabled() && DetailCardDelayElapsed(
                     "socket:" + std::to_string(node.id) + ":" + socket.id +
                     (socket.direction == EditorNodeGraph::SocketDirection::Input ? ":in" : ":out"))) {
                 DrawSocketDetailCard(editor, graph, socket, anchor->screenPos);
@@ -791,7 +792,7 @@ void EditorNodeGraphUI::RenderNode(EditorModule* editor, EditorNodeGraph::Node& 
                             uiScale));
                 }
 
-                if (hoveredSocket && DetailCardDelayElapsed(
+                if (hoveredSocket && Stack::Ui::HoverHintsEnabled() && DetailCardDelayElapsed(
                         "socket:" + std::to_string(node.id) + ":" + socket.id +
                         (socket.direction == EditorNodeGraph::SocketDirection::Input ? ":in" : ":out"))) {
                     DrawSocketDetailCard(editor, graph, socket, pin);
@@ -805,61 +806,62 @@ void EditorNodeGraphUI::RenderNode(EditorModule* editor, EditorNodeGraph::Node& 
             uiScale);
 
         if (IsSummaryOnlyNode(this, editor, node) && hovered) {
-            ImGui::BeginTooltip();
-            ImGui::TextUnformatted(node.title.empty() ? squareLabel.c_str() : node.title.c_str());
-            if (!node.definitionResolved) {
-                ImGui::TextColored(
-                    ImVec4(0.95f, 0.55f, 0.42f, 1.0f),
-                    "Unresolved definition");
-                if (!node.definitionResolutionError.empty()) {
-                    ImGui::TextWrapped(
-                        "%s",
-                        node.definitionResolutionError.c_str());
+            if (ImGui::BeginTooltip()) {
+                ImGui::TextUnformatted(node.title.empty() ? squareLabel.c_str() : node.title.c_str());
+                if (!node.definitionResolved) {
+                    ImGui::TextColored(
+                        ImVec4(0.95f, 0.55f, 0.42f, 1.0f),
+                        "Unresolved definition");
+                    if (!node.definitionResolutionError.empty()) {
+                        ImGui::TextWrapped(
+                            "%s",
+                            node.definitionResolutionError.c_str());
+                    }
+                } else if (node.kind == EditorNodeGraph::NodeKind::RawSource) {
+                    if (!node.rawSource.label.empty()) {
+                        ImGui::TextDisabled("%s", node.rawSource.label.c_str());
+                    }
+                    if (!node.rawSource.sourcePath.empty()) {
+                        ImGui::TextDisabled("%s", node.rawSource.sourcePath.c_str());
+                    }
+                } else if (node.kind==EditorNodeGraph::NodeKind::MultiFrameHdr && node.multiFrameHdr.bracketingSource) {
+                    ImGui::TextDisabled("%zu capture%s",node.multiFrameHdr.frameBindings.size(),
+                        node.multiFrameHdr.frameBindings.size()==1 ? "" : "s");
+                    if (!node.multiFrameHdr.presentationStatus.empty())
+                        ImGui::TextWrapped("%s",node.multiFrameHdr.presentationStatus.c_str());
+                    if (node.multiFrameHdr.quarantined)
+                        ImGui::TextColored(ImVec4(.95f,.55f,.42f,1.f),"Binding quarantined. Use Save Repaired Copy.");
+                } else if (node.kind == EditorNodeGraph::NodeKind::RawDevelopment) {
+                    const std::string displayName = Stack::RawRecipe::RecipeDisplayName(node.rawDevelopment.recipe);
+                    if (!displayName.empty()) {
+                        ImGui::TextDisabled("%s", displayName.c_str());
+                    }
+                    if (!node.rawDevelopment.projectStatus.empty()) {
+                        ImGui::TextDisabled("Project: %s", node.rawDevelopment.projectStatus.c_str());
+                    }
+                    if (node.rawDevelopment.edited || node.rawDevelopment.autosaved) {
+                        ImGui::TextDisabled(
+                            "State: %s%s",
+                            node.rawDevelopment.edited ? "edited" : "clean",
+                            node.rawDevelopment.autosaved ? ", autosaved" : "");
+                    }
+                } else if (node.kind == EditorNodeGraph::NodeKind::Lut) {
+                    if (!node.lut.label.empty()) {
+                        ImGui::TextDisabled("%s", node.lut.label.c_str());
+                    }
+                    if (!node.lut.importedTitle.empty()) {
+                        ImGui::TextDisabled("%s", node.lut.importedTitle.c_str());
+                    }
+                    if (!node.lut.importError.empty()) {
+                        ImGui::TextColored(ImVec4(0.95f, 0.55f, 0.42f, 1.0f), "%s", node.lut.importError.c_str());
+                    } else {
+                        ImGui::TextDisabled("%s", ColorLut::LutTypeSummary(node.lut));
+                    }
+                } else if (HasDedicatedComplexEditor(this, editor, node)) {
+                    ImGui::TextDisabled("Detailed controls are in the node inspector.");
                 }
-            } else if (node.kind == EditorNodeGraph::NodeKind::RawSource) {
-                if (!node.rawSource.label.empty()) {
-                    ImGui::TextDisabled("%s", node.rawSource.label.c_str());
-                }
-                if (!node.rawSource.sourcePath.empty()) {
-                    ImGui::TextDisabled("%s", node.rawSource.sourcePath.c_str());
-                }
-            } else if (node.kind==EditorNodeGraph::NodeKind::MultiFrameHdr && node.multiFrameHdr.bracketingSource) {
-                ImGui::TextDisabled("%zu capture%s",node.multiFrameHdr.frameBindings.size(),
-                    node.multiFrameHdr.frameBindings.size()==1 ? "" : "s");
-                if (!node.multiFrameHdr.presentationStatus.empty())
-                    ImGui::TextWrapped("%s",node.multiFrameHdr.presentationStatus.c_str());
-                if (node.multiFrameHdr.quarantined)
-                    ImGui::TextColored(ImVec4(.95f,.55f,.42f,1.f),"Binding quarantined. Use Save Repaired Copy.");
-            } else if (node.kind == EditorNodeGraph::NodeKind::RawDevelopment) {
-                const std::string displayName = Stack::RawRecipe::RecipeDisplayName(node.rawDevelopment.recipe);
-                if (!displayName.empty()) {
-                    ImGui::TextDisabled("%s", displayName.c_str());
-                }
-                if (!node.rawDevelopment.projectStatus.empty()) {
-                    ImGui::TextDisabled("Project: %s", node.rawDevelopment.projectStatus.c_str());
-                }
-                if (node.rawDevelopment.edited || node.rawDevelopment.autosaved) {
-                    ImGui::TextDisabled(
-                        "State: %s%s",
-                        node.rawDevelopment.edited ? "edited" : "clean",
-                        node.rawDevelopment.autosaved ? ", autosaved" : "");
-                }
-            } else if (node.kind == EditorNodeGraph::NodeKind::Lut) {
-                if (!node.lut.label.empty()) {
-                    ImGui::TextDisabled("%s", node.lut.label.c_str());
-                }
-                if (!node.lut.importedTitle.empty()) {
-                    ImGui::TextDisabled("%s", node.lut.importedTitle.c_str());
-                }
-                if (!node.lut.importError.empty()) {
-                    ImGui::TextColored(ImVec4(0.95f, 0.55f, 0.42f, 1.0f), "%s", node.lut.importError.c_str());
-                } else {
-                    ImGui::TextDisabled("%s", ColorLut::LutTypeSummary(node.lut));
-                }
-            } else if (HasDedicatedComplexEditor(this, editor, node)) {
-                ImGui::TextDisabled("Detailed controls are in the node inspector.");
+                ImGui::EndTooltip();
             }
-            ImGui::EndTooltip();
         }
 
         return;
@@ -961,7 +963,7 @@ void EditorNodeGraphUI::RenderNode(EditorModule* editor, EditorNodeGraph::Node& 
                     ColorWithAlpha(graphStyle.canvas, 0.92f),
                     uiScale));
         }
-        if (hoveredSocket && DetailCardDelayElapsed(
+        if (hoveredSocket && Stack::Ui::HoverHintsEnabled() && DetailCardDelayElapsed(
                 "socket:" + std::to_string(node.id) + ":" + socket.id +
                 (isInput ? ":in" : ":out"))) {
             DrawSocketDetailCard(editor, graph, socket, pin);
@@ -1011,9 +1013,10 @@ void EditorNodeGraphUI::RenderNode(EditorModule* editor, EditorNodeGraph::Node& 
             titleY += titleFontSize + lineGap;
         }
         if (hovered && layout->logicalLayout.titleEllipsized) {
-            ImGui::BeginTooltip();
-            ImGui::TextUnformatted(nodePrimaryTitle.c_str());
-            ImGui::EndTooltip();
+            if (ImGui::BeginTooltip()) {
+                ImGui::TextUnformatted(nodePrimaryTitle.c_str());
+                ImGui::EndTooltip();
+            }
         }
     }
 

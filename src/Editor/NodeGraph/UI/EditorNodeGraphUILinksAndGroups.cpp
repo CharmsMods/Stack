@@ -1,3 +1,4 @@
+#include "Utils/HoverHints.h"
 #include "ContinuousLinkStroke.h"
 #include "App/UiPerformanceTrace.h"
 #include "Editor/NodeGraph/EditorNodeGraphUI.h"
@@ -191,7 +192,7 @@ void DrawSemanticLinkInspection(
     const EditorNodeGraph::WireReadout::Readout readout =
         EditorNodeGraph::WireReadout::Build(input);
     PrepareAnchoredDetailCard(anchor);
-    ImGui::BeginTooltip();
+    if (!ImGui::BeginTooltip()) return;
     ImGui::TextUnformatted("Wire state");
     ImGui::Separator();
     for (const EditorNodeGraph::WireReadout::DetailFact& fact : readout.detailFacts) {
@@ -350,6 +351,8 @@ void EditorNodeGraphUI::RenderLinks(const EditorNodeGraph::Graph& graph) {
         Stack::UiPerformance::Add(Stack::UiPerformance::Counter::VisibleLinks);
         if(trace<1)Stack::UiPerformance::Add(Stack::UiPerformance::Counter::LayoutTracingLinks);
         LinkVisualStyle visualStyle = ResolveLinkVisualStyle(graph, link, m_ActiveEditor);
+        if (from->rawLayerOwnerId == Stack::Project::kRawPreparedSourceGraph && link.fromSocketId == "imageOut")
+            visualStyle.kind = LinkVisualKind::DenoiseRgb;
         if (!GraphDottedMaskLinksEnabled(m_ActiveEditor)) visualStyle.dotted = false;
         const std::string& channel = visualStyle.channel;
         const std::string animationKey = LinkAnimationKey(link);
@@ -603,7 +606,7 @@ void EditorNodeGraphUI::RenderLinks(const EditorNodeGraph::Graph& graph) {
             }
         };
         auto drawDelayedWireDetail = [&]() {
-            if (hovered && DetailCardDelayElapsed("link:" + animationKey)) {
+            if (hovered && Stack::Ui::HoverHintsEnabled() && DetailCardDelayElapsed("link:" + animationKey)) {
                 DrawSemanticLinkInspection(m_ActiveEditor, link, labelCenter);
             }
         };
@@ -742,6 +745,8 @@ void EditorNodeGraphUI::RenderPendingOutputLinkDrag(
     LinkVisualStyle visualStyle = ResolveLinkVisualStyle(graph, m_DragOutputNodeId, m_DragOutputSocketId,
         hoveredInputConnectable ? hoveredInput.nodeId : 0,
         hoveredInputConnectable ? hoveredInput.socketId : std::string{}, editor);
+    if (from->rawLayerOwnerId == Stack::Project::kRawPreparedSourceGraph && m_DragOutputSocketId == "imageOut")
+        visualStyle.kind = LinkVisualKind::DenoiseRgb;
     if (!GraphDottedMaskLinksEnabled(editor)) {
         visualStyle.dotted = false;
     }
@@ -821,6 +826,8 @@ void EditorNodeGraphUI::RenderPendingInputLinkDrag(
     LinkVisualStyle visualStyle = hoveredOutputConnectable
         ? ResolveLinkVisualStyle(graph, hoveredOutput.nodeId, hoveredOutput.socketId, m_DragInputNodeId, m_DragInputSocketId, editor)
         : LinkVisualStyle{};
+    if (to->rawLayerOwnerId == Stack::Project::kRawPreparedSourceGraph && m_DragInputSocketId == "imageIn")
+        visualStyle.kind = LinkVisualKind::DenoiseRgb;
     if (!GraphDottedMaskLinksEnabled(editor)) {
         visualStyle.dotted = false;
     }

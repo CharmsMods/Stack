@@ -221,7 +221,10 @@ GraphOutputDescription Describe(const Node& node, const std::string& socketId, c
     bool rendered = true;
     switch (node.kind) {
     case NodeKind::Image: {
-        output.descriptor = DescribeStoredImageValue(node.image.sourceColorMetadata.descriptor,
+        if (node.role == Stack::GraphModel::NodeRole::OriginalImage && node.image.width == 0 &&
+            node.image.sourceColorMetadata.descriptor.logicalType == LogicalValueType::ColorImage)
+            output.descriptor = node.image.sourceColorMetadata.descriptor;
+        else output.descriptor = DescribeStoredImageValue(node.image.sourceColorMetadata.descriptor,
             node.image.channels, node.image.width, node.image.height, static_cast<bool>(node.image.hdrPixels));
         if (node.image.isLoading) AddDiagnostic(output, node, socketId, "Loading", DiagnosticSeverity::Information);
         rendered = false;

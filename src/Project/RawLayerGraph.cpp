@@ -11,7 +11,21 @@
 namespace Stack::Project {
 using Role = GraphModel::NodeRole;
 
-RawAdjustmentLayer MakeRawLayer(std::string id, std::string name) {
+namespace {
+bool AppendDefaultOperations(RawAdjustmentLayer& layer, int& previous, std::string port,
+    int& position, std::string& error) {
+    using Kind = RawRecipe::GraphOperationKind;
+    for (auto kind : {Kind::LocalEv, Kind::ToneCurve, Kind::ColorWarp, Kind::ColorGrade}) {
+        const int id = layer.graph.AddRawOperationNode(kind, {260.f * position++, 0})->id;
+        if (!layer.graph.TryConnectSockets(previous, port, id, "imageIn", &error)) return false;
+        previous = id;
+        port = "imageOut";
+    }
+    return true;
+}
+}
+
+RawAdjustmentLayer MakeRawLayer(std::string id, std::string name, bool defaultAdjustments) {
     RawAdjustmentLayer layer;
     layer.id = std::move(id); layer.name = std::move(name);
     layer.graph.SetAllowNoOutput(true);
@@ -19,27 +33,27 @@ RawAdjustmentLayer MakeRawLayer(std::string id, std::string name) {
     original->role = Role::OriginalImage; original->title = "Original image";
     auto* current = layer.graph.AddImageNode({}, {0, 0});
     current->role = Role::CurrentImage; current->title = "Current location image";
-    int previous = current->id;
+    int previous = current->id, position = 1;
     std::string error;
-    const std::vector<RawRecipe::GraphOperationKind> initial = layer.id == kRawBackgroundId
-        ? std::vector<RawRecipe::GraphOperationKind>{RawRecipe::GraphOperationKind::LocalEv,
-            RawRecipe::GraphOperationKind::ToneCurve,
-            RawRecipe::GraphOperationKind::ColorWarp,
-            RawRecipe::GraphOperationKind::ColorGrade}
-        : std::vector<RawRecipe::GraphOperationKind>{};
-    int position = 1;
-    for (auto kind : initial) {
-        auto* node = layer.graph.AddRawOperationNode(kind, {260.f * position++, 0});
-        const int id = node->id;
-        if (!layer.graph.TryConnectSockets(previous, "imageOut", id, "imageIn", &error))
-            throw std::runtime_error(error);
-        previous = id;
-    }
+    if (defaultAdjustments && layer.id == kRawBackgroundId &&
+        !AppendDefaultOperations(layer,previous,"imageOut",position,error)) throw std::runtime_error(error);
     auto* result = layer.graph.AddOutputNode({260.f * position, 0}, true);
     result->role = Role::LayerResult; result->title = "Layer result";
     if (!layer.graph.TryConnectSockets(previous, "imageOut", result->id, "imageIn", &error))
         throw std::runtime_error(error);
     return layer;
+}
+
+bool InsertDefaultRawAdjustments(RawAdjustmentLayer& layer, std::string& error) {
+    const auto* result = FindRawRole(layer,Role::LayerResult);
+    const auto* link = result ? layer.graph.FindInputLink(result->id,"imageIn") : nullptr;
+    if (!link) { error = "The layer has no connected image output."; return false; }
+    const int resultId = result->id;
+    int previous = link->fromNodeId;
+    int position = 1;
+    if (!AppendDefaultOperations(layer,previous,link->fromSocketId,position,error)) return false;
+    layer.graph.FindNode(resultId)->position.x = 260.f * position;
+    return layer.graph.TryConnectSockets(previous, "imageOut", resultId, "imageIn", &error);
 }
 
 bool PublishRawLayerResult(RawLayerStackState& state, const GraphModel::Endpoint& producer,

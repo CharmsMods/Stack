@@ -111,7 +111,8 @@ enum class LinkVisualKind {
     Image,
     MaskEndpoint,
     Analysis,
-    Raw
+    Raw,
+    DenoiseRgb
 };
 
 struct LinkVisualStyle {

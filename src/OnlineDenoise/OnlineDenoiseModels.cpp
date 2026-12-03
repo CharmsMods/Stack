@@ -7,10 +7,8 @@ namespace Stack::OnlineDenoise {
 namespace {
 constexpr char scunetSha[] = "231be201ab413dbc999d7951caa9844846b93a12a40a41e037d6b5888ed4e88c";
 constexpr char nindSha[] = "5d615c5026a3c579455b9082f72b91e109adb54f4125b5b5cde45983bd6776b2";
-#ifdef STACK_BURST_PRODUCT
 constexpr char drunetSha[] = "2ae3ab5eb15daac2ee79be984d584b908ce7f0f60b27be87d005f728c2aa0087";
 constexpr char restormerSha[] = "07dbeeae6d09c4102f31a3111289dcac3c4a5e82559f25a531ab6a78bc7fffb9";
-#endif
 
 std::filesystem::path ModelDirectory(const OnlineModel& model) {
     if (!FindOnlineModel(model.sha256)) return {};
@@ -41,7 +39,6 @@ const std::vector<OnlineModel>& Models() {
          "Benoit Brummer and Christophe De Vleeschouwer. ONNX conversion and packaging by darktable.",
          "https://github.com/darktable-org/darktable-ai/releases/tag/release-5.6.0",
          "GPL-3.0","https://github.com/trougnouf/nind-denoise/blob/272428e60ef8a0a281135db0c39a4a04af802e6b/LICENSE","nind-unet"},
-#ifdef STACK_BURST_PRODUCT
         {"DRUNet · Gaussian noise","a2b9fccf",drunetSha,130589232+1066,
          "input","output",256,8,0,
          "Kai Zhang and contributors. Trained with Gaussian noise on photographs. Noise level 10/255. ONNX export by synthscript.",
@@ -54,7 +51,6 @@ const std::vector<OnlineModel>& Models() {
          "https://huggingface.co/kortique/photoview-ai-models/blob/db2b050bcecf5c9b9398b92dd4fba38f573c9ae6/README.md",
          "MIT","https://github.com/swz30/Restormer/blob/68dc6ac472db26f16361150cb7a96a1bc87da93f/LICENSE.md",
          "restormer-real",ModelProvider::DirectML,{"batch","height","width"}},
-#endif
     };
     return catalog;
 }
@@ -83,7 +79,6 @@ const std::vector<ModelAsset>& ModelAssets(const OnlineModel& model) {
          "",35149,"3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",false}
     };
     static const std::vector<ModelAsset> unknown;
-#ifdef STACK_BURST_PRODUCT
     static const std::vector<ModelAsset> drunet{
         {L"https://huggingface.co/synthscript/drunet-color-onnx/resolve/a2b9fccfa27b197f44a3876c567f5e48970c44a7/drunet_color.onnx",
          "drunet_color.onnx",130589232,drunetSha,"",130589232,drunetSha},
@@ -100,7 +95,6 @@ const std::vector<ModelAsset>& ModelAssets(const OnlineModel& model) {
     };
     if (std::string_view(model.sha256) == drunetSha) return drunet;
     if (std::string_view(model.sha256) == restormerSha) return restormer;
-#endif
     if (std::string_view(model.sha256) == scunetSha) return scunet;
     if (std::string_view(model.sha256) == nindSha) return nind;
     return unknown;

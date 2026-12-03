@@ -28,6 +28,7 @@ bool MatchedLayerBoundaries(const Graph& graph,std::string& error) {
             const auto* node=graph.FindNode(id);
             if (!node) continue;
             if (node->role==Role::CurrentImage) {
+                if (node->rawLayerOwnerId == kRawPreparedSourceGraph) continue;
                 if (node->rawLayerOwnerId!=end.rawLayerOwnerId) {
                     error="A layer's main image chain must reach its own Start, not another layer's Start.";
                     return false;
@@ -181,6 +182,38 @@ RawProjectGraph BuildRawProjectGraph(const RawLayerStackState& state, bool analy
             result.hiddenStarts.push_back(std::move(hidden));
         }
         result.hidesLayerStarts=true;
+        if (state.denoiseEditor != DenoiseEditor::None) {
+            auto& graph = result.graph;
+            auto* denoise = graph.FindNode(result.preparedSource);
+            denoise->title = "AI Denoise · RGB";
+            denoise->role = Role::CurrentImage;
+            denoise->rawLayerOwnerId = kRawPreparedSourceGraph;
+            const auto position = denoise->position;
+            if (state.denoiseEditor == DenoiseEditor::Compact) {
+                auto& nodes = graph.EditNodes();
+                nodes.erase(std::remove_if(nodes.begin(), nodes.end(), [&](const auto& n) {
+                    return n.id != result.preparedSource && n.id != result.output;
+                }),nodes.end());
+                graph.EditLinks() = {{result.preparedSource,"imageOut",result.output,"imageIn"}};
+                graph.FindNode(result.output)->position = state.outputCanvasPosition.value_or(Vec2{position.x+280.f,position.y});
+            }
+            auto* input = graph.AddImageNode({}, {position.x-280.f,position.y});
+            input->instanceUuid = "d92fe1bd-fb10-42bf-8e73-c6bb17b4a2e3";
+            input->role = Role::OriginalImage;
+            input->rawLayerOwnerId = kRawPreparedSourceGraph;
+            input->title = "Camera RAW · decoded RGB";
+            // This socket carries scene-linear color. The model adapter owns
+            // its conversion to and from the network's photographic proxy.
+            auto& domain = input->image.sourceColorMetadata.descriptor;
+            domain = NodeMath::MakeUnknownDescriptor(NodeMath::LogicalValueType::ColorImage);
+            domain.transfer = NodeMath::SemanticField<NodeMath::TransferDescriptor>::Known({NodeMath::TransferKind::Linear,0,{}});
+            domain.reference = NodeMath::SemanticField<NodeMath::ReferenceState>::Known(NodeMath::ReferenceState::Scene);
+            domain.channels = NodeMath::SemanticField<NodeMath::ChannelDescriptor>::Known({NodeMath::ChannelLayout::RGB,{"R","G","B"}});
+            domain.precision = NodeMath::SemanticField<NodeMath::LogicalPrecision>::Known(NodeMath::LogicalPrecision::Float32);
+            domain.alpha = NodeMath::SemanticField<NodeMath::AlphaMode>::Known(NodeMath::AlphaMode::Opaque);
+            result.denoiseInput = input->id;
+            graph.EditLinks().push_back({input->id,"imageOut",result.preparedSource,"imageIn"});
+        }
     }
     return result;
 }
@@ -215,7 +248,7 @@ bool RawLayerStackDocument::ApplyGraphLayout(const RawProjectGraph& projection, 
     // Prepare only placements and annotations of existing identities. No caller-supplied
     // operation, socket, link, compound definition or parameter enters the state.
     for (const auto& node : edited.GetNodes()) {
-        if (node.id==projection.preparedSource || node.id==projection.output) continue;
+        if (node.id==projection.preparedSource || node.id==projection.denoiseInput || node.id==projection.output) continue;
         auto* layer=FindRawAdjustmentLayer(m_State,node.rawLayerOwnerId);
         const auto origin=projection.origins.find(node.rawLayerOwnerId);
         if (!layer || origin==projection.origins.end() || !finite(node.position)) return fail();
@@ -263,6 +296,12 @@ static bool BuildRawProjectGraphCandidate(const RawLayerStackState& source, cons
     const Graph& edited, const nlohmann::json& settings, const std::string& insertionOwner,
     RawLayerStackState& result, std::string& error, RawGraphGroupOwners* groupOwners = nullptr) {
     const auto fail = [&](const std::string& reason) { error = reason; return false; };
+    if (source.denoiseEditor == DenoiseEditor::Compact && projection.denoiseInput)
+        return fail("Choose Open Full Editor to edit the image graph.");
+    if (projection.denoiseInput &&
+        (!edited.FindNode(projection.denoiseInput) ||
+         !edited.HasLink(projection.denoiseInput,"imageOut",projection.preparedSource,"imageIn")))
+        return fail("The RGB denoise model needs the decoded source image.");
     if (!settings.is_array()) return fail("Invalid operation settings.");
     if (!MatchedLayerBoundaries(edited,error)) return false;
     if (!edited.FindNode(projection.preparedSource) || !edited.FindNode(projection.output))
@@ -304,7 +343,7 @@ static bool BuildRawProjectGraphCandidate(const RawLayerStackState& source, cons
     }
     identities[projection.preparedSource] = RawPreparedSourceEndpoint();
     for (const auto& node : edited.GetNodes()) {
-        if (node.id == projection.preparedSource || node.id == projection.output) continue;
+        if (node.id == projection.preparedSource || node.id == projection.denoiseInput || node.id == projection.output) continue;
         const auto owner = node.rawLayerOwnerId.empty() ? defaultOwner->id : node.rawLayerOwnerId;
         auto* layer = FindRawAdjustmentLayer(candidate,owner);
         const auto* original = FindRawAdjustmentLayer(source,owner);
@@ -360,6 +399,13 @@ static bool BuildRawProjectGraphCandidate(const RawLayerStackState& source, cons
         if(replacement)FindRawAdjustmentLayer(candidate,hidden.owner)->imageInput=*replacement;
     }
     for (const auto& connection : edited.GetLinks()) {
+        if (projection.denoiseInput && connection.fromNodeId == projection.denoiseInput) {
+            if (connection.fromSocketId == "imageOut" && connection.toNodeId == projection.preparedSource &&
+                connection.toSocketId == "imageIn") continue;
+            return fail("Connect editing operations to the denoised RGB output.");
+        }
+        if (projection.denoiseInput && connection.toNodeId == projection.preparedSource)
+            return fail("The RGB denoiser has one decoded source input.");
         const auto* from = edited.FindNode(connection.fromNodeId);
         const auto* to = edited.FindNode(connection.toNodeId);
         const auto found = identities.find(connection.fromNodeId);

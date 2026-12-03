@@ -900,6 +900,7 @@ ImVec4 SocketColorVec(
     const EditorNodeGraph::SocketDefinition& socket,
     const NodeFamilyStyle& familyStyle,
     const GraphStyleTokens& tokens) {
+    if (socket.semanticRoleKey == "denoise-rgb") return ImVec4(.37f,.80f,.94f,1.f);
     if (IsChannelSocketId(socket.id)) {
         return ChannelColorVec(socket.id, tokens);
     }
@@ -950,6 +951,7 @@ ImU32 SocketColor(
 
 ImVec4 LinkColorVec(const LinkVisualStyle& style, const GraphStyleTokens& tokens) {
     if (style.invalid) return ImVec4(1.f,.23f,.22f,1.f);
+    if (style.kind == LinkVisualKind::DenoiseRgb) return ImVec4(.37f,.80f,.94f,.95f);
     if (!style.channel.empty()) return WithAlpha(ChannelColorVec(style.channel, tokens), 0.95f);
     if (style.scalarStream) return tokens.mutedText;
     return tokens.enabled ? WithAlpha(tokens.text, 0.9f) : ImVec4(0.94f, 0.94f, 0.94f, 0.9f);
@@ -957,6 +959,8 @@ ImVec4 LinkColorVec(const LinkVisualStyle& style, const GraphStyleTokens& tokens
 
 ImU32 LinkColorClassic(const LinkVisualStyle& style, bool selected) {
     if (style.invalid) return ApplyStyleAlpha(IM_COL32(255,59,56,255));
+    if (style.kind == LinkVisualKind::DenoiseRgb) return ApplyStyleAlpha(selected ?
+        IM_COL32(151,226,247,255) : IM_COL32(94,204,240,240));
     if (selected && style.channel.empty()) {
         return ApplyStyleAlpha(IM_COL32(255, 255, 255, 255));
     }
