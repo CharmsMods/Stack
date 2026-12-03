@@ -39,6 +39,8 @@ scope.Post(std::move(notice));
 
 Post success after the operation's accepted result or completed write. Use `Outcome::Partial` when only part succeeded and preserve the failed items in details. Routine recomputes and autosaves normally use quiet results with `preview = false`. The default preview lasts four seconds, pauses for hover or keyboard focus, and waits behind a decision dialog. Previews, Activity, and decision dialogs anchor to the lower right of the main viewport. Render notifications after workspace overlays and preserve their native input ownership.
 
+Main Stack records failed and partial outcomes in **S → Errors**. Routine failures tint the S until the user reads the history. Use an owner-scoped decision for recovery choices that require input. Set `NoticeSpec::critical` for an error that needs its usual immediate presentation. The journal stores the most recent 128 distinct errors in `History/errors.json` under the Stack user directory. Matching severity, owner, title, message and details share a count and last occurrence. Saving and reading the journal run outside the UI thread.
+
 ## Track asynchronous work
 
 ```cpp

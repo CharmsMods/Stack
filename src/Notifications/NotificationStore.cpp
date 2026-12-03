@@ -59,6 +59,11 @@ void AddAcknowledgement(NoticeSpec& spec, std::weak_ptr<NotificationStore> store
 
 NotificationStore::NotificationStore() : m_MainThread(std::this_thread::get_id()) {}
 
+void NotificationStore::SetErrorSink(ErrorSink sink) {
+    std::lock_guard lock(m_Mutex);
+    m_ErrorSink = std::move(sink);
+}
+
 Notifier NotificationStore::ForOwner(OwnerId id, std::string label, OwnerKind kind) {
     std::lock_guard<std::mutex> lock(m_Mutex);
     auto found = m_Owners.find(id);
@@ -91,6 +96,7 @@ void NotificationStore::SetOwnerLabel(OwnerId id, std::string label) {
     std::lock_guard<std::mutex> lock(m_Mutex);
     const auto found = m_Owners.find(id);
     if (found == m_Owners.end() || !found->second.valid) return;
+    if (found->second.value.label == label) return;
     found->second.value.label = std::move(label);
     for (auto& record : m_Records) {
         if (SameOwner(record.owner, found->second.value)) {
@@ -196,6 +202,13 @@ EventId NotificationStore::Post(const Owner& owner, NoticeSpec spec, RecordKind 
             operation = m_Operations.emplace(spec.operationId, owner).first;
         }
         if (!SameOwner(operation->second, owner)) return 0;
+    }
+    if (m_ErrorSink && (spec.severity == Severity::Error || spec.outcome == Outcome::Failure || spec.outcome == Outcome::Partial)) {
+        m_ErrorSink(m_Owners.at(owner.id).value.label, spec, {});
+        if (kind == RecordKind::Notice && !spec.critical) {
+            spec.preview = false;
+            spec.foreground = false;
+        }
     }
     if (!spec.dedupeKey.empty()) {
         const auto existing = std::find_if(m_Records.begin(), m_Records.end(),
@@ -348,6 +361,10 @@ void NotificationStore::EndActivity(const Owner& owner, ActivityHandle activity,
     if (found->ownerValid) found->dismissed = false;
     found->updatedAt = Now();
     found->revision = ++m_Revision;
+    if (m_ErrorSink && (outcome == Outcome::Failure || outcome == Outcome::Partial)) {
+        m_ErrorSink(found->owner.label, found->content, {});
+        if (!found->content.critical) found->content.preview = false;
+    }
     if (preview && found->content.preview && found->ownerValid) found->previewRevision = found->revision;
     TrimLocked();
 }
@@ -448,6 +465,7 @@ void NotificationStore::ApplyActionResultLocked(Record& record, std::size_t acti
     record.revision = ++m_Revision;
     if (result.state == ActionState::Failure) {
         record.actionError = result.message.empty() ? "The action failed. Try again." : std::move(result.message);
+        if (m_ErrorSink) m_ErrorSink(record.owner.label, record.content, record.actionError);
         if (record.outcome == Outcome::None) record.outcome = Outcome::Failure;
         return;
     }
@@ -532,15 +550,24 @@ void NotificationStore::ClearCompleted() {
 
 void NotificationStore::TrimLocked() {
     constexpr std::size_t retainedResults = 200;
-    std::size_t completed = 0;
-    for (const auto& record : m_Records) completed += record.Terminal() ? 1 : 0;
+    // A passive error already has a bounded copy in Errors. Keep recovery
+    // actions, user decisions and running operations until their owner resolves them.
+    const auto mayExpire = [&](const Record& record) {
+        if (record.Terminal()) return true;
+        return m_ErrorSink && record.kind != RecordKind::Decision &&
+            record.state != RecordState::Running && !record.actionPending && !record.centerRequested &&
+            record.content.route == Route::Activity && !record.content.critical &&
+            record.content.actions.empty() && !record.content.customBody && !record.content.imagePreview &&
+            (record.outcome == Outcome::Failure || record.outcome == Outcome::Partial);
+    };
+    std::size_t completed = std::count_if(m_Records.begin(), m_Records.end(), mayExpire);
     while (completed > retainedResults) {
         const auto oldest = std::min_element(m_Records.begin(), m_Records.end(),
-            [](const Record& a, const Record& b) {
-                if (a.Terminal() != b.Terminal()) return a.Terminal();
+            [&](const Record& a, const Record& b) {
+                if (mayExpire(a) != mayExpire(b)) return mayExpire(a);
                 return a.updatedAt < b.updatedAt;
             });
-        if (oldest == m_Records.end() || !oldest->Terminal()) break;
+        if (oldest == m_Records.end() || !mayExpire(*oldest)) break;
         const auto operation = oldest->operationId;
         RetireCallbacksLocked(oldest->content);
         m_Records.erase(oldest);

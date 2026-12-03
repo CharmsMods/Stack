@@ -29,6 +29,10 @@ struct PreviewIdentity {
 class NotificationStore : public std::enable_shared_from_this<NotificationStore> {
 public:
     NotificationStore();
+    // Receives accepted failures while serialized with their record update. Sink
+    // implementations may enqueue bounded data only, never perform filesystem I/O.
+    using ErrorSink = std::function<void(const std::string&, const NoticeSpec&, const std::string&)>;
+    void SetErrorSink(ErrorSink sink);
 
     Notifier ForOwner(OwnerId id, std::string label,
         OwnerKind kind = OwnerKind::Project);
@@ -84,6 +88,7 @@ private:
     };
 
     struct OwnerState { Owner value; bool valid = true; };
+    ErrorSink m_ErrorSink;
     mutable std::mutex m_Mutex;
     std::unordered_map<OwnerId, OwnerState> m_Owners;
     std::unordered_map<OperationId, Owner> m_Operations;

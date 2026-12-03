@@ -93,6 +93,7 @@ struct NoticeSpec {
     bool preview = true;
     bool maintenance = false;
     bool foreground = false;
+    bool critical = false;
 };
 
 struct ActivityHandle {

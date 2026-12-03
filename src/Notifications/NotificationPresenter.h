@@ -27,7 +27,8 @@ struct PresentationContext {
 class Presenter {
 public:
     void BeginFrame(NotificationStore& store);
-    bool BlocksInput() const { return m_Dialog != 0; }
+    bool BlocksInput() const { return m_Dialog != 0 || m_ErrorCenterOpen; }
+    void SetErrorCenterOpen(bool open) { m_ErrorCenterOpen=open; }
     bool PanelOpen() const { return m_PanelOpen; }
     void TogglePanel() { m_PanelOpen = !m_PanelOpen; }
     float RenderIndicator(NotificationStore& store,
@@ -37,6 +38,7 @@ public:
     void RenderDialog(NotificationStore& store, const PresentationContext& context);
 
 private:
+    bool m_ErrorCenterOpen = false;
     AnimatedIndicatorLabel m_IndicatorLabel;
     void RenderRecord(NotificationStore& store, const Record& record,
         const PresentationContext& context, bool dialog);

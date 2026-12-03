@@ -1,5 +1,4 @@
 #include "Notifications/NotificationPresenter.h"
-#include <imgui_internal.h>
 #if defined(_WIN32)
 #define NOMINMAX
 #include <windows.h>
@@ -8,22 +7,17 @@
 namespace Stack::Notifications {
 bool SystemReducedMotion() {
 #if defined(_WIN32)
-    // All presentation consumers share one preference snapshot in a UI frame.
-    // Outside a frame, query normally so non-UI callers never retain stale state.
-    struct FramePreference {
-        ImGuiContext* context = nullptr;
-        int frame = -1;
-        double time = -1;
-        bool reduced = false;
-    };
-    static thread_local FramePreference cached;
-    const auto* context = ImGui::GetCurrentContext();
-    const bool inFrame = context && context->WithinFrameScope;
-    if (inFrame && cached.context == context && cached.frame == context->FrameCount &&
-        cached.time == context->Time) return cached.reduced;
-    BOOL animate = TRUE;
-    const bool reduced = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) && !animate;
-    if (inFrame) cached = {ImGui::GetCurrentContext(), context->FrameCount, context->Time, reduced};
+    // Windows updates this accessibility setting independently of rendering.
+    // Read it on demand, at most once per second on each consuming thread.
+    static thread_local ULONGLONG nextCheck = 0;
+    static thread_local bool reduced = false;
+    const auto now = GetTickCount64();
+    if (now >= nextCheck) {
+        BOOL animate = TRUE;
+        if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0))
+            reduced = !animate;
+        nextCheck = now + 1000;
+    }
     return reduced;
 #else
     return false;
