@@ -882,14 +882,13 @@ void EditorModule::RenderRawWorkspaceLabUI() {
             m_RawWorkspaceLabFilmstripScrollTargetX = 0.0f;
             m_RawWorkspaceLabFilmstripScrollLastAppliedX = 0.0f;
         }
-        m_RawWorkspaceGalleryLayoutAnimation.BeginFrame(layoutKey,
+        m_RawWorkspaceGalleryLayoutAnimation.BeginGalleryFrame(layoutKey,
             m_RawWorkspaceLabUi.galleryWorkspaceGrid, ImGui::GetFrameCount(), ImGui::GetTime(),
             // Catalog/grouping publication is not a navigation gesture. In
             // particular, it must not hide badges or disable drag targets.
-            m_RawWorkspaceGalleryGridStacks.navigationRevision ^
-                (m_RawWorkspaceLabUi.galleryWorkspaceGrid ?
-                    (static_cast<std::uint64_t>(std::max(1.f, ImGui::GetContentRegionAvail().x)) << 32) ^
-                    static_cast<std::uint64_t>(m_RawWorkspaceLabUi.galleryThumbnailScale * 1000.f) : 0),
+            m_RawWorkspaceGalleryGridStacks.navigationRevision,
+            (static_cast<std::uint64_t>(std::max(1.f, ImGui::GetContentRegionAvail().x)) << 32) ^
+                static_cast<std::uint64_t>(m_RawWorkspaceLabUi.galleryThumbnailScale * 1000.f),
             Stack::LibraryUi::ReducedMotion());
     } else {
         m_RawWorkspaceGalleryLayoutAnimation.Reset();
@@ -1038,7 +1037,7 @@ void EditorModule::RenderRawWorkspaceLabUI() {
     ImGui::BeginChild("RawModuleWorkspace", ImVec2(0.0f, 0.0f), false,
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
-    if (galleryBrowser && (m_RawWorkspaceLabUi.galleryWorkspaceGrid || IsRawWorkspaceFolderBrowserOpen())) {
+    if (galleryBrowser && (m_RawWorkspaceGalleryLayoutAnimation.ShowingGrid() || IsRawWorkspaceFolderBrowserOpen())) {
         m_RawWorkspaceLabFilmstripDrawerPointerInside = false;
         m_RawWorkspaceLabFilmstripDrawerInteractionRetained = false;
         m_RawWorkspaceGalleryPreviewHovered = false;
@@ -1389,8 +1388,14 @@ void EditorModule::RenderRawWorkspaceLabUI() {
                 ImGui::PopStyleVar();
                 const float timelineTop = ImGui::GetCursorScreenPos().y;
                 ImGui::SetCursorScreenPos({stripMinimum.x, timelineTop});
-                RenderRawWorkspaceLabFilmstripTimeline(
-                    scrollX, scrollMaxX, viewportWidth);
+                const float captions = m_RawWorkspaceGalleryLayoutAnimation.CaptionOpacity();
+                if (captions > 0.f) {
+                    if (captions < 1.f) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * captions);
+                    RenderRawWorkspaceLabFilmstripTimeline(scrollX, scrollMaxX, viewportWidth);
+                    if (captions < 1.f) ImGui::PopStyleVar();
+                } else {
+                    ImGui::Dummy(ImVec2(stripWidth, kTimelineHeight));
+                }
                 if (m_PermanentGalleryWorkspace) {
                     Stack::Editor::RawLabInternal::DrawFilmstripEdgeFade(
                         ImGui::GetWindowDrawList(), {stripMinimum.x, timelineTop},

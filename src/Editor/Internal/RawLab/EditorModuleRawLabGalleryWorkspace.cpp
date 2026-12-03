@@ -18,6 +18,45 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+namespace {
+// Only the first reveal needs a mesh. Interpolated vertex alpha keeps the
+// existing image texture and UVs, including when the detailed preview arrives.
+void DrawRevealingPreview(ImDrawList& draw, ImTextureID texture, ImVec2 low, ImVec2 high,
+                          float alpha, float progress) {
+    constexpr int cells = 24;
+    constexpr int stride = cells + 1;
+    const float width = high.x - low.x, height = high.y - low.y;
+    const float radius = std::max(1.f, .5f * std::hypot(width, height));
+    const float feather = .62f;
+    const float front = progress * (1.f + feather);
+    draw.PushTextureID(texture);
+    draw.PrimReserve(cells * cells * 6, stride * stride);
+    const unsigned first = draw._VtxCurrentIdx;
+    for (int y = 0; y <= cells; ++y) {
+        const float v = float(y) / cells;
+        const float dy = (v - .5f) * height;
+        for (int x = 0; x <= cells; ++x) {
+            const float u = float(x) / cells;
+            const float dx = (u - .5f) * width;
+            const float distance = std::sqrt(dx * dx + dy * dy) / radius;
+            const float t = std::clamp((front - distance) / feather, 0.f, 1.f);
+            const float opacity = alpha * t * t * (3.f - 2.f * t);
+            draw.PrimWriteVtx({low.x + width * u, low.y + height * v}, {u, 1.f - v},
+                              ImGui::GetColorU32(ImVec4(1, 1, 1, opacity)));
+            if (x == cells || y == cells) continue;
+            const unsigned i = first + y * stride + x;
+            draw.PrimWriteIdx(ImDrawIdx(i));
+            draw.PrimWriteIdx(ImDrawIdx(i + 1));
+            draw.PrimWriteIdx(ImDrawIdx(i + stride + 1));
+            draw.PrimWriteIdx(ImDrawIdx(i));
+            draw.PrimWriteIdx(ImDrawIdx(i + stride + 1));
+            draw.PrimWriteIdx(ImDrawIdx(i + stride));
+        }
+    }
+    draw.PopTextureID();
+}
+}
+
 void EditorModule::RenderRawWorkspaceLabGalleryWorkspace(const ImVec2& size) {
     ImGuiExtras::HoverTextScope noHoverText;
     if (!m_GalleryDenoiseAwaitingModel.empty()) RenderPendingGalleryDenoise();
@@ -51,15 +90,24 @@ void EditorModule::RenderRawWorkspaceLabGalleryWorkspace(const ImVec2& size) {
     }
     if (Stack::UiPerformance::Probe::Active()) {
         namespace P=Stack::UiPerformance::Probe;
-        P::Drawn(P::Visual::GalleryMode,P::Key(m_RawWorkspaceLabUi.galleryWorkspaceGrid?1.f:2.f,
+        P::Drawn(P::Visual::GalleryMode,P::Key(m_RawWorkspaceGalleryLayoutAnimation.ShowingGrid()?1.f:2.f,
             m_GalleryNavigationMotion ? m_GalleryNavigationMotion->FolderAmount() : (folders?1.f:0.f)));
-        P::Motion(P::Visual::GalleryMode,transitioning || m_RawWorkspaceGalleryLayoutAnimation.Active());
+        P::Motion(P::Visual::GalleryMode,transitioning || m_RawWorkspaceGalleryLayoutAnimation.Animating());
     }
 }
 
 void EditorModule::RenderRawWorkspaceGalleryContentSurface(const ImVec2& size) {
     m_RawGalleryPresentationFrame=ImGui::GetFrameCount();
-    const bool grid = m_RawWorkspaceLabUi.galleryWorkspaceGrid;
+    const bool grid = m_RawWorkspaceGalleryLayoutAnimation.ShowingGrid();
+    auto& wheelMember = m_RawWorkspaceGalleryPreview.wheelMember;
+    if (wheelMember) {
+        const bool stillSelected = m_RawWorkspaceLabFilmstripHoverProjectPath.empty()
+            ? m_RawWorkspace.selectedSourceKeys.size() == 1 &&
+              m_RawWorkspace.selectedSourceKeys.front() == m_RawWorkspaceLabFilmstripHoverSourceKey
+            : m_RawWorkspaceLabSelectedProjectPaths.size() == 1 &&
+              m_RawWorkspaceLabSelectedProjectPaths.front() == m_RawWorkspaceLabFilmstripHoverProjectPath;
+        if (grid || !stillSelected) wheelMember = 0;
+    }
     const bool previewHoverArmed = m_RawWorkspaceGalleryPreviewHovered;
     m_RawWorkspaceGalleryPreviewHovered = false;
     const float unit = ImGui::GetFontSize() / 13.0f;
@@ -98,7 +146,7 @@ void EditorModule::RenderRawWorkspaceGalleryContentSurface(const ImVec2& size) {
         const auto timeKey = ImGui::GetID("GridScrollTime");
         const float now = static_cast<float>(ImGui::GetTime());
         const float age = now-scrollState.GetFloat(timeKey,-100.f);
-        const float opacity = std::clamp((2.f-age)/.18f,0.f,1.f);
+        const float opacity = std::clamp((2.f-age)/.18f,0.f,1.f) * m_RawWorkspaceGalleryLayoutAnimation.CaptionOpacity();
         ImGui::PushStyleColor(ImGuiCol_ScrollbarBg,{0,0,0,0});
         for (auto color : {ImGuiCol_ScrollbarGrab,ImGuiCol_ScrollbarGrabHovered,ImGuiCol_ScrollbarGrabActive}) {
             auto ink = ImGui::GetStyleColorVec4(color); ink.w*=opacity; ImGui::PushStyleColor(color,ink);
@@ -114,7 +162,7 @@ void EditorModule::RenderRawWorkspaceGalleryContentSurface(const ImVec2& size) {
         }
         RenderRawWorkspaceLabGalleryContent(false);
         // Gaps retain the last hover; leaving the grid restores selection.
-        if (!ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
+        if (!m_RawWorkspaceGalleryLayoutAnimation.LeavingLayout() && !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
             m_RawWorkspaceLabFilmstripHoverSourceKey.clear();
             m_RawWorkspaceLabFilmstripHoverProjectPath.clear();
             m_RawWorkspaceLabFilmstripHoverSuppressed = false;
@@ -240,7 +288,7 @@ void EditorModule::RenderRawWorkspaceGalleryContentSurface(const ImVec2& size) {
     const std::string requestedSourceKey = requestedSource ? requestedSource->relativePathKey : std::string{};
     // Retain the old image only while a resolvable thumbnail loads. A missing
     // original with no saved cover is not a pending image from the old project.
-    if (!requested.available) {
+    if (!requested.available && (!preview.sourceKey.empty() || !preview.projectPath.empty())) {
         preview = {};
         preview.workspaceKey = workspaceKey;
     }
@@ -292,6 +340,11 @@ void EditorModule::RenderRawWorkspaceGalleryContentSurface(const ImVec2& size) {
         ? requested : displayed;
     const Thumbnail previous = preview.previousSourceKey.empty() && preview.previousProjectPath.empty() ? Thumbnail{} :
         resolve(FindRawWorkspaceSourceByKey(preview.previousSourceKey), preview.previousProjectPath);
+    if (!grid && m_RawWorkspaceGalleryLayoutAnimation.PreviewOpacity() > 0.f && current.ready() && preview.reveal < 1.f) {
+        preview.revealFrame = ImGui::GetFrameCount();
+        preview.reveal = Stack::LibraryUi::ReducedMotion() ? 1.f :
+            std::min(1.f, preview.reveal + std::clamp(ImGui::GetIO().DeltaTime, 0.f, .025f) / .34f);
+    }
     const auto drawPreview = [&](const ImVec2& available) {
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         const ImVec2 extent(origin.x + available.x, origin.y + available.y);
@@ -310,9 +363,12 @@ void EditorModule::RenderRawWorkspaceGalleryContentSurface(const ImVec2& size) {
         const auto drawImage = [&](const Thumbnail& thumbnail, float alpha) {
             if (!thumbnail.ready() || alpha <= 0.0f) return;
             const auto [minimum, maximum] = imageBounds(thumbnail);
-            draw->AddImage(
-                static_cast<ImTextureID>(static_cast<intptr_t>(thumbnail.texture)), minimum, maximum,
-                ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f), ImGui::GetColorU32(ImVec4(1, 1, 1, alpha)));
+            const auto texture = static_cast<ImTextureID>(static_cast<intptr_t>(thumbnail.texture));
+            if (!grid && preview.reveal < 1.f)
+                DrawRevealingPreview(*draw, texture, minimum, maximum, alpha, preview.reveal);
+            else
+                draw->AddImage(texture, minimum, maximum, {0, 1}, {1, 0},
+                    ImGui::GetColorU32(ImVec4(1, 1, 1, alpha)));
             if (!grid && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(minimum, maximum)) {
                 m_RawWorkspaceGalleryPreviewHovered = previewHoverArmed || ImGui::GetIO().MouseDelta.y < -0.5f;
             }
@@ -383,6 +439,8 @@ void EditorModule::RenderRawWorkspaceGalleryContentSurface(const ImVec2& size) {
         }
         auto* storage = ImGui::GetStateStorage();
         const ImGuiID wheelKey = ImGui::GetID("PreviewBrowseWheel");
+        // Keep the index while the pointer travels to Grid so it fades with
+        // the corner numbers. Direct thumbnail browsing takes ownership again.
         if (!hovered) storage->SetFloat(wheelKey, 0.f);
         if (hovered && ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY) &&
             !ImGui::IsAnyItemActive() && ImGui::GetIO().MouseWheel != 0.f) {
@@ -394,38 +452,55 @@ void EditorModule::RenderRawWorkspaceGalleryContentSurface(const ImVec2& size) {
                 m_GalleryNavigationMotion->BrowseDuringOpen();
             // Resolve browsing order only on wheel input, using the same cached
             // filtered stacks as the filmstrip, including their member images.
-            struct Target { std::string source; std::filesystem::path project; std::size_t slot; };
-            std::vector<Target> targets;
             const bool projectsOnly = m_RawWorkspaceLabUi.galleryNavigationMode ==
                 RawGalleryNavigationMode::ProjectRoot && m_RawWorkspaceGalleryContentMode !=
                 Stack::RawWorkspace::GalleryContentMode::Gallery;
+            const auto& sourceKey = requestedSource ? requestedSource->relativePathKey : preview.sourceKey;
+            struct Target { std::string source; std::filesystem::path project; } chosen;
+            std::size_t slot = 0, member = 0;
+            // Walk the cached order directly. Copy only the chosen identity, since
+            // selection below can invalidate the presentation and its references.
+            const auto advance = [&](const auto& stacks, auto members, auto matches) {
+                if (stacks.empty()) return false;
+                for (; slot < stacks.size(); ++slot) {
+                    const auto& keys = members(stacks[slot]);
+                    const auto it = std::find_if(keys.begin(), keys.end(), matches);
+                    if (it != keys.end()) {
+                        member = static_cast<std::size_t>(it - keys.begin());
+                        break;
+                    }
+                }
+                const bool found = slot < stacks.size();
+                if (!found) slot = 0;
+                const auto oldSlot = slot, oldMember = member;
+                for (int i = 0; i < std::abs(steps); ++i) {
+                    if (steps < 0) {
+                        if (member + 1 < members(stacks[slot]).size()) ++member;
+                        else if (slot + 1 < stacks.size()) { ++slot; member = 0; }
+                        else break;
+                    } else {
+                        if (member > 0) --member;
+                        else if (slot > 0) { --slot; member = members(stacks[slot]).size() - 1; }
+                        else break;
+                    }
+                }
+                const bool changed = !preview.wheelMember || !found || slot != oldSlot || member != oldMember;
+                preview.wheelMember = member + 1;
+                return changed;
+            };
             if (projectsOnly) {
                 const auto& presentation = GetRawWorkspacePanelGalleryPresentation();
-                std::size_t slot = 0;
-                for (const auto& family : ResolveRawWorkspaceGalleryProjectStacks()) {
-                    for (const auto index : family.projectIndices) {
-                        const auto& project = presentation.projects[index];
-                        targets.push_back({project.referenceSourceKey, project.projectPath, slot});
-                    }
-                    ++slot;
-                }
+                const auto& stacks = ResolveRawWorkspaceGalleryProjectStacks();
+                if (!advance(stacks, [](const auto& stack) -> const auto& { return stack.projectIndices; },
+                    [&](auto i) { return presentation.projects[i].projectPath == requestedProject; })) return;
+                const auto& project = presentation.projects[stacks[slot].projectIndices[member]];
+                chosen = {project.referenceSourceKey, project.projectPath};
             } else {
-                std::size_t slot = 0;
-                for (const auto& stack : ResolveRawWorkspaceVisibleGalleryStacks()) {
-                    for (const auto& key : stack.sourceKeys) targets.push_back({key, {}, slot});
-                    ++slot;
-                }
+                const auto& stacks = ResolveRawWorkspaceVisibleGalleryStacks();
+                if (!advance(stacks, [](const auto& stack) -> const auto& { return stack.sourceKeys; },
+                    [&](const auto& key) { return key == sourceKey; })) return;
+                chosen.source = stacks[slot].sourceKeys[member];
             }
-            if (targets.empty()) return;
-            const std::string& sourceKey = requestedSource ? requestedSource->relativePathKey : preview.sourceKey;
-            const auto found = std::find_if(targets.begin(), targets.end(), [&](const Target& item) {
-                return requestedProject.empty() ? item.project.empty() && item.source == sourceKey
-                    : item.project == requestedProject;
-            });
-            const int index = found == targets.end() ? 0 : static_cast<int>(found - targets.begin());
-            const int next = std::clamp(index - steps, 0, static_cast<int>(targets.size()) - 1);
-            if (found != targets.end() && next == index) return;
-            const auto chosen = targets[next];
             if (chosen.project.empty()) {
                 m_RawWorkspaceLabSelectedProjectPaths.clear();
                 m_RawWorkspaceLabFocusedProjectPath.clear();
@@ -450,52 +525,54 @@ void EditorModule::RenderRawWorkspaceGalleryContentSurface(const ImVec2& size) {
                 InvalidateRawWorkspaceGalleryPresentation(false);
             }
             auto& slots = m_RawWorkspaceGalleryGridStacks.filmstripSlots;
-            if (slots.enabled && chosen.slot < slots.count) {
-                // Each legal stop has its own visible span. Choose the one
-                // whose center is closest to the selected image's center.
-                const float center = slots.Position(chosen.slot) + slots.ItemWidth(chosen.slot) * .5f + slots.gap * .5f;
-                std::size_t best = 0;
-                float distance = std::numeric_limits<float>::max();
-                for (std::size_t stop = 0; stop <= slots.lastStop; ++stop) {
-                    const float error = std::abs(slots.Position(stop) + slots.spans[stop] * .5f - center);
-                    if (error < distance) { distance = error; best = stop; }
+            if (slots.enabled && slot < slots.count) {
+                // Both ends of the visible span advance monotonically, so find
+                // the closest centered stop without scanning the whole folder.
+                const float center = slots.Position(slot) + (slots.ItemWidth(slot) + slots.gap) * .5f;
+                const auto middle = [&](std::size_t i) { return slots.Position(i) + slots.spans[i] * .5f; };
+                std::size_t low = 0, high = slots.lastStop;
+                while (low < high) {
+                    const auto mid = low + (high - low) / 2;
+                    if (middle(mid) < center) low = mid + 1;
+                    else high = mid;
                 }
-                m_RawWorkspaceLabFilmstripScrollTargetX = slots.Position(best);
+                if (low && center - middle(low - 1) <= middle(low) - center) --low;
+                auto& glide = m_RawWorkspaceGalleryGridStacks.filmstripScroll.glide;
+                glide.Follow(slots.Position(low), ImGui::GetTime(), Stack::LibraryUi::ReducedMotion());
+                m_RawWorkspaceLabFilmstripScrollTargetX = glide.Position();
             }
-            m_RawWorkspaceLabFilmstripHoverSourceKey = targets[next].source;
-            m_RawWorkspaceLabFilmstripHoverProjectPath = targets[next].project;
+            m_RawWorkspaceLabFilmstripHoverSourceKey = chosen.source;
+            m_RawWorkspaceLabFilmstripHoverProjectPath = chosen.project;
             m_RawWorkspaceLabFilmstripHoverSuppressed = false;
             m_RawWorkspaceLabFilmstripHoverFrame = ImGui::GetFrameCount();
         }
     };
     const auto drawEmpty = [&] {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f * unit, 8.0f * unit));
-        if (requested.available) {
-            ImGui::TextDisabled("Loading preview...");
-        } else if (!requestedProject.empty()) {
+        if (!requested.available && !requestedProject.empty()) {
             ImGui::TextDisabled("No saved cover or original image is available.");
         } else if (m_RawWorkspace.workspaceRoot.empty()) {
             ImGui::TextUnformatted("Browse RAW images");
             ImGui::TextWrapped("Open a folder to browse its images and camera properties.");
             if (ImGui::Button("Open RAW Folder", ImVec2(160.0f * unit, 32.0f * unit)))
                 OpenRawWorkspaceFolderDialog();
-        } else if (IsRawWorkspaceScanBusy()) {
-            ImGui::TextDisabled("Scanning RAW folder...");
-        } else if (m_RawWorkspace.sources.empty()) {
+        } else if (!requested.available && !IsRawWorkspaceScanBusy() && m_RawWorkspace.sources.empty()) {
             ImGui::TextWrapped("No RAW images in this folder.");
             if (ImGui::Button("Choose another folder")) OpenRawWorkspaceFolderDialog();
-        } else {
-            ImGui::TextDisabled("Hover an image to preview it.");
         }
         ImGui::PopStyleVar();
     };
     if (!grid) {
         ImGui::BeginChild("Image", ImVec2(imageWidth, 0.0f), false,
             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-        if (current.ready()) drawPreview(ImGui::GetContentRegionAvail());
-        else {
-            ImGui::SetCursorPos(ImVec2(20.0f * unit, 20.0f * unit));
-            drawEmpty();
+        const float previewOpacity = m_RawWorkspaceGalleryLayoutAnimation.PreviewOpacity();
+        if (previewOpacity > 0.f) {
+            if (current.ready()) drawPreview(ImGui::GetContentRegionAvail());
+            else {
+                ImGui::SetCursorPos(ImVec2(20.0f * unit, 20.0f * unit));
+                drawEmpty();
+            }
+            Stack::Editor::ApplyWindowDrawOpacity(ImGui::GetCurrentWindow(), previewOpacity);
         }
         ImGui::EndChild();
     }
@@ -545,8 +622,9 @@ void EditorModule::RenderRawWorkspaceGalleryContentSurface(const ImVec2& size) {
 }
 
 bool EditorModule::HasUiPresentationMotion(int frame) const {
-    return (m_RawWorkspaceGalleryGridStacks.transfer.Animating() && m_RawWorkspaceGalleryGridStacks.transfer.lastFrame==frame) || m_RawGalleryFolderCards.Active(frame) || (m_RawGalleryPresentationFrame==frame &&
-        (m_RawGalleryPropertiesMotion.Active() || m_RawWorkspaceGalleryLayoutAnimation.Active() ||
+    return (m_RawWorkspaceGalleryPreview.revealFrame == frame && m_RawWorkspaceGalleryPreview.reveal < 1.f) ||
+        (m_RawWorkspaceGalleryGridStacks.transfer.Animating() && m_RawWorkspaceGalleryGridStacks.transfer.lastFrame==frame) || m_RawGalleryFolderCards.Active(frame) || (m_RawGalleryPresentationFrame==frame &&
+        (m_RawGalleryPropertiesMotion.Active() || m_RawWorkspaceGalleryLayoutAnimation.Animating() ||
          m_RawGallerySelectionMotion[0].Active() || m_RawGalleryGroupsMoving ||
          std::abs(m_RawWorkspaceLabGalleryScrollTargetY-m_RawWorkspaceLabGalleryScrollCurrentY)>.05f)) ||
         (m_RawWorkspaceGalleryGridStacks.filmstripScroll.frame==frame &&

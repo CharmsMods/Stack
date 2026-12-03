@@ -1366,7 +1366,7 @@ void EditorModule::PumpNonRenderingWork(double projectApplyBudgetMs, bool foregr
          (!ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
           !ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
           !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
-          !m_RawWorkspaceGalleryLayoutAnimation.Active() &&
+          !m_RawWorkspaceGalleryLayoutAnimation.Animating() &&
           m_RawWorkspaceLabFilmstripDragState.phase == RawGalleryFilmstripDragPhase::Idle))) {
         ApplyPendingRawWorkspaceSimilarityResult();
         if (m_GalleryDiscoveryGeneration && !m_RawWorkspaceSimilarityWorkerActive &&

@@ -78,7 +78,7 @@ bool GalleryNavigatorPanel::Button(const char* id, const char* label, Ui::Icon i
 
 GalleryPanelResult GalleryNavigatorPanel::RenderPanel(int category, unsigned visibleCategories,
     const std::array<const char*,3>& counts, ImVec4 surface, std::uint64_t fileTypes,
-    const std::function<void()>& footer, Observer observer, bool burstProjects) {
+    const std::function<void()>& footer, Observer observer, bool burstProjects, const char* savedProjectsCount) {
     GalleryPanelResult result;
     m_Unit = ImGui::GetFontSize() / 16.f;
     PreparePalette(surface);
@@ -106,6 +106,13 @@ GalleryPanelResult GalleryNavigatorPanel::RenderPanel(int category, unsigned vis
         ImVec2 linkAt{};
         for (int index = 0; index < 3; ++index) {
             if (!(visibleCategories & (1u << index))) continue;
+            // Keep the three shared category IDs and their linked selection (3).
+            if (index == 1 && savedProjectsCount) {
+                if (Button("##SavedProjects", "Projects", Ui::Icon::SavedEdits,
+                        ImVec2(-1, rowHeight), category == 4, savedProjectsCount))
+                    result.category = 4;
+                Space(2 * m_Unit);
+            }
             ImGui::PushID(index);
             const bool projectRow=burstProjects && index>0;
             const char* label=projectRow ? (index==1 ? "Brackets" : "Denoise") : CategoryLabels[index];

@@ -10,6 +10,7 @@
 struct UiResponsivenessCapture {
     bool enabled = false, initialized = false, scanBusy = false, thumbnailsBusy = false;
     bool processingBusy = false, moving = false, releaseMouse = false;
+    bool layoutSwitchOnly = false;
     int phase = -1, event = 0, cycle = 0, nextSource = 0, onlyPhase = -1;
     int click = 0, clickVisual = 0;
     std::string clickAction;

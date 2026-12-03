@@ -9,6 +9,8 @@ namespace Stack::Editor::RawLabInternal {
 
 void GalleryLayoutAnimation::Reset() {
     m_RemovalPending = m_Removing = false;
+    m_Leaving = m_ChangingMode = false;
+    m_PreviewOpacity = m_NumberOpacity = m_CaptionOpacity = 1.f;
     m_Workspace.clear();
     m_Layout.clear();
     m_From.clear();
@@ -19,6 +21,50 @@ void GalleryLayoutAnimation::Reset() {
     m_AnchorKey.clear();
     m_AnchorPending = false;
     m_Viewport = {};
+}
+
+void GalleryLayoutAnimation::BeginGalleryFrame(const std::string& workspace, bool requestedGrid,
+    int frame, double time, std::uint64_t orderRevision, std::uint64_t gridRevision, bool reducedMotion) {
+    // Keep the outgoing layout live until its last caption disappears. The
+    // preference already reflects the requested mode, even during a reversal.
+    constexpr float captionEnd = .065f;
+    constexpr float numberEnd = captionEnd + .070f;
+    constexpr float previewEnd = numberEnd + .095f;
+    constexpr float gridEnd = .095f;
+    const bool continuous = !reducedMotion && m_Frame >= 0 && m_Frame == frame - 1 && workspace == m_Workspace;
+    const float step = std::clamp(static_cast<float>(time - m_LastModeFrame), 0.f, .04f);
+    m_LastModeFrame = time;
+    bool grid = requestedGrid;
+    if (continuous && requestedGrid != m_Grid) {
+        m_ChangingMode = true;
+        m_DecorationTime = std::max(0.f, m_DecorationTime - (m_Leaving ? step : 0.f));
+        if (m_DecorationTime > 0.f) grid = m_Grid;
+    } else if (m_Leaving) {
+        // Reversing before the photos moved cancels the destination anchor.
+        AnchorApplied();
+    }
+    BeginFrame(workspace, grid, frame, time, orderRevision ^ (grid ? gridRevision : 0), reducedMotion);
+    m_Leaving = requestedGrid != grid;
+    const float duration = grid ? gridEnd : previewEnd;
+    if (!continuous || !m_ChangingMode) {
+        m_DecorationTime = duration;
+        m_ChangingMode = false;
+        m_PreviewOpacity = m_NumberOpacity = m_CaptionOpacity = 1.f;
+        return;
+    }
+    if (!m_Leaving && !m_Active) {
+        m_DecorationTime = std::min(duration, m_DecorationTime + step);
+        m_ChangingMode = m_DecorationTime < duration;
+    }
+    // The same clock runs backwards on departure. Geometry owns the interval
+    // at zero, so destination decorations cannot appear over moving photos.
+    const auto fade = [&](float start, float end) {
+        const float t = std::clamp((m_DecorationTime - start) / (end - start), 0.f, 1.f);
+        return t * t * (3.f - 2.f * t);
+    };
+    m_CaptionOpacity = fade(0.f, grid ? gridEnd : captionEnd);
+    m_NumberOpacity = grid ? m_CaptionOpacity : fade(captionEnd, numberEnd);
+    m_PreviewOpacity = grid ? 1.f : fade(numberEnd, previewEnd);
 }
 
 void GalleryLayoutAnimation::BeginFrame(
@@ -79,8 +125,12 @@ bool GalleryLayoutAnimation::Observe(
     const auto slot = m_Layout.find(key);
     if (slot != m_Layout.end() && slot->second.frame == m_Frame) exposed.ClipWith(slot->second.clip);
     m_Layout.insert_or_assign(key, Pose{image, exposed, opacity, true, ++m_NextOrder, m_Frame});
-    // A newly discovered image has no previous slot.
-    // Show it in its real slot immediately, even while its neighbors move.
+    // A destination-only thumbnail joins the flight once. Ordinary discovery
+    // and reordering still show new arrivals directly in their real slots.
+    if (m_Active && m_ChangingMode && !m_Leaving && image.Overlaps(exposed) &&
+        m_From.find(key) == m_From.end()) {
+        m_From.emplace(key, OffscreenEndpoint(m_Layout.at(key), m_Grid));
+    }
     return m_Active && m_From.find(key) != m_From.end();
 }
 

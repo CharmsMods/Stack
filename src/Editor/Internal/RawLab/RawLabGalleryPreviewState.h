@@ -13,6 +13,10 @@ struct GalleryPreviewState {
     std::filesystem::path projectPath;
     std::string previousSourceKey;
     std::filesystem::path previousProjectPath;
+    // Start when the first drawable image reaches the large Filmstrip surface.
+    float reveal = 0.f;
+    int revealFrame = -1;
+    std::size_t wheelMember = 0; // One-based, valid only during preview browsing.
     float blend = 1.0f;
     double lastChangedAt = -1.0;
 };

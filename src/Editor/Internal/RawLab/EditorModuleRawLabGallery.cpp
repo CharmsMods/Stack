@@ -90,9 +90,44 @@ bool GalleryListSelectable(const std::string& label, bool selected) {
     return pressed;
 }
 
+void DrawFilmstripMember(ImDrawList* draw, const ImRect& image, std::size_t member, float opacity) {
+    if (opacity <= 0.f || image.GetWidth() < 1.f || image.GetHeight() < 1.f) return;
+    char label[32];
+    ImFormatString(label, sizeof(label), "%zu", member);
+    ImFont* font = ImGui::GetFont();
+    // Reuse one digit raster size as the Filmstrip height animates. Measure
+    // ink bounds so that the visible numeral stays centered, including "1".
+    auto* digits = font->GetFontBaked(96.f);
+    ImRect ink(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
+    float pen = 0.f;
+    for (const char* p = label; *p; ++p) {
+        const auto* glyph = digits->FindGlyph(*p);
+        ink.Add(ImVec2(pen + glyph->X0, glyph->Y0));
+        ink.Add(ImVec2(pen + glyph->X1, glyph->Y1));
+        pen += glyph->AdvanceX;
+    }
+    const float scale = std::min(image.GetHeight() * .67f / std::max(1.f, ink.GetHeight()),
+                                 image.GetWidth() * .74f / std::max(1.f, ink.GetWidth()));
+    const auto center = image.GetCenter();
+    pen = center.x - ink.GetCenter().x * scale;
+    const float top = center.y - ink.GetCenter().y * scale;
+    const auto shadow = ImGui::GetColorU32(ImVec4(.08f, .08f, .08f, .32f * opacity));
+    const auto gray = ImGui::GetColorU32(ImVec4(.78f, .78f, .78f, .64f * opacity));
+    for (const char* p = label; *p; ++p) {
+        const auto* glyph = digits->FindGlyph(*p);
+        const ImVec2 low(pen + glyph->X0 * scale, top + glyph->Y0 * scale);
+        const ImVec2 high(pen + glyph->X1 * scale, top + glyph->Y1 * scale);
+        const ImVec2 uv0(glyph->U0, glyph->V0), uv1(glyph->U1, glyph->V1);
+        draw->AddImage(font->OwnerAtlas->TexRef, {low.x, low.y + 1}, {high.x, high.y + 1}, uv0, uv1, shadow);
+        draw->AddImage(font->OwnerAtlas->TexRef, low, high, uv0, uv1, gray);
+        pen += glyph->AdvanceX * scale;
+    }
+}
+
 void DrawGalleryStackBadges(ImDrawList* drawList, const ImRect& area,
-    std::size_t count, float opacity, bool completedBurst, bool aboveImage = false) {
-    if (count > 1u) {
+    std::size_t count, float opacity, bool completedBurst, bool aboveImage = false, bool memberNumber = false) {
+    if (opacity <= 0.f) return;
+    if (count > 1u || memberNumber) {
         const std::string countText =
             std::to_string(count);
         const ImVec2 countSize = ImGui::CalcTextSize(countText.c_str());
@@ -873,7 +908,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
 
     const auto updateScrollToSource = [&](
         const Stack::RawWorkspace::SourceRecord& source) {
-        if (m_RawLabGalleryScrollToSourceKey != source.relativePathKey) {
+        if (layoutMotion.LeavingLayout() || m_RawLabGalleryScrollToSourceKey != source.relativePathKey) {
             return;
         }
         const float tileScreenY = ImGui::GetCursorScreenPos().y;
@@ -1245,7 +1280,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                     ImVec2(
                         imageArea.GetCenter().x - rawSize.x * 0.5f,
                         imageArea.GetCenter().y - rawSize.y * 0.5f),
-                    ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                    ImGui::GetColorU32(ImGuiCol_TextDisabled, layoutMotion.CaptionOpacity()),
                     rawLabel);
             }
         }
@@ -1253,7 +1288,13 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
             m_RawWorkspace.selectedSourceKeys.begin(),
             m_RawWorkspace.selectedSourceKeys.end(),
             source.relativePathKey);
-        const bool selected = selection != m_RawWorkspace.selectedSourceKeys.end();
+        const auto member = m_RawWorkspaceGalleryPreview.wheelMember;
+        const bool browsingStack = compactFilmstrip && member && filmstripDrawerExpansion <= .001f &&
+            ((filmstripTargetMembers && similarityStackCount > 1 && member <= filmstripTargetMembers->size() &&
+              (*filmstripTargetMembers)[member - 1] == m_RawWorkspace.selectedSourceKey) ||
+             (stackedProjects && activeProjectIndex + 1 == member &&
+              activeProjectPath == m_RawWorkspaceLabFocusedProjectPath));
+        const bool selected = browsingStack || selection != m_RawWorkspace.selectedSourceKeys.end();
         if(IsBracketingToolActive()&&filmstripTargetMembers&&filmstripTargetMembers->size()>1&&(!compactFilmstrip||filmstripDrawerExpansion<=0.001f)) {
             std::size_t selectedCount=0;
             for(const auto& key:*filmstripTargetMembers)if(std::find(m_RawWorkspace.selectedSourceKeys.begin(),m_RawWorkspace.selectedSourceKeys.end(),key)!=m_RawWorkspace.selectedSourceKeys.end())++selectedCount;
@@ -1267,7 +1308,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                 drawList->PopClipRect();
             }
         }
-        const bool focused =
+        const bool focused = browsingStack ||
             source.relativePathKey == m_RawWorkspace.selectedSourceKey;
         const bool focusedProject =
             !activeProjectPath.empty() &&
@@ -1287,13 +1328,13 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
             ? static_cast<std::size_t>(std::distance(
                   m_RawWorkspaceLabSelectedProjectPaths.begin(),
                   projectSelection)) + 1u
-                : (selected
+                : (browsingStack ? 1u : selection != m_RawWorkspace.selectedSourceKeys.end()
                 ? m_RawWorkspaceLabSelectedProjectPaths.size() +
                     static_cast<std::size_t>(std::distance(
                         m_RawWorkspace.selectedSourceKeys.begin(),
                         selection)) + 1u
                 : 0u);
-        if (showDetails) {
+        if (showDetails && layoutMotion.CaptionOpacity() > 0.f) {
             // Keep labels compact enough for narrow gallery columns while
             // measuring against the actual font size so long names never
             // spill into the neighboring tile.
@@ -1345,7 +1386,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                 galleryFont,
                 galleryTextSize,
                 ImVec2(tileRect.Min.x + 2.0f, textY),
-                ImGui::GetColorU32(ImGuiCol_Text),
+                ImGui::GetColorU32(ImGuiCol_Text, layoutMotion.CaptionOpacity()),
                 filename.c_str());
             const std::string projectStatus = !activeProjectPath.empty()
                 ? (stackedProjects
@@ -1359,7 +1400,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                 galleryFont,
                 galleryTextSize,
                 ImVec2(tileRect.Min.x + 2.0f, textY + galleryTextSize + 1.0f),
-                ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                ImGui::GetColorU32(ImGuiCol_TextDisabled, layoutMotion.CaptionOpacity()),
                 fittedProjectStatus.c_str());
         }
         Stack::RawGallerySelectionVisuals::DrawTileSelection(
@@ -1381,7 +1422,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                         textureHeight > 0
                             ? textureHeight
                             : source.thumbnail.height),
-            compactFilmstrip ? 0.0f : 4.0f, &badgeArea.Min, &badgeArea.Max);
+            compactFilmstrip ? 0.0f : 4.0f, &badgeArea.Min, &badgeArea.Max, layoutMotion.NumberOpacity());
         const bool dragPlaceholder = compactFilmstrip &&
             filmstripDrag.phase != RawGalleryFilmstripDragPhase::Idle &&
             filmstripDrag.sourceKey == source.relativePathKey;
@@ -1407,8 +1448,12 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                 5.0f);
         }
         if (deferredBadgeArea) *deferredBadgeArea = tileMotion.Map(badgeArea);
-        else DrawGalleryStackBadges(drawList, badgeArea, stackedProjects ? projectCount : similarityStackCount,
-            similarityStackCountOpacity, completedBurst, compactFilmstrip);
+        else {
+            const float opacity = similarityStackCountOpacity * m_RawWorkspaceGalleryLayoutAnimation.NumberOpacity();
+            if (browsingStack) DrawFilmstripMember(drawList, badgeArea, member, opacity);
+            DrawGalleryStackBadges(drawList, badgeArea, stackedProjects ? projectCount : similarityStackCount,
+                opacity, completedBurst, compactFilmstrip);
+        }
         if (projectPath.empty() && m_RawLabGalleryFlashSourceKey == source.relativePathKey) {
             const double flashElapsed = ImGui::GetTime() - m_RawLabGalleryFlashStartTime;
             if (flashElapsed < 1.0) {
@@ -1577,6 +1622,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
             ImGui::EndPopup();
         }
         if ((compactFilmstrip || m_PermanentGalleryWorkspace) && previewHovered) {
+            m_RawWorkspaceGalleryPreview.wheelMember = 0;
             m_RawWorkspaceLabFilmstripHoverFrame = ImGui::GetFrameCount();
             std::string hoverKey = source.relativePathKey;
             if (hoverKey.rfind("project-overlay:", 0) == 0) {
@@ -1726,7 +1772,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
         }
         const ImRect clip=ImGui::GetCurrentWindow()->ClipRect;
         const ImVec2 contentStart=ImGui::GetCursorScreenPos();
-        const bool allGeometry=layoutMotion.Active() || layoutMotion.AnchorPending();
+        const bool allGeometry=layoutMotion.NeedsOffscreenSlots();
         const auto recordAt=[&](int index) {
             const auto& source=sourceAt(static_cast<std::size_t>(index));
             const ImVec2 position=compactFilmstrip ? ImVec2(contentStart.x+index*(tileWidth+gap),contentStart.y) :
@@ -1962,6 +2008,8 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
         const float filmstripAvailableWidth = std::max(
             0.0f,
             filmstripClip.Max.x - unscrolledContentOriginX);
+        const float memberOpacity = m_RawWorkspaceGalleryLayoutAnimation.NumberOpacity() *
+            std::clamp((filmstripDrawerExpansion - .2f) / .55f, 0.f, 1.f);
         const auto centerFilmstripItems = [&](std::size_t itemCount) {
             if (alignedSlots) return; // The shared slot viewport already centers short collections.
             const auto horizontalLayout = ComputeFilmstripHorizontalLayout(
@@ -1993,6 +2041,10 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                 slotX(index) + slotWidth(index) * .5f - desired,
                 0.0f, std::max(0.0f, width - filmstripClip.GetWidth()));
             if (alignedSlots) target = slots.Snap(filmstripStart.x + ImGui::GetScrollX() + slotX(index) + slotWidth(index) * .5f - desired);
+            if (explicitFocus && !layoutMotion.AnchorPending()) {
+                scrollMotion.glide.Follow(target, ImGui::GetTime(), Stack::LibraryUi::ReducedMotion());
+                target = scrollMotion.glide.Position();
+            }
             m_RawWorkspaceLabFilmstripScrollTargetX = target;
             m_RawWorkspaceLabFilmstripScrollLastAppliedX = target;
             ImGui::SetScrollX(target);
@@ -2072,7 +2124,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                         (*projectStacks)[static_cast<std::size_t>(index)].projectIndices.size());
             }
             if (m_PermanentGalleryWorkspace) {
-                const bool needAllSlots = layoutMotion.Active() || layoutMotion.AnchorPending() ||
+                const bool needAllSlots = layoutMotion.NeedsOffscreenSlots() ||
                     !m_RawLabGalleryScrollToSourceKey.empty();
                 const auto firstSlot = needAllSlots ? 0u : static_cast<std::size_t>(visibleItems.first);
                 const auto lastSlot = needAllSlots ? projectStacks->size() : static_cast<std::size_t>(visibleItems.lastExclusive);
@@ -2124,7 +2176,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                                     const float wheel = std::abs(io.MouseWheelH) > 0.0001f ? io.MouseWheelH : io.MouseWheel;
                                     if (std::abs(wheel) > 0.0001f) applyWheel(wheel);
                                 }
-                                ImRect badge;
+                                ImRect topBadge;
                                 for (std::size_t reverse = family.projectIndices.size(); reverse > 0u; --reverse) {
                                     const auto depth = reverse - 1u;
                                     // Retain catalog order for the open drawer;
@@ -2134,16 +2186,21 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                                     ImGui::SetCursorScreenPos({base.x, base.y - layout.cardStep * static_cast<float>(depth)});
                                     const float exposedBottom = depth == 0u ? std::numeric_limits<float>::infinity() :
                                         std::min(base.y, base.y - layout.cardStep * static_cast<float>(depth) + layout.cardStep);
+                                    ImRect badge;
                                     drawThumbnail(m_RawWorkspaceGalleryProjectTileSources[index],
                                         {tileWidth, tileHeight}, imageHeight, false,
                                         member.projectName, member.projectPath, &member,
                                         false, 1u, 1.0f, nullptr, true, exposedBottom,
-                                        false, nullptr, depth + 1u == family.projectIndices.size() ? &badge : nullptr,
+                                        false, nullptr, &badge,
                                         std::numeric_limits<float>::infinity(), &member);
+                                    if (depth + 1u == family.projectIndices.size()) topBadge = badge;
+                                    else if (badge.GetWidth() > 0.f)
+                                        DrawGalleryStackBadges(ImGui::GetWindowDrawList(), badge, depth + 1,
+                                            memberOpacity, false, true, true);
                                 }
-                                if (badge.GetWidth() > 0.0f)
-                                    DrawGalleryStackBadges(ImGui::GetWindowDrawList(), badge,
-                                        family.projectIndices.size(), 1.0f, false, true);
+                                if (topBadge.GetWidth() > 0.f)
+                                    DrawGalleryStackBadges(ImGui::GetWindowDrawList(), topBadge,
+                                        family.projectIndices.size(), m_RawWorkspaceGalleryLayoutAnimation.NumberOpacity(), false, true);
                             });
                     }
                 }
@@ -2198,7 +2255,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                         filmstripClip.Max.x - filmstripClip.Min.x)));
             // Record offscreen destinations only when a transition or scroll request needs them.
             if (m_PermanentGalleryWorkspace) {
-                const bool needAllSlots = layoutMotion.Active() || layoutMotion.AnchorPending() ||
+                const bool needAllSlots = layoutMotion.NeedsOffscreenSlots() ||
                     !m_RawLabGalleryScrollToSourceKey.empty();
                 const auto firstSlot = needAllSlots ? 0u : static_cast<std::size_t>(visibleItems.first);
                 const auto lastSlot = needAllSlots ? filmstripStacks.size() : static_cast<std::size_t>(visibleItems.lastExclusive);
@@ -2540,6 +2597,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                             ? std::numeric_limits<float>::infinity()
                             : std::min(frontTop, visibleStack.baseMinimum.y -
                                 layout.cardStep * static_cast<float>(depth) + layout.cardStep);
+                        ImRect badge;
                         drawThumbnail(
                             *displayedSource,
                             ImVec2(memberWidth, tileHeight),
@@ -2556,8 +2614,12 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                             true,
                             exposedBottom,
                             false, nullptr,
-                            depth + 1u == orderedMembers.size() ? &topBadgeArea : nullptr,
+                            &badge,
                             depth + 1u == orderedMembers.size() ? commonHoverTop : std::numeric_limits<float>::infinity());
+                        if (depth + 1u == orderedMembers.size()) topBadgeArea = badge;
+                        else if (badge.GetWidth() > 0.f)
+                            DrawGalleryStackBadges(ImGui::GetWindowDrawList(), badge, depth + 1,
+                                memberOpacity, false, true, true);
                     };
                     for (std::size_t reverseIndex = orderedMembers.size();
                          reverseIndex > 0u;
@@ -2577,7 +2639,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                     // Draw once above every card so overlap never slices a badge.
                     if (topBadgeArea.GetWidth() > 0.0f) {
                         DrawGalleryStackBadges(ImGui::GetWindowDrawList(), topBadgeArea,
-                            orderedMembers.size(), 1.0f,
+                            orderedMembers.size(), m_RawWorkspaceGalleryLayoutAnimation.NumberOpacity(),
                             filmstripStacks[visibleStack.stackIndex].hasSavedBracketingResult, true);
                     }
                     if (alignedSlots) {
@@ -3072,6 +3134,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
         ImDrawList* drawList = ImGui::GetWindowDrawList();
         ImVec4 headerTint = ImGui::GetStyleColorVec4(
             headerHovered ? ImGuiCol_Text : ImGuiCol_TextDisabled);
+        headerTint.w *= layoutMotion.CaptionOpacity();
         const ImVec2 center(
             headerMinimum.x + chevronHitSize * 0.5f,
             headerMinimum.y + headerHeight * 0.5f);
@@ -3130,7 +3193,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
             expansion * expansion * (3.0f - 2.0f * expansion);
         const float miniAlpha = 1.0f - easedExpansion;
         if (animation.expansion <= 0.0001f && m_PermanentGalleryWorkspace &&
-            (layoutMotion.Active() || layoutMotion.AnchorPending())) {
+            layoutMotion.NeedsOffscreenSlots()) {
             for (std::size_t index=0; index<itemCount; ++index) {
                 const auto item=itemAt(index);
                 if (!item.source) continue;
@@ -3151,7 +3214,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                         "+" + std::to_string(itemCount - index);
                     ImVec4 remainingTint =
                         ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
-                    remainingTint.w *= miniAlpha * 0.8f;
+                    remainingTint.w *= miniAlpha * 0.8f * layoutMotion.CaptionOpacity();
                     drawList->AddText(
                         ImVec2(x, headerMinimum.y + 3.0f),
                         ImGui::GetColorU32(remainingTint),
@@ -3281,7 +3344,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                     }
                 }
             }
-            if (m_PermanentGalleryWorkspace && (layoutMotion.Active() || layoutMotion.AnchorPending())) {
+            if (m_PermanentGalleryWorkspace && layoutMotion.NeedsOffscreenSlots()) {
                 for (std::size_t index = 0; index < itemCount; ++index) {
                     const auto& item = itemAt(index);
                     if (!item.source) continue;
@@ -3309,7 +3372,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                     std::max(
                         0.0f,
                         galleryClip.Max.y - galleryClip.Min.y)));
-            if (!m_RawLabGalleryScrollToSourceKey.empty()) {
+            if (!layoutMotion.LeavingLayout() && !m_RawLabGalleryScrollToSourceKey.empty()) {
                 for (std::size_t index = 0; index < itemCount; ++index) {
                     const auto* source = itemAt(index).source;
                     if (!source || source->relativePathKey != m_RawLabGalleryScrollToSourceKey) continue;
@@ -3328,7 +3391,7 @@ void EditorModule::RenderRawWorkspaceLabGalleryContent(
                 visibleRows, [&](int index) {
                 const AnimatedGalleryItem& item = itemAt(static_cast<std::size_t>(index));
                 if (item.source != nullptr) {
-                    if (m_PermanentGalleryWorkspace && !layoutMotion.Active() && !layoutMotion.AnchorPending())
+                    if (m_PermanentGalleryWorkspace && !layoutMotion.NeedsOffscreenSlots())
                         recordGridStackSlot(item,ImGui::GetCursorScreenPos(),imageHeight,viewClip);
                     // The widget ID follows the stack, so changing its cover
                     // cannot steal a click or interrupt a double-click.

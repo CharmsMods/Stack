@@ -3,6 +3,9 @@
 #include "Animation/FrameTween.h"
 #include "Search/FolderIndex.h"
 #include "GalleryBrowserMotion.h"
+#ifndef STACK_BURST_PRODUCT
+#include "GalleryBrowseWarp.h"
+#endif
 #include "GalleryBrowserSelection.h"
 #include <atomic>
 #include <mutex>
@@ -15,6 +18,9 @@ namespace Stack::Editor::RawLabInternal {
 // UI-owned model and worker mailbox. Workers publish immutable listings; only
 // the UI thread changes expansion, history, selection or animation state.
 struct GalleryFilesystemView::State {
+#ifndef STACK_BURST_PRODUCT
+    GalleryBrowseWarp browseWarp;
+#endif
     enum class Kind { Folder, Desktop, Downloads, Pictures, Drive, Removable, Network, Optical, Image };
     enum class Sort { Name, Created, Modified };
     struct Node {

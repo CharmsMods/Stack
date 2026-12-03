@@ -245,14 +245,6 @@ void EditorModule::RenderRawGallerySidebarControls(bool nativeWindow) {
     }
     if (requested == FooterAction::More || (!navigator && Ui::IconButton("More", Ui::Icon::More))) ImGui::OpenPopup("More");
     if (ImGui::BeginPopup("More")) {
-        if (navigator && ImGui::MenuItem("Saved projects", nullptr,
-                m_RawWorkspaceGalleryContentMode == Stack::RawWorkspace::GalleryContentMode::Projects)) {
-            m_RawWorkspace.selectedSourceKeys.clear();
-            m_RawWorkspaceLabSelectedProjectPaths.clear();
-            m_RawWorkspaceGalleryContentMode = Stack::RawWorkspace::GalleryContentMode::Projects;
-            InvalidateRawWorkspaceGalleryPresentation(false);
-            SaveRawWorkspaceAppState();
-        }
         RenderAutoBracketControls(true);
         ImGui::Separator();
         RenderRawWorkspaceGalleryFileMenu(false);

@@ -42,6 +42,17 @@ public:
         unsigned int handle = 0;
         int width = 0, height = 0;
     };
+    void BeginGalleryFrame(const std::string& workspace, bool requestedGrid, int frame, double time,
+        std::uint64_t orderRevision, std::uint64_t gridRevision, bool reducedMotion);
+    bool ShowingGrid() const { return m_Grid; }
+    bool LeavingLayout() const { return m_Leaving; }
+    // During a mode switch, unmatched photos use an edge endpoint. Only an
+    // outstanding scroll anchor requires looking beyond the visible slots.
+    bool NeedsOffscreenSlots() const { return AnchorPending() || (m_Active && !m_ChangingMode); }
+    bool Animating() const { return m_Active || m_ChangingMode; }
+    float PreviewOpacity() const { return m_PreviewOpacity; }
+    float NumberOpacity() const { return m_NumberOpacity; }
+    float CaptionOpacity() const { return m_CaptionOpacity; }
     void BeginFrame(const std::string& workspace, bool grid, int frame, double time,
         std::uint64_t orderRevision, bool reducedMotion);
     void EndFrame();
@@ -51,7 +62,7 @@ public:
     void ObserveSlot(const std::string& key, const ImRect& image, const ImRect& clip);
     void SetViewport(const ImRect& viewport) { m_Viewport = viewport; }
     void PrepareSwitch(const std::string& preferredKey);
-    bool AnchorPending() const { return m_AnchorPending; }
+    bool AnchorPending() const { return m_AnchorPending && !m_Leaving; }
     const std::string& AnchorKey() const { return m_AnchorKey; }
     ImVec2 AnchorFraction() const { return m_AnchorFraction; }
     void AnchorApplied() { m_AnchorPending = false; }
@@ -91,6 +102,10 @@ private:
     double m_Duration = 0.22;
     float m_Progress = 1.0f;
     bool m_Grid = false;
+    bool m_Leaving = false, m_ChangingMode = false;
+    double m_LastModeFrame = 0.0;
+    float m_DecorationTime = 0.f;
+    float m_PreviewOpacity = 1.f, m_NumberOpacity = 1.f, m_CaptionOpacity = 1.f;
     std::uint64_t m_OrderRevision = 0;
     bool m_Active = false;
     bool m_RemovalPending = false, m_Removing = false;

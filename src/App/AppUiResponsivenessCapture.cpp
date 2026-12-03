@@ -13,6 +13,8 @@
 namespace {
 namespace P=Stack::UiPerformance::Probe;
 using V=P::Visual;
+constexpr int toFilmstrip = 3;
+constexpr int toGrid = 9;
 constexpr std::array<const char*,19> phases={"gallery_grid_scroll","gallery_panel_toggle","gallery_rail_reveal",
     "gallery_to_filmstrip","filmstrip_fractional","filmstrip_fast","filmstrip_reverse","filmstrip_scrollbar",
     "gallery_preview_scroll","gallery_to_grid","gallery_folders","gallery_selection","gallery_open_return","gallery_settled",
@@ -67,14 +69,20 @@ void AppShell::TickUiResponsivenessCapture() {
         if(gallery.GetRawWorkspaceState().sources.empty() || now-r.began<2) return;
         if(s.workload=="idle" && (r.scanBusy || r.thumbnailsBusy) && now-r.began<90)return;
         if((s.workload=="processing" || s.workload=="combined") && !r.processing) {fail("Need two distinct RAW images for processing load");return;}
-        r.phase=r.onlyPhase>=0?r.onlyPhase:0;r.phaseStarted=now;r.event=0;
+        r.phase = r.layoutSwitchOnly ? toFilmstrip : std::max(0, r.onlyPhase);
+        r.phaseStarted = now;
+        r.event = 0;
     }
     if((s.workload=="loading" || s.workload=="combined") && now-r.lastScan>7 && !r.scanBusy) {
         gallery.RescanRawWorkspace();r.lastScan=now;
     }
     if(now-r.phaseStarted>=2.8) {
         io.AddMouseButtonEvent(0,false);r.click=0;
-        if(r.onlyPhase>=0)++r.cycle;
+        if (r.layoutSwitchOnly) {
+            // Exercise both directions with the same photos in the cold and warm passes.
+            if (r.phase == toGrid) ++r.cycle;
+            r.phase = r.phase == toFilmstrip ? toGrid : toFilmstrip;
+        } else if(r.onlyPhase>=0)++r.cycle;
         else if(++r.phase==int(phases.size())) {r.phase=0;++r.cycle;}
         if(r.cycle==2) {
             if(r.processing)r.processing->Cancel();
@@ -115,8 +123,9 @@ void AppShell::TickUiResponsivenessCapture() {
         if(r.event==0 || r.event==1 && age>=.7 || r.event==2 && age>=1.65 || r.event==3 && age>=2.15) {
             P::BeginInteraction(V::Rail,r.scenario,edge?"edge_reveal":"edge_leave","imgui-pointer");++r.event;
         }
-    } else if(r.phase==3 || r.phase==9) {
-        if(age>.3 && r.event++==0)click(r.phase==3?V::FilmstripButton:V::GridButton,V::GalleryMode,"mode");
+    } else if(r.phase == toFilmstrip || r.phase == toGrid) {
+        if (r.layoutSwitchOnly && r.phase == toFilmstrip && age > 1.4) point(V::Filmstrip,.08f,.5f);
+        if(age>.3 && r.event++==0)click(r.phase == toFilmstrip ? V::FilmstripButton : V::GridButton,V::GalleryMode,"mode");
     } else if(r.phase>=4 && r.phase<=6) {
         point(V::Filmstrip,.5f,.5f);
         const double spacing=r.phase==4?.28:.085;

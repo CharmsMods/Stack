@@ -5,6 +5,7 @@
 #include <algorithm>
 
 namespace Stack::Editor::RawLabInternal {
+#ifdef STACK_BURST_PRODUCT
 namespace {
 // Keep layout and scroll extents at their final size. Only the submitted geometry
 // moves during the short transition, including the clip rectangles of children.
@@ -24,6 +25,7 @@ void TransformPicker(ImGuiWindow* window,ImVec2 anchor,float amount) {
         if(child->Active && !child->Hidden)TransformPicker(child,anchor,amount);
 }
 }
+#endif
 void GalleryFilesystemView::OpenView(const std::filesystem::path& current, const std::filesystem::path& indexCache, bool focusSearch) {
     // A fresh session isolates late worker results from a closed picker.
     state_->closed.store(true);
@@ -112,8 +114,13 @@ GalleryFilesystemView::Action GalleryFilesystemView::RenderPopup(ImVec2 monitorW
         auto& s=*state_;
         if(animateFromBrowse) {
             const float target=s.closeRequested ? 0.f : 1.f;
+#ifdef STACK_BURST_PRODUCT
+            const float duration = s.closeRequested ? .18f : .24f;
+#else
+            const float duration = s.closeRequested ? .36f : .40f;
+#endif
             if(popupAmount_!=target || popupMotion_.Active())
-                popupMotion_.Update(popupAmount_,target,s.closeRequested ? .18f : .24f,
+                popupMotion_.Update(popupAmount_,target,duration,
                     ImGui::GetTime(),ImGui::GetFrameCount(),LibraryUi::ReducedMotion());
         }
         const bool transitioning=animateFromBrowse && (popupAmount_<1.f || s.closeRequested);
@@ -189,7 +196,11 @@ GalleryFilesystemView::Action GalleryFilesystemView::RenderPopup(ImVec2 monitorW
             if(ImGui::GetTopMostPopupModal()==ImGui::GetCurrentWindow())
                 GImGui->DimBgRatio=std::min(GImGui->DimBgRatio,popupAmount_);
             if(browseAnchor.x==0.f && browseAnchor.y==0.f) browseAnchor=viewport->WorkPos;
+#ifdef STACK_BURST_PRODUCT
             TransformPicker(ImGui::GetCurrentWindow(),browseAnchor,popupAmount_);
+#else
+            s.browseWarp.Draw(*ImGui::GetCurrentWindow(), browseAnchor, popupAmount_, unit);
+#endif
         }
         if(s.closeRequested && !FileOperationBusy() && (!animateFromBrowse || popupAmount_==0.f)) {
             ImGui::CloseCurrentPopup();

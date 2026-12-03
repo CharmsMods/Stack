@@ -30,7 +30,7 @@ void EditorModule::RenderRawGalleryProperties(
     actions.pasteEnabled = paste.enabled;
     actions.copyReason = copy.reason.c_str();
     actions.pasteReason = paste.reason.c_str();
-    const bool grid = m_RawWorkspaceLabUi.galleryWorkspaceGrid;
+    const bool grid = m_RawWorkspaceGalleryLayoutAnimation.ShowingGrid();
     const bool hasLocation = grid ? actions.focusedPath && !actions.focusedPath->empty()
         : !projectPath.empty() || (source && !source->absolutePath.empty());
     actions.locationVisible = !grid || count != 0;

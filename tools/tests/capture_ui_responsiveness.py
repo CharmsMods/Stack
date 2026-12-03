@@ -21,7 +21,7 @@ out.mkdir(parents=True, exist_ok=False)
 command = [str(exe), '--diagnose-ui-performance', str(source), str(out), a.scenario]
 if not a.hidden:
     command.append('--visible')
-if a.scenario in ('gallery', 'gallery_resize'):
+if a.scenario in ('gallery', 'gallery_resize', 'gallery_switch'):
     command += ['--workload', a.workload]
 metadata = {'command': command, 'binary_sha256': hashlib.file_digest(exe.open('rb'), 'sha256').hexdigest(),
             'started_unix': time.time(), 'input': str(source), 'visible': not a.hidden}

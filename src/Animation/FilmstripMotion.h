@@ -53,6 +53,14 @@ public:
         else BeginSettle(bounded, now, .13f);
         lastWheel_ = now; lastTime_ = now; published_ = position_; dragging_ = false;
     }
+    void Follow(float destination, double now, bool reduced) {
+        if (reduced) { Reset(destination, now); return; }
+        if (phase_ == Phase::Settle && destination == destination_) return;
+        direction_ = destination > position_ ? 1 : destination < position_ ? -1 : 0;
+        BeginSettle(destination, now, .16f);
+        lastTime_ = now;
+        dragging_ = false;
+    }
     void Drag(float position, float maximum, double now) {
         position = std::clamp(position,0.f,maximum);
         if (position != position_) direction_ = position>position_ ? 1 : -1;

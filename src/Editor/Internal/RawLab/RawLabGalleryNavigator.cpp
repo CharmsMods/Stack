@@ -18,14 +18,15 @@ GalleryNavigatorAction GalleryNavigator::Render(GalleryFolderTree& tree, RawWork
     std::uint64_t fileTypes) {
     const auto* folder = filter ? tree.Find(*filter) : &tree.root;
     using Mode = RawWorkspace::GalleryContentMode;
-    constexpr std::array modes{Mode::Gallery, Mode::Bracket, Mode::Denoise, Mode::BracketsAndDenoise};
+    constexpr std::array modes{Mode::Gallery, Mode::Bracket, Mode::Denoise, Mode::BracketsAndDenoise, Mode::Projects};
     constexpr std::array<unsigned,3> counters{0,2,3};
     std::array<const char*,3> counts{};
     if (!tree.workspaceRoot.empty())
         for (unsigned i=0;i<counts.size();++i) counts[i]=folder ? folder->countLabels[counters[i]].c_str() : "0";
     const auto current = std::find(modes.begin(), modes.end(), category);
     const auto panel=RenderPanel(current==modes.end() ? -1 : static_cast<int>(current-modes.begin()),
-        7,counts,surface,fileTypes,footer,Observe,true);
+        7,counts,surface,fileTypes,footer,Observe,true,
+        tree.workspaceRoot.empty() ? "" : folder ? folder->countLabels[1].c_str() : "0");
     GalleryNavigatorAction result;
     if (panel.category>=0) result.category=modes[panel.category];
     result.fileTypes=panel.fileTypes;

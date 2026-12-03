@@ -72,7 +72,10 @@ void AppShell::ConfigureUiPerformanceCapture(std::filesystem::path project,std::
     auto& s=*m_UiPerformanceCapture; s.project=std::move(project);s.output=std::move(output);
     if (workload!="idle" && workload!="loading" && workload!="processing" && workload!="combined")
         throw std::runtime_error("UI workload must be idle, loading, processing or combined");
-    s.visible=visible;s.workload=workload;s.responsiveness.enabled=onlyScenario=="gallery" || onlyScenario=="gallery_resize";
+    s.visible=visible;s.workload=workload;
+    s.responsiveness.layoutSwitchOnly = onlyScenario == "gallery_switch";
+    s.responsiveness.enabled = onlyScenario == "gallery" || onlyScenario == "gallery_resize" ||
+        s.responsiveness.layoutSwitchOnly;
     if(onlyScenario=="gallery_resize")s.responsiveness.onlyPhase=15;
     if (!s.responsiveness.enabled && workload!="idle") throw std::runtime_error("Workload selection requires the gallery scenario");
     s.qualityCapture=onlyScenario=="view_quality";
